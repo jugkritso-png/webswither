@@ -1206,8 +1206,6 @@
 "ควบคุม Program Output": "Program Output controls",
 "เลือกจอ": "Choose display",
 "ซ่อนแถบนี้": "Hide this bar",
-"แถบควบคุมจะหายไปเองใน 3 วินาที · ขยับเมาส์เพื่อเรียกกลับ · ดับเบิลคลิก = เต็มจอ": "The control bar hides itself after 3 seconds · move the mouse to bring it back · double-click = fullscreen",
-"ขยับเมาส์ไม่เรียกแถบกลับแล้ว — กด H เพื่อแสดงแถบอีกครั้ง": "Moving the mouse no longer brings the bar back — press H to show it again",
 "เบราว์เซอร์นี้เลือกจอไม่ได้ — ลากหน้าต่างไปจอที่ต้องการแล้วกดเต็มจอ": "This browser can't choose a display — drag the window to the display you want and go fullscreen",
 "(หลัก)": "(main)",
 "จอ {}{} · {}×{}{}": "Display {1}{2} · {3}×{4}{5}",
@@ -2699,6 +2697,8 @@
     "บันทึกไฟล์โชว์ “{}” แล้ว": "Show file “{}” saved",
     "บันทึกไฟล์ไม่สำเร็จ: {}": "Saving the file failed: {}",
     "บันทึก “{}” แล้ว": "Saved “{}”",
+    "เล่นวิดีโอเองเมื่อขึ้น Program": "Play video automatically when it goes to Program",
+    "CUT / AUTO แล้วคลิปที่หยุดอยู่เริ่มเล่นจากเฟรมที่เห็นใน Preview": "On CUT / AUTO a paused clip starts playing from the frame shown in Preview",
     "ทีวี": "TV", "หน้า": "Page", "รายการ": "Item", "ความยาว": "Length", "เหลือ": "Remain", "สไลด์": "Slides"
   });
 })(window.WebMix = window.WebMix || {});

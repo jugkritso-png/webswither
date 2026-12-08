@@ -1387,7 +1387,7 @@
 
   function cut() {
     if (!byId(state.previewId)) return;
-    replayGoingOn(state.previewId);
+    goingOn(state.previewId);
     stopStinger();
     tr.auto = false;
     tr.progress = 0;
@@ -1408,7 +1408,7 @@
       stinger.el.currentTime = 0;
       stinger.el.play().catch(() => {});
     } else tr.from = tr.progress;
-    replayGoingOn(state.previewId);
+    goingOn(state.previewId);
     tr.auto = true;
     tr.start = performance.now();
     $('[data-action="auto"]').classList.add('is-running');
@@ -1448,7 +1448,7 @@
     tr.progress = clamp(tr.base === 0 ? v / 100 : (100 - v) / 100, 0, 1);
     if (tr.progress >= 0.999) completeTransition();
     else if ((was > 0) !== (tr.progress > 0)) audio.applyAfv();
-    if (was === 0 && tr.progress > 0) replayGoingOn(state.previewId);
+    if (was === 0 && tr.progress > 0) goingOn(state.previewId);
   }
 
   function toggleFtb() {
@@ -4613,6 +4613,25 @@
     v.playbackRate = inp.replay.speed;
     v.currentTime = c.start;
     setInputStatus(inp, 'live');
+  }
+  // แหล่งภาพกำลังขึ้น Program (CUT / AUTO / เริ่มเลื่อน T-Bar)
+  function goingOn(id) {
+    replayGoingOn(id);
+    clipGoingOn(id);
+  }
+  // คลิปวิดีโอ / เพลย์ลิสต์ที่หยุดอยู่ → เล่นเองตอนขึ้น Program โดยเริ่มจากเฟรมที่ Preview แสดงอยู่ (ไม่กรอกลับ)
+  // ถึงจุด Out หรือจบคลิปแล้ว → เริ่มจาก In · กำลังเล่นอยู่แล้ว → ไม่แตะ · ปิดได้ในตั้งค่า (ทั่วไป)
+  function clipGoingOn(id) {
+    if (settings.playOnCut === false) return;
+    const inp = byId(id);
+    if (!inp || inp.missing) return;
+    if (inp.type === 'playlist') { if (!inp.list.playing && inp.list.items.length) playlist.setPlaying(inp, true); return; }
+    if ((inp.type !== 'media' && inp.type !== 'url') || !inp.el || inp.el.tagName !== 'VIDEO') return;
+    const v = inp.el;
+    if (!v.paused) return;
+    const d = v.duration;
+    if (v.ended || (isFinite(d) && (v.currentTime >= markOut(inp, d) - 0.05 || v.currentTime < markIn(inp) - 0.05))) v.currentTime = markIn(inp);
+    v.play().catch(() => {});
   }
   function replayGoingOn(id) {
     const inp = byId(id);
@@ -7892,16 +7911,15 @@ onmessage = async e => {
       <style>html,body{margin:0;height:100%;background:#000;overflow:hidden;font:13px system-ui,sans-serif;color:#e8ecf1}body.idle{cursor:none}
       video{width:100%;height:100%;object-fit:contain;display:block}
       #bar{position:fixed;left:50%;top:18px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:7px 8px 7px 14px;border-radius:999px;background:rgba(18,22,28,.92);border:1px solid #2a313d;box-shadow:0 10px 30px rgba(0,0,0,.5);transition:opacity .4s;white-space:nowrap}
-      body.idle #bar,body.idle #hint,body.hide #bar{opacity:0;pointer-events:none}
+      body.idle #bar,body.hide #bar{opacity:0;pointer-events:none}
       #st{padding:2px 8px;border-radius:5px;background:#2a313d;font-weight:800;letter-spacing:1px;font-size:11px}#st.on{background:#c8323a}
       #tm{font:600 13px ui-monospace,monospace}#scr{color:#9aa4b2}
       button{height:30px;padding:0 12px;border-radius:999px;border:1px solid #3a4250;background:#171b22;color:#e8ecf1;font:inherit;font-size:12px;cursor:pointer}button.p{border-color:#4f86f0;background:#2f6fe8;color:#fff}
-      #menu{position:fixed;left:50%;top:62px;transform:translateX(-50%);display:none;flex-direction:column;gap:4px;padding:6px;border-radius:12px;background:#12161c;border:1px solid #2a313d}#menu.open{display:flex}#menu button{border-radius:8px;text-align:left}
-      #hint{position:fixed;right:24px;bottom:24px;padding:6px 10px;border-radius:8px;background:rgba(18,22,28,.85);color:#9aa4b2;font-size:12px;transition:opacity .4s}</style></head>
+      #menu{position:fixed;left:50%;top:62px;transform:translateX(-50%);display:none;flex-direction:column;gap:4px;padding:6px;border-radius:12px;background:#12161c;border:1px solid #2a313d}#menu.open{display:flex}#menu button{border-radius:8px;text-align:left}</style></head>
       <body><video autoplay muted playsinline></video>
       <div id="bar" role="toolbar" aria-label="ควบคุม Program Output"><span id="st">OFF AIR</span><span id="tm">00:00:00</span><span id="scr"></span>
         <button id="pick" type="button">เลือกจอ</button><button id="hide" type="button">ซ่อนแถบนี้</button><button id="fs" type="button" class="p">เต็มจอ</button></div>
-      <div id="menu" role="menu"></div><div id="hint">แถบควบคุมจะหายไปเองใน 3 วินาที · ขยับเมาส์เพื่อเรียกกลับ · ดับเบิลคลิก = เต็มจอ</div></body></html>`);
+      <div id="menu" role="menu"></div></body></html>`);
     win.document.close();
     const d = win.document, $w = id => d.getElementById(id);
     const v = d.querySelector('video');
@@ -7941,7 +7959,7 @@ onmessage = async e => {
     }
     d.addEventListener('dblclick', e => { if (!e.target.closest('#bar,#menu')) fs(); });
     $w('fs').onclick = fs;
-    $w('hide').onclick = () => { d.body.classList.add('hide'); $w('hint').textContent = 'ขยับเมาส์ไม่เรียกแถบกลับแล้ว — กด H เพื่อแสดงแถบอีกครั้ง'; };
+    $w('hide').onclick = () => d.body.classList.add('hide');
     d.addEventListener('keydown', e => { if (e.key === 'h' || e.key === 'H') d.body.classList.toggle('hide'); });
     // เลือกจอ: Window Management API (Chrome / Edge) — เต็มจอบนจอที่เลือกได้เลย
     $w('pick').onclick = async () => {
@@ -8953,6 +8971,7 @@ onmessage = async e => {
         <h3 class="set-h">ทั่วไป</h3>
         ${row('ขนาดการ์ดแหล่งภาพ', seg('cardSize', cardSize(), [['s', 'เล็ก'], ['m', 'กลาง'], ['l', 'ใหญ่']]))}
         ${sw('keepAwake', settings.keepAwake !== false, 'ป้องกันจอดับระหว่างไลฟ์ / บันทึก')}
+        ${sw('playOnCut', settings.playOnCut !== false, 'เล่นวิดีโอเองเมื่อขึ้น Program', 'CUT / AUTO แล้วคลิปที่หยุดอยู่เริ่มเล่นจากเฟรมที่เห็นใน Preview')}
         ${row('ขนาดแผงต่าง ๆ', '<button type="button" class="btn btn-sm" data-x-act="layout">คืนขนาดเริ่มต้น</button>')}
         ${row('ปุ่มลัดคีย์บอร์ด', '<button type="button" class="btn btn-sm" data-x-act="help">ดูคู่มือและคีย์ลัด</button>')}
         ${row('<span translate="no">ภาษา · Language</span>', `<div class="set-seg" translate="no">${[['th', 'ไทย'], ['en', 'English']].map(([v, n]) => `<button type="button" data-x-seg="lang" data-v="${v}" class="${v === (window.WebMix.i18n?.lang || 'th') ? 'is-active' : ''}">${n}</button>`).join('')}</div>`)}
@@ -8994,6 +9013,7 @@ onmessage = async e => {
       const k = e.target.dataset.x;
       if (!k) return;
       if (k === 'keepAwake') { settings.keepAwake = e.target.checked; saveSettings(); updateOnAir(); }
+      else if (k === 'playOnCut') { settings.playOnCut = e.target.checked; saveSettings(); }
       else if (k === 'autoUpdate') { settings.autoUpdate = e.target.checked; saveSettings(); }
       else if (k === 'limiter') { audio.ensure(); audio.setLimiter(e.target.checked); renderMixer(); }
       else if (k === 'sink') { store.set('monitorSink', e.target.value); applySink(); }
