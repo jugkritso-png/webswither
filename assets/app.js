@@ -4138,6 +4138,21 @@
     return `https://www.canva.com/design/${m[1]}${m[2] && !/^(view|edit|watch)$/.test(m[2]) ? '/' + m[2] : ''}/view?embed`;
   }
   async function addCanvaInput() {
+    // มือถือ / แท็บเล็ต / เบราว์เซอร์ที่จับภาพหน้าต่างไม่ได้ → ใช้ PDF จาก Canva แทน (เปลี่ยนสไลด์จาก WebMix ได้ด้วย)
+    if (!navigator.mediaDevices?.getDisplayMedia || desktop?.mobile) {
+      const m = await dialog({
+        title: 'สไลด์ Canva',
+        body: `
+          <p class="note">อุปกรณ์นี้เปิดสไลด์จากลิงก์ Canva เป็นแหล่งภาพไม่ได้ (ต้องจับภาพหน้าต่าง ซึ่งทำได้เฉพาะบนคอมพิวเตอร์) — ใช้ไฟล์ PDF แทน ภาพคมกว่าและเปลี่ยนสไลด์จาก WebMix ได้</p>
+          <ol class="mt-steps note">
+            <li>เปิดงานนำเสนอในแอปหรือเว็บ Canva → แชร์ → ดาวน์โหลด</li>
+            <li>ประเภทไฟล์: PDF มาตรฐาน → ดาวน์โหลด</li>
+            <li>กลับมาที่ WebMix กด “เลือกไฟล์ PDF” ด้านล่าง</li></ol>`,
+        actions: [{ label: 'ยกเลิก' }, { label: 'เลือกไฟล์ PDF', primary: true, value: 'pdf' }]
+      });
+      if (m?.value === 'pdf') pickFiles('application/pdf,.pdf', addSlidesFiles);
+      return null;
+    }
     const r = await dialog({
       title: 'สไลด์ Canva',
       body: `

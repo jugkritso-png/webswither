@@ -2743,6 +2743,11 @@
     "กล้องเสมือนใช้ได้ในแอป WebMix Pro บนคอมพิวเตอร์": "The virtual camera works in the WebMix Pro desktop app",
     "กล้องเสมือนหยุด: {}": "Virtual camera stopped: {}",
     "เลือกกล้อง “WebMix Camera” ใน Zoom / Teams / Meet / OBS แล้วได้ภาพ Program เหมือนเว็บแคม — ล็อกอินและเข้าห้องประชุมในแอปนั้นตามปกติ": "Choose the “WebMix Camera” camera in Zoom / Teams / Meet / OBS to get the Program picture like a webcam — sign in and join meetings in that app as usual",
+    "อุปกรณ์นี้เปิดสไลด์จากลิงก์ Canva เป็นแหล่งภาพไม่ได้ (ต้องจับภาพหน้าต่าง ซึ่งทำได้เฉพาะบนคอมพิวเตอร์) — ใช้ไฟล์ PDF แทน ภาพคมกว่าและเปลี่ยนสไลด์จาก WebMix ได้": "This device can't use a Canva link as a source (it needs window capture, which only works on a computer) — use a PDF instead: it's sharper and you can change slides from WebMix",
+    "เปิดงานนำเสนอในแอปหรือเว็บ Canva → แชร์ → ดาวน์โหลด": "Open the presentation in the Canva app or website → Share → Download",
+    "ประเภทไฟล์: PDF มาตรฐาน → ดาวน์โหลด": "File type: PDF Standard → Download",
+    "กลับมาที่ WebMix กด “เลือกไฟล์ PDF” ด้านล่าง": "Back in WebMix, tap “Choose PDF file” below",
+    "เลือกไฟล์ PDF": "Choose PDF file",
     "ทีวี": "TV", "หน้า": "Page", "รายการ": "Item", "ความยาว": "Length", "เหลือ": "Remain", "สไลด์": "Slides"
   });
 })(window.WebMix = window.WebMix || {});

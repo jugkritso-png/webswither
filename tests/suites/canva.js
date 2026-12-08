@@ -32,6 +32,14 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.fill('.modal input[name=url]', 'https://example.com/x');
   await p.click('.modal-foot button:has-text("เปิดสไลด์")');
   ok('wrong link → warning', await p.waitForFunction(() => /ไม่ใช่ลิงก์ Canva/.test(document.querySelector('#toasts').textContent), null, { timeout: 3000 }).then(() => true, () => false));
+  // มือถือ (จับภาพหน้าต่างไม่ได้) → แนะนำ PDF จาก Canva และเปิดตัวเลือกไฟล์ PDF
+  await p.evaluate(() => { delete navigator.mediaDevices.getDisplayMedia; Object.defineProperty(navigator.mediaDevices, 'getDisplayMedia', { value: undefined, configurable: true }); });
+  await p.click('[data-action=add-menu]');
+  await p.click('button:has-text("สไลด์ Canva")');
+  ok('phone: explains the Canva → PDF route instead of an error', /ดาวน์โหลด/.test(await p.textContent('.modal')) && !(await p.$('.modal input[name=url]')));
+  const fc = p.waitForEvent('filechooser', { timeout: 3000 }).then(f => f, () => null);
+  await p.click('.modal-foot button:has-text("เลือกไฟล์ PDF")');
+  ok('…and opens the PDF file picker', !!(await fc));
   ok('no page errors', errs.length === 0, JSON.stringify(errs.slice(0, 3)));
   console.log(results.join('\n')); await b.close();
 })().catch(e => { console.log(results.join('\n')); console.error('CRASH', e.message); process.exit(1); });
