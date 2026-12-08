@@ -2525,16 +2525,19 @@
     }
   }
 
-  async function addScreen(target) {
+  // opts.name = ชื่อการ์ด · opts.prefer = 'window' ให้หน้าต่างเลือกเปิดที่แท็บ “หน้าต่าง” (เช่น ห้องประชุม Zoom / Meet)
+  async function addScreen(target, opts = {}) {
     if (!navigator.mediaDevices?.getDisplayMedia) {
       toast('อุปกรณ์/เบราว์เซอร์นี้ไม่รองรับการแชร์หน้าจอ (ใช้ได้บนคอมพิวเตอร์)', 'error');
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } }, audio: true });
+      const video = { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } };
+      if (opts.prefer) video.displaySurface = opts.prefer;
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video, audio: true, systemAudio: 'include' });
       if (target) { if (!target.removed) attachStream(target, stream); return; }
       const n = inputs.filter(i => i.type === 'screen').length + 1;
-      addStreamInput(stream, { type: 'screen', name: `SCREEN ${n}` });
+      addStreamInput(stream, { type: 'screen', name: opts.name ? `${opts.name}${n > 1 ? ' ' + n : ''}` : `SCREEN ${n}` });
     } catch (e) {
       if (e.name !== 'NotAllowedError') toast('แชร์หน้าจอไม่สำเร็จ: ' + e.message, 'error');
     }
@@ -7902,7 +7905,8 @@ onmessage = async e => {
   }
 
   // หน้าต่าง Program Output: ภาพเต็มจอไม่มีกรอบ · แถบควบคุมลอย (ON AIR · เวลา · จอ · เลือกจอ · ซ่อน · ออกจากเต็มจอ) หายเองใน 3 วินาที
-  function openOutputWindow() {
+  // opts.clean = ซ่อนแถบควบคุมตั้งแต่เปิด (แชร์หน้าต่างนี้เข้าห้องประชุม — ผู้ชมไม่เห็นแถบ) · กด H เพื่อแสดง
+  function openOutputWindow(opts = {}) {
     if (desktop && desktop.mobile) { toast('แอป Android เปิดหน้าต่างแยกไม่ได้ — ต่อจอผ่าน HDMI หรือ Cast แล้วกดปุ่มเต็มจอบนจอ Program แทน', 'warn', 6000); return; }
     const win = window.open('about:blank', 'webmix-program-output', 'width=1280,height=720');
     if (!win) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ — อนุญาต Pop-up สำหรับเว็บนี้ก่อน', 'warn'); return; }
@@ -7928,6 +7932,7 @@ onmessage = async e => {
     let idleT = 0;
     const wake = () => { d.body.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => d.body.classList.add('idle'), 3000); };
     d.addEventListener('mousemove', wake); d.addEventListener('keydown', wake); wake();
+    if (opts.clean) d.body.classList.add('hide');
     // แอปบนคอมพิวเตอร์: WebView เต็มจอระดับ element ไม่ได้ (macOS) → สั่งหน้าต่างเต็มจอจริงผ่านแอป · จำจอที่เลือกไว้ เปิดครั้งหน้าเต็มจอบนจอนั้นเอง
     const native = !!(desktop && desktop.windowFullscreen);
     const TITLE = 'WebMix — Program Output', MON_KEY = 'webmix:output-monitor';
@@ -8727,6 +8732,8 @@ onmessage = async e => {
     }).then(r => r?.value === 'hold');
   }
 
+  // ห้องประชุมออนไลน์ Zoom / Meet / Teams → assets/js/meeting.js
+  const { openMeetingDialog } = window.WebMix.createMeeting({ dialog, addScreen, openOutputWindow, openRtmpInputDialog });
   // ตั้งเซิร์ฟเวอร์ของฉัน (ไม่ต้องพิมพ์คำสั่ง) → assets/js/serversetup.js
   const { openServerSetup } = window.WebMix.createServerSetup({
     dialog, saveSettings, updateStatus, get settings() { return settings; }
@@ -9876,6 +9883,7 @@ onmessage = async e => {
       ['phone', 'กล้องมือถือไร้สาย', 'สแกน QR ด้วยมือถืออีกเครื่อง แล้วใช้เป็นกล้อง', showWirelessDialog],
       ['headphones', 'แขกรับเชิญทางไกล', 'ส่งลิงก์ให้แขก คุยกันได้ทั้งภาพและเสียง', addGuest],
       ['video', 'กล้อง IP (RTSP)', 'กล้องวงจรปิด / PTZ เช่น Hikvision Dahua Tapo Reolink', () => openRtspDialog()],
+      ['video', 'ห้องประชุม Zoom / Meet / Teams', 'ส่งภาพ WebMix เข้าห้องประชุม หรือดึงผู้ร่วมประชุมมาเป็นแหล่งภาพ', () => openMeetingDialog()],
       ['broadcast', 'รับ RTMP', 'OBS / vMix / แอปมือถือ / โดรน ส่งภาพเข้ามา', openRtmpInputDialog],
       ['broadcast', 'สัญญาณ SRT', 'รับภาพจาก OBS / vMix / encoder', openSrtInputDialog],
       ['monitor', 'NDI® / OMT', 'รับภาพจาก vMix / OBS / กล้อง PTZ ในวง LAN (แอปเดสก์ท็อป)', () => openNetVideoDialog()]]],
@@ -10844,7 +10852,7 @@ onmessage = async e => {
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level }), load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, setOrient };
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level }), load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, setOrient };
   }
 
   boot();

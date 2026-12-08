@@ -246,6 +246,7 @@ async fn pick_folder(app: AppHandle) -> Option<String> {
 }
 
 /// ชื่อไฟล์/โฟลเดอร์ในส่วนหัว (หน้าเว็บส่งแบบ encodeURIComponent เพราะส่วนหัวรับได้แค่ ASCII)
+#[cfg(desktop)]
 fn uri_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());

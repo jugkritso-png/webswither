@@ -2365,6 +2365,9 @@ html.is-resizing iframe, html.is-resizing canvas { pointer-events: none; }
 .set-row > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--text); }
 .set-ver em { font-style: normal; padding: 1px 8px; border-radius: 999px; background: #111a2b; color: #a9c3ff; font-size: 11px; }
 .set-seg { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: #07090c; flex-wrap: wrap; }
+.mt-apps { margin-bottom: 10px; }
+.mt-steps { margin: 0 0 12px; padding-left: 20px; line-height: 1.7; }
+.mt-notes { padding-left: 18px; line-height: 1.6; }
 .set-seg button { height: 32px; padding: 0 12px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 .set-seg button.is-active { background: #1e232d; color: var(--text); }
 .set-sw { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); cursor: pointer; position: relative; }
