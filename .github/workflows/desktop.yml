@@ -149,6 +149,18 @@ jobs:
           else
             echo "::warning::ไม่พบ libomt/libvmx ใน release — แอปรอบนี้จะไม่มี OMT"; find "$D" -type f | head -40
           fi
+      # OMT จริง: ไลบรารีที่จะแนบไปกับแอป ส่งภาพ+เสียง → ค้นหา → รับกลับเองได้ (วางไว้ข้างโปรแกรม แบบเดียวกับในแอป)
+      - name: OMT self-test (real libomt)
+        if: env.OMT_BUNDLED == '1'
+        continue-on-error: true
+        shell: bash
+        working-directory: desktop
+        run: |
+          cargo build --release -p webmix-gateway --bin webmix-gateway
+          GW=target/release/webmix-gateway; [ "$RUNNER_OS" = Windows ] && GW=$GW.exe
+          cp src-tauri/omt/* target/release/
+          "$GW" --netvideo-selftest omt
+
       # ffmpeg ในตัวแอป macOS (ผู้ใช้ไม่ต้องติดตั้ง Homebrew / ffmpeg) — คอมไพล์เองจากซอร์ส เก็บแคชตามสคริปต์
       - name: Cache ffmpeg for macOS
         if: runner.os == 'macOS'
