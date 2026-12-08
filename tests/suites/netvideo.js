@@ -55,7 +55,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
 
   // หน้าตั้งค่า → NDI / OMT: ค้นหาทั้งสองแบบพร้อมกัน · เพิ่มเป็นแหล่งภาพได้จากรายการ
   await p.click('[data-action=settings]'); await p.click('[data-mtab=netvideo]');
-  const scanned = await p.waitForFunction(() => document.querySelectorAll('.nv-col .nv-src').length >= 2, null, { timeout: 12000 }).then(() => true, () => false);
+  const scanned = await p.waitForFunction(() => [...document.querySelectorAll('.nv-col')].length >= 2 && [...document.querySelectorAll('.nv-col')].every(c => c.querySelector('.nv-src') && /พบ/.test(c.querySelector('.nv-st').textContent)), null, { timeout: 20000 }).then(() => true, () => false);
   const cols = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('.nv-col')].map(c => [c.dataset.proto, { st: c.querySelector('.nv-st').textContent, list: c.querySelector('.nv-list').textContent.replace(/\s+/g, ' ') }])));
   ok('settings tab finds NDI and OMT sources side by side', scanned && /WebMix Program/.test(cols.ndi.list) && /WebMix OMT/.test(cols.omt.list) && /พบ/.test(cols.ndi.st) && /พบ/.test(cols.omt.st), JSON.stringify(cols));
   await p.screenshot({ path: S + '/netvideo-scan.png' });
