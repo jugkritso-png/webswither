@@ -2722,6 +2722,16 @@
     "หน้าต่างห้องประชุม: ใช้ได้กับทุกแอป — เลือกหน้าต่าง Zoom / Meet / Teams แล้วเปิด “แชร์เสียง” (Mac ต้องอนุญาต “บันทึกหน้าจอ” ให้แอปนี้ในตั้งค่าระบบ)": "Meeting window: works with any app — choose the Zoom / Meet / Teams window and turn on “share audio” (on a Mac, allow Screen Recording for this app in System Settings)",
     "Zoom RTMP: เปิด Allow live streaming → Custom Live Streaming Service ในหน้าเว็บตั้งค่า Zoom · ระหว่างประชุมกด More → Live on Custom Live Streaming Service แล้ววาง URL และ Stream key จาก WebMix": "Zoom RTMP: enable Allow live streaming → Custom Live Streaming Service in Zoom's web settings · in the meeting click More → Live on Custom Live Streaming Service and paste the URL and stream key from WebMix",
     "ฟังเสียงด้วยหูฟัง ไม่ให้เสียงห้องประชุมย้อนกลับเข้าไมค์ (เสียงสะท้อน)": "Listen on headphones so meeting audio doesn't feed back into the mic (echo)",
+    "สไลด์ Canva": "Canva slides",
+    "ลิงก์การนำเสนอ Canva": "Canva presentation link",
+    "ใน Canva กด แชร์ → “ทุกคนที่มีลิงก์” เปลี่ยนเป็น “ดูได้” → คัดลอกลิงก์ มาวางที่นี่": "In Canva click Share → set “Anyone with the link” to “Can view” → copy the link and paste it here",
+    "WebMix เปิดสไลด์ในหน้าต่างใหม่ → เลือกหน้าต่างนั้นในหน้าต่างแชร์": "WebMix opens the slides in a new window → choose that window in the share picker",
+    "เปลี่ยนสไลด์: คลิกที่หน้าต่างสไลด์แล้วกดลูกศร ← → (ห้ามย่อหน้าต่างลง)": "Change slides: click the slides window and press ← → (don't minimise it)",
+    "สไลด์ PDF": "PDF slides",
+    "เปิดสไลด์": "Open slides",
+    "ไม่ใช่ลิงก์ Canva — ใช้ลิงก์จากปุ่ม แชร์ ของ Canva (canva.com/design/…)": "Not a Canva link — use the link from Canva's Share button (canva.com/design/…)",
+    "วางลิงก์การนำเสนอจาก Canva แล้วใช้เป็นแหล่งภาพ": "Paste a Canva presentation link and use it as a source",
+    "อยากเปลี่ยนสไลด์จาก WebMix / รีโมตพรีเซนต์ และภาพคมที่สุด: ใน Canva กด แชร์ → ดาวน์โหลด → PDF แล้วใช้": "For changing slides from WebMix or a presentation clicker, and the sharpest picture: in Canva click Share → Download → PDF, then use",
     "ทีวี": "TV", "หน้า": "Page", "รายการ": "Item", "ความยาว": "Length", "เหลือ": "Remain", "สไลด์": "Slides"
   });
 })(window.WebMix = window.WebMix || {});

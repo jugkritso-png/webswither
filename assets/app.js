@@ -4126,6 +4126,40 @@
     await openWebSource(url);
   }
 
+  // สไลด์ Canva: ลิงก์แชร์ (canva.com/design/…/view หรือ /edit หรือ canva.link) → หน้านำเสนอแบบไม่มีแถบเมนู (?embed)
+  function canvaUrl(raw) {
+    const u = normUrl(raw);
+    if (!u) return '';
+    const x = new URL(u), host = x.hostname.replace(/^www\./, '');
+    if (host === 'canva.link') return x.href;
+    if (!/(^|\.)canva\.com$/.test(host)) return '';
+    const m = x.pathname.match(/^\/design\/([A-Za-z0-9_-]+)(?:\/([A-Za-z0-9_-]+))?/);
+    if (!m) return '';
+    return `https://www.canva.com/design/${m[1]}${m[2] && !/^(view|edit|watch)$/.test(m[2]) ? '/' + m[2] : ''}/view?embed`;
+  }
+  async function addCanvaInput() {
+    const r = await dialog({
+      title: 'สไลด์ Canva',
+      body: `
+        <label class="field"><span>ลิงก์การนำเสนอ Canva</span><input name="url" class="input mono" placeholder="https://www.canva.com/design/…/view"></label>
+        <ol class="mt-steps note">
+          <li>ใน Canva กด แชร์ → “ทุกคนที่มีลิงก์” เปลี่ยนเป็น “ดูได้” → คัดลอกลิงก์ มาวางที่นี่</li>
+          <li>WebMix เปิดสไลด์ในหน้าต่างใหม่ → เลือกหน้าต่างนั้นในหน้าต่างแชร์</li>
+          <li>เปลี่ยนสไลด์: คลิกที่หน้าต่างสไลด์แล้วกดลูกศร ← → (ห้ามย่อหน้าต่างลง)</li></ol>
+        <p class="note">อยากเปลี่ยนสไลด์จาก WebMix / รีโมตพรีเซนต์ และภาพคมที่สุด: ใน Canva กด แชร์ → ดาวน์โหลด → PDF แล้วใช้ <button type="button" class="btn btn-sm" data-canva-pdf>สไลด์ PDF</button></p>`,
+      actions: [{ label: 'ยกเลิก' }, { label: 'เปิดสไลด์', primary: true, value: 'ok' }],
+      onOpen(modal) {
+        $('[data-canva-pdf]', modal).addEventListener('click', () => { modal.querySelector('[data-close]')?.click(); pickFiles('application/pdf,.pdf', addSlidesFiles); });
+      }
+    });
+    if (!r || r.value !== 'ok') return null;
+    const url = canvaUrl(r.form.url.value);
+    if (!url) { toast('ไม่ใช่ลิงก์ Canva — ใช้ลิงก์จากปุ่ม แชร์ ของ Canva (canva.com/design/…)', 'warn', 6000); return null; }
+    const inp = await openWebSource(url);
+    if (inp && inp.name !== 'CANVA') { inp.name = 'CANVA'; renderInputs(); refreshSourceSelects(); }
+    return inp;
+  }
+
   /* ------------------------------------------- สีพื้น (Colour) — สีเดียว / ไล่สี / ความโปร่ง */
   const COLOUR_PRESETS = [['ดำโปร่ง 50%', { a: '#000000', b: '#000000', grad: 'none', alpha: 0.5 }], ['ขาว', { a: '#ffffff', b: '#ffffff', grad: 'none', alpha: 1 }],
     ['น้ำเงินไล่ดำ', { a: '#1d4ed8', b: '#020617', grad: 'v', alpha: 1 }], ['แดงข่าว', { a: '#b91c1c', b: '#450a0a', grad: 'h', alpha: 1 }], ['เขียวคีย์', { a: '#00b140', b: '#00b140', grad: 'none', alpha: 1 }]];
@@ -9874,6 +9908,7 @@ onmessage = async e => {
       ['film', 'ไฟล์วิดีโอ', 'MP4 / WebM จากเครื่องนี้', () => pickFiles('video/*', addVideoFiles)],
       ['repeat', 'Playlist', 'วิดีโอและรูปหลายไฟล์เล่นต่อกัน', addPlaylist],
       ['image', 'ภาพนิ่ง / โลโก้', 'PNG พื้นโปร่งใสใช้เป็นโลโก้มุมจอได้', () => pickFiles('image/*', addImageFiles)],
+      ['globe', 'สไลด์ Canva', 'วางลิงก์การนำเสนอจาก Canva แล้วใช้เป็นแหล่งภาพ', () => addCanvaInput()],
       ['type', 'สไลด์ PDF / PowerPoint', 'เปลี่ยนหน้าด้วย ‹ › ปุ่มลูกศร หรือรีโมตพรีเซนต์', () => pickFiles('application/pdf,.pdf', addSlidesFiles)],
       ['image', 'สไลด์โชว์รูป (Photos)', 'เลือกหลายรูป เปลี่ยนเองทุก N วินาทีแบบจางผ่าน หรือกด ‹ › เอง', () => pickFiles('image/*', files => addStillsFiles('photos', files))],
       ['film', 'ลำดับภาพ (Image Sequence)', 'ไฟล์ PNG เรียงเลข (เช่น frame_0001.png) เล่นเป็นแอนิเมชัน — พื้นโปร่งใสซ้อนบน Overlay ได้', () => pickFiles('image/*', files => addStillsFiles('imgseq', files))],
@@ -10852,7 +10887,7 @@ onmessage = async e => {
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level }), load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, setOrient };
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level }), load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, canvaUrl, addCanvaInput, setOrient };
   }
 
   boot();
