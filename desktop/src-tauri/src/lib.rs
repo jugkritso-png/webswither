@@ -485,6 +485,8 @@ fn enable_linux_media(window: &tauri::WebviewWindow) {
 /// เปิด "feature" ของ WebKitGTK (API มีตั้งแต่ 2.42) — หาฟังก์ชันตอนรันด้วย dlsym
 /// เพื่อให้แอปยังเปิดได้บน WebKitGTK รุ่นเก่าที่ไม่มี API นี้
 #[cfg(target_os = "linux")]
+mod vcam;
+
 mod webkit_features {
     use std::ffi::{c_char, c_void, CStr};
     use webkit2gtk::glib::translate::ToGlibPtr;
@@ -855,6 +857,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     builder
         .manage(AppState::default())
+        .manage(vcam::Vcam::default())
         .invoke_handler(tauri::generate_handler![
             desktop_info,
             pick_folder,
@@ -867,6 +870,10 @@ pub fn run() {
             selftest_cleanup,
             set_live,
             save_as,
+            vcam::vcam_info,
+            vcam::vcam_start,
+            vcam::vcam_frame,
+            vcam::vcam_stop,
             monitors,
             window_fullscreen,
             window_state,

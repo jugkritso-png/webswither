@@ -46,6 +46,11 @@
       if (r && r.dir) try { localStorage.setItem('webmix:save-dir', r.dir); } catch (e) { /* ไม่มีที่เก็บ */ }
       return r;
     },
+    // กล้องเสมือน WebMix Camera: info → { supported, device, reason, running } · frame(RGBA ขนาด width×height×4)
+    vcamInfo: () => invoke('vcam_info').catch(e => ({ supported: false, device: '', reason: String(e), running: false })),
+    vcamStart: (width, height, fps) => invoke('vcam_start', { width, height, fps }),
+    vcamFrame: bytes => invoke('vcam_frame', bytes),
+    vcamStop: () => invoke('vcam_stop').catch(() => {}),
     setLive: (active, text) => invoke('set_live', { active: !!active, text: String(text || '') }).catch(() => {}),
     // จอที่ต่ออยู่ → [{ index, name, width, height, x, y, scale, primary }] · หน้าต่างแยก (หาจากชื่อหน้าต่าง) เต็มจอบนจอที่เลือก
     monitors: () => invoke('monitors').catch(() => []),

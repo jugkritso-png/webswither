@@ -30,6 +30,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.click('[data-mt-app=teams]');
   ok('switching to Teams shows its steps', /Include computer sound/.test(await p.textContent('.mt-howto')));
 
+  ok('browser: virtual camera button disabled with the reason', await p.isDisabled('[data-vc=toggle]') && /แอป WebMix Pro บนคอมพิวเตอร์/.test(await p.textContent('.vc-status')));
   const [win] = await Promise.all([p.waitForEvent('popup'), p.click('[data-mt=share]')]);
   await win.waitForTimeout(500);
   ok('share window opens with the control bar hidden (clean picture for the meeting)', await win.evaluate(() => document.title === 'WebMix — Program Output' && document.body.classList.contains('hide')));

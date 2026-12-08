@@ -23,7 +23,11 @@
         title: 'ห้องประชุมออนไลน์ — Zoom / Meet / Teams',
         wide: true,
         body: `
-          <h3 class="set-h">ส่งภาพ WebMix เข้าห้องประชุม</h3>
+          <h3 class="set-h">กล้องเสมือน “WebMix Camera”</h3>
+          <p class="note">เลือกกล้อง “WebMix Camera” ใน Zoom / Teams / Meet / OBS แล้วได้ภาพ Program เหมือนเว็บแคม — ล็อกอินและเข้าห้องประชุมในแอปนั้นตามปกติ</p>
+          <div class="vc-row"><select class="select" data-vc-size>${studio.VCAM_SIZES.map(s => `<option value="${s}" ${s === studio.vcam.size ? 'selected' : ''}>${s.replace('x', '×')}</option>`).join('')}</select>
+            <button type="button" class="btn btn-primary" data-vc="toggle" disabled>กำลังตรวจ…</button> <span class="vc-status note"></span></div>
+          <h3 class="set-h">ส่งภาพ WebMix เข้าห้องประชุม (แชร์หน้าต่าง)</h3>
           <p class="note">ผู้ร่วมประชุมเห็นภาพ Program (กราฟิก ไตเติล ภาพซ้อน ครบ) แทนการแชร์ทั้งจอ — ไม่ต้องติดตั้งโปรแกรมเพิ่ม</p>
           <div class="set-seg mt-apps">${Object.entries(APPS).map(([k, a]) => `<button type="button" data-mt-app="${k}" class="${k === app ? 'is-active' : ''}">${esc(a.name)}</button>`).join('')}</div>
           <div class="mt-howto">${steps(app)}</div>
@@ -39,6 +43,22 @@
           </ul>`,
         actions: [{ label: 'ปิด', primary: true }],
         onOpen(modal) {
+          const btn = $('[data-vc=toggle]', modal), st = $('.vc-status', modal);
+          const paint = async () => {
+            const i = await studio.vcamInfo();
+            const on = studio.vcam.running;
+            btn.disabled = !on && !i.device;
+            btn.textContent = on ? 'หยุดกล้องเสมือน' : 'เริ่มกล้องเสมือน';
+            btn.classList.toggle('btn-danger', on);
+            st.textContent = on ? `กำลังส่งภาพไป ${studio.vcam.device}` : i.device ? `พร้อม · ${i.device}` : i.reason;
+          };
+          paint();
+          btn.addEventListener('click', async () => {
+            if (studio.vcam.running) { studio.vcamStop(); paint(); return; }
+            btn.disabled = true;
+            try { await studio.vcamStart($('[data-vc-size]', modal).value); studio.toast('เริ่มกล้องเสมือนแล้ว — เลือกกล้อง “WebMix Camera” ในแอปประชุม', 'success', 6000); } catch (err) { studio.toast(`เริ่มกล้องเสมือนไม่ได้: ${err && err.message || err}`, 'error', 7000); }
+            paint();
+          });
           modal.addEventListener('click', e => {
             const a = e.target.closest('[data-mt-app]');
             if (a) {

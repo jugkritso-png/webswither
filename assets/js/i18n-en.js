@@ -2732,6 +2732,17 @@
     "ไม่ใช่ลิงก์ Canva — ใช้ลิงก์จากปุ่ม แชร์ ของ Canva (canva.com/design/…)": "Not a Canva link — use the link from Canva's Share button (canva.com/design/…)",
     "วางลิงก์การนำเสนอจาก Canva แล้วใช้เป็นแหล่งภาพ": "Paste a Canva presentation link and use it as a source",
     "อยากเปลี่ยนสไลด์จาก WebMix / รีโมตพรีเซนต์ และภาพคมที่สุด: ใน Canva กด แชร์ → ดาวน์โหลด → PDF แล้วใช้": "For changing slides from WebMix or a presentation clicker, and the sharpest picture: in Canva click Share → Download → PDF, then use",
+    "กล้องเสมือน “WebMix Camera”": "Virtual camera “WebMix Camera”",
+    "กำลังตรวจ…": "Checking…",
+    "ส่งภาพ WebMix เข้าห้องประชุม (แชร์หน้าต่าง)": "Send WebMix into a meeting (share a window)",
+    "หยุดกล้องเสมือน": "Stop virtual camera",
+    "เริ่มกล้องเสมือน": "Start virtual camera",
+    "กำลังส่งภาพไป {}": "Sending to {}",
+    "เริ่มกล้องเสมือนแล้ว — เลือกกล้อง “WebMix Camera” ในแอปประชุม": "Virtual camera started — choose the “WebMix Camera” camera in your meeting app",
+    "เริ่มกล้องเสมือนไม่ได้: {}": "Couldn't start the virtual camera: {}",
+    "กล้องเสมือนใช้ได้ในแอป WebMix Pro บนคอมพิวเตอร์": "The virtual camera works in the WebMix Pro desktop app",
+    "กล้องเสมือนหยุด: {}": "Virtual camera stopped: {}",
+    "เลือกกล้อง “WebMix Camera” ใน Zoom / Teams / Meet / OBS แล้วได้ภาพ Program เหมือนเว็บแคม — ล็อกอินและเข้าห้องประชุมในแอปนั้นตามปกติ": "Choose the “WebMix Camera” camera in Zoom / Teams / Meet / OBS to get the Program picture like a webcam — sign in and join meetings in that app as usual",
     "ทีวี": "TV", "หน้า": "Page", "รายการ": "Item", "ความยาว": "Length", "เหลือ": "Remain", "สไลด์": "Slides"
   });
 })(window.WebMix = window.WebMix || {});

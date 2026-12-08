@@ -22,6 +22,10 @@ const MOCK = () => {
     rec_patch: (body, h) => { const f = files[h['x-rec-id']]; const pos = +h['x-position']; const b = bytes(body); if (pos + b.length > f.data.length) throw new Error('ตำแหน่งเกินขนาดไฟล์'); f.data.set(b, pos); return null; },
     rec_close: ({ id }) => { files[id].closed = true; return { path: files[id].name, bytes: files[id].data.length }; },
     save_as: (body, h) => { const r = { name: decodeURIComponent(h['x-name']), dir: h['x-dir'] ? decodeURIComponent(h['x-dir']) : '', bytes: bytes(body).length, text: new TextDecoder().decode(bytes(body)) }; (window.__saves = window.__saves || []).push(r); if (window.__saveCancel) return null; return { path: `/Users/u/Shows/${r.name}`, dir: '/Users/u/Shows' }; },
+    vcam_info: () => ({ supported: true, device: '/dev/video9', reason: '', running: !!window.__vc }),
+    vcam_start: ({ width, height, fps }) => { window.__vc = { width, height, fps, frames: 0, bad: 0 }; return '/dev/video9'; },
+    vcam_frame: body => { const v = window.__vc; if (!v) return false; if (bytes(body).length === v.width * v.height * 4) v.frames++; else v.bad++; return true; },
+    vcam_stop: () => { window.__vcStopped = true; window.__vc = null; return null; },
     monitors: () => [{ index: 0, name: 'Built-in Retina Display', width: 3024, height: 1964, x: 0, y: 0, scale: 2, primary: true },
       { index: 1, name: 'HDMI TV', width: 1920, height: 1080, x: 1512, y: 0, scale: 1, primary: false }],
     window_fullscreen: ({ title, on, monitor }) => { (window.__fs = window.__fs || []).push({ title, on, monitor }); window.__fsOn = on; window.__fsMon = monitor == null ? window.__fsMon : monitor; return on; },
@@ -131,6 +135,24 @@ const MOCK = () => {
     await p.waitForTimeout(300);
     ok('cancelling Save As saves nothing and shows no success toast', r === null && !/บันทึกไฟล์โชว์/.test(await p.textContent('#toasts')));
     await p.evaluate(() => { window.__saveCancel = false; });
+  }
+  // กล้องเสมือน WebMix Camera: เริ่มจากหน้าต่างห้องประชุม → ส่งเฟรม RGBA ขนาดที่เลือกต่อเนื่อง → หยุดได้
+  {
+    await p.evaluate(() => { window.webmix.openMeetingDialog(); });
+    await p.waitForSelector('[data-vc=toggle]:not([disabled])');
+    ok('virtual camera shows the device it will use', /\/dev\/video9/.test(await p.textContent('.vc-status')));
+    await p.selectOption('[data-vc-size]', '640x360');
+    await p.click('[data-vc=toggle]');
+    ok('starts at the chosen size', await until(() => p.evaluate(() => window.__vc && window.__vc.width === 640 && window.__vc.height === 360 && window.__vc.fps === 30), 3000));
+    await p.waitForTimeout(1500);
+    const vc = await p.evaluate(() => window.__vc);
+    ok('sends whole RGBA frames continuously', vc.frames >= 15 && vc.bad === 0, JSON.stringify(vc));
+    ok('button switches to stop', /หยุดกล้องเสมือน/.test(await p.textContent('[data-vc=toggle]')));
+    await p.click('[data-vc=toggle]');
+    const n = await p.evaluate(() => window.webmix.vcam.sent);
+    await p.waitForTimeout(500);
+    ok('stop ends the camera and frames stop', await p.evaluate(n => window.__vcStopped && !window.webmix.vcam.running && window.webmix.vcam.sent <= n + 1, n));
+    await p.keyboard.press('Escape');
   }
   // หน้าต่าง Program Output: เลือกจอแล้วแอปสั่งหน้าต่างเต็มจอบนจอนั้น (WebView บน Mac เต็มจอเองไม่ได้) · จำจอไว้ เปิดครั้งหน้าเต็มจอเอง
   {
