@@ -8783,7 +8783,10 @@ onmessage = async e => {
 
   // ห้องประชุมออนไลน์ Zoom / Meet / Teams → assets/js/meeting.js
   const { vcam, vcamInfo, vcamStart, vcamStop, VCAM_SIZES } = window.WebMix.createVcam({ pgmCanvas, toast, desktop });
-  const { openMeetingDialog } = window.WebMix.createMeeting({ dialog, addScreen, openOutputWindow, openRtmpInputDialog, vcam, vcamInfo, vcamStart, vcamStop, VCAM_SIZES, toast });
+  const { openMeetingDialog } = window.WebMix.createMeeting({ dialog, addScreen, openOutputWindow, openRtmpInputDialog, vcam, vcamInfo, VCAM_SIZES, toast,
+    // เปิด/ปิดจากหน้าต่างห้องประชุมก็จำไว้ในตั้งค่าเหมือนกัน
+    vcamStart: async size => { await vcamStart(size); settings.vcam = { on: true, size }; saveSettings(); },
+    vcamStop: () => { vcamStop(); settings.vcam = { ...(settings.vcam || {}), on: false }; saveSettings(); } });
   // ตั้งเซิร์ฟเวอร์ของฉัน (ไม่ต้องพิมพ์คำสั่ง) → assets/js/serversetup.js
   const { openServerSetup } = window.WebMix.createServerSetup({
     dialog, saveSettings, updateStatus, get settings() { return settings; }
@@ -9050,7 +9053,27 @@ onmessage = async e => {
         ${row('ข้อมูลในเครื่องนี้', '<button type="button" class="btn btn-sm" data-x-act="export">ส่งออกโชว์เป็นไฟล์</button>')}
       </div>`;
   }
+  // กล้องเสมือน WebMix Camera ในตั้งค่า (วิดีโอและเอาต์พุต): เปิด/ปิด และขนาดภาพ — มีผลทันที · จำไว้ เปิดแอปครั้งหน้าเริ่มเอง
+  function vcamSettingsHtml() {
+    const v = settings.vcam || {};
+    return `<div class="field vc-set"><span>กล้องเสมือน “WebMix Camera” — ใช้ภาพ Program เป็นกล้องใน Zoom / Teams / Meet / OBS</span>
+      <div class="vc-row"><label class="set-sw vc-sw"><span><b>เปิดกล้องเสมือน</b></span><input type="checkbox" data-x="vcam" ${vcam.running ? 'checked' : ''}><i aria-hidden="true"></i></label>
+        <select class="select" data-x="vcamSize">${VCAM_SIZES.map(z => `<option value="${z}" ${z === (v.size || vcam.size) ? 'selected' : ''}>${z.replace('x', '×')}</option>`).join('')}</select></div>
+      <p class="note vc-set-status"></p></div>`;
+  }
+  async function vcamSettingsPaint(modal) {
+    const box = $('.vc-set', modal); if (!box) return;
+    const i = await vcamInfo(), sw = $('[data-x=vcam]', box);
+    sw.checked = vcam.running; sw.disabled = !vcam.running && !i.device;
+    $('.vc-set-status', box).textContent = vcam.running ? `กำลังส่งภาพไป ${vcam.device} · ${vcam.size.replace('x', '×')}` : i.device ? `พร้อม · ${i.device}` : i.reason;
+  }
+  async function vcamApply(on, size) {
+    settings.vcam = { on, size }; saveSettings();
+    if (!on) { vcamStop(); return; }
+    try { await vcamStart(size); } catch (e) { settings.vcam.on = false; saveSettings(); toast(`เริ่มกล้องเสมือนไม่ได้: ${e && e.message || e}`, 'error', 7000); }
+  }
   function bindSettingsExtra(modal) {
+    vcamSettingsPaint(modal);
     modal.addEventListener('click', e => {
       const b = e.target.closest('[data-x-seg]');
       if (b) {
@@ -9071,6 +9094,11 @@ onmessage = async e => {
       if (!k) return;
       if (k === 'keepAwake') { settings.keepAwake = e.target.checked; saveSettings(); updateOnAir(); }
       else if (k === 'playOnCut') { settings.playOnCut = e.target.checked; saveSettings(); }
+      else if (k === 'vcam' || k === 'vcamSize') {
+        const on = k === 'vcam' ? e.target.checked : vcam.running, size = $('[data-x=vcamSize]', modal).value;
+        if (k === 'vcamSize' && !on) { settings.vcam = { on: false, size }; saveSettings(); return; }
+        vcamApply(on, size).then(() => vcamSettingsPaint(modal));
+      }
       else if (k === 'autoUpdate') { settings.autoUpdate = e.target.checked; saveSettings(); }
       else if (k === 'limiter') { audio.ensure(); audio.setLimiter(e.target.checked); renderMixer(); }
       else if (k === 'sink') { store.set('monitorSink', e.target.value); applySink(); }
@@ -9131,6 +9159,7 @@ onmessage = async e => {
           </div>
           <label class="check"><input type="checkbox" name="failBack" ${settings.failover.back ? 'checked' : ''}> กลับภาพเดิมให้เองเมื่อสัญญาณกลับมานิ่ง 3 วินาที (ไม่ติ๊ก = มีปุ่มให้กดกลับเอง)</label>
           <p class="note">ระหว่างบันทึก ไฟล์ถูกเขียนลง${recFolder ? 'โฟลเดอร์ที่เลือก' : canUseOpfs ? 'ดิสก์ (พื้นที่ชั่วคราวของเบราว์เซอร์) แล้วดาวน์โหลดเมื่อหยุด' : ' RAM — บันทึกนาน ๆ ควรใช้ Chrome หรือ Edge'} จึงบันทึกนานหลายชั่วโมงได้โดยไม่กินหน่วยความจำ</p>
+ ${vcamSettingsHtml()}
           <p class="note warn res-4k-note" ${RESOLUTIONS[settings.resolution][1] >= 1440 ? '' : 'hidden'}>ความละเอียด 1440p/4K ต้องใช้คอมพิวเตอร์แรง (แนะนำ CPU 8 คอร์ขึ้นไปหรือมีการ์ดจอแยก) และอินเทอร์เน็ตขาขึ้นอย่างน้อย 1.5 เท่าของบิตเรต · Stream Gateway ควรมี 8 vCPU ขึ้นไป · Facebook และ Twitch รับสูงสุด 1080p ส่วน YouTube รับได้ถึง 4K</p>
         </div>
         <div class="modal-pane" data-mpane="stream">
@@ -10874,6 +10903,9 @@ onmessage = async e => {
     show.ready = true;
     show.autosave(true);
     setInterval(() => show.autosave(), 1500);
+    // กล้องเสมือนเปิดค้างไว้ครั้งก่อน → เริ่มเองเมื่อเปิดแอป (ไม่สำเร็จ = แจ้งครั้งเดียว ไม่เปิดค้างไว้)
+    if (desktop && !desktop.mobile && settings.vcam?.on) desktop.ready.then(() => vcamStart(settings.vcam.size || '1280x720'))
+      .catch(e => { settings.vcam.on = false; saveSettings(); toast(`กล้องเสมือนเริ่มเองไม่ได้: ${e && e.message || e}`, 'warn', 7000); });
     addEventListener('pagehide', () => show.autosave());
     mediaStore.prune(new Set(['stinger', ...inputs.filter(i => i.type === 'media' || i.type === 'image' || i.type === 'slides' || i.type === 'lottie').map(i => i.id),
       ...inputs.filter(i => i.type === 'vset').map(i => i.id + '-bg'),

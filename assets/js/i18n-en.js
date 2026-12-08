@@ -2748,6 +2748,10 @@
     "ประเภทไฟล์: PDF มาตรฐาน → ดาวน์โหลด": "File type: PDF Standard → Download",
     "กลับมาที่ WebMix กด “เลือกไฟล์ PDF” ด้านล่าง": "Back in WebMix, tap “Choose PDF file” below",
     "เลือกไฟล์ PDF": "Choose PDF file",
+    "กล้องเสมือน “WebMix Camera” — ใช้ภาพ Program เป็นกล้องใน Zoom / Teams / Meet / OBS": "Virtual camera “WebMix Camera” — use the Program picture as a camera in Zoom / Teams / Meet / OBS",
+    "เปิดกล้องเสมือน": "Virtual camera on",
+    "กล้องเสมือนเริ่มเองไม่ได้: {}": "The virtual camera couldn't start by itself: {}",
+    "กำลังส่งภาพไป {} · {}": "Sending to {} · {}",
     "ทีวี": "TV", "หน้า": "Page", "รายการ": "Item", "ความยาว": "Length", "เหลือ": "Remain", "สไลด์": "Slides"
   });
 })(window.WebMix = window.WebMix || {});

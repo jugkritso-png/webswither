@@ -154,6 +154,29 @@ const MOCK = () => {
     ok('stop ends the camera and frames stop', await p.evaluate(n => window.__vcStopped && !window.webmix.vcam.running && window.webmix.vcam.sent <= n + 1, n));
     await p.keyboard.press('Escape');
   }
+  // ตั้งค่า → วิดีโอและเอาต์พุต: เปิด/ปิดกล้องเสมือนและเลือกขนาดได้ · จำไว้ เปิดแอปครั้งหน้าเริ่มเอง
+  {
+    await p.click('[data-action=settings]'); await p.waitForSelector('.set-modal');
+    await p.click('[data-mtab=output]');
+    await p.waitForSelector('[data-x=vcam]:not([disabled])');
+    ok('output settings show the virtual camera device', /\/dev\/video9/.test(await p.textContent('.vc-set-status')));
+    await p.selectOption('[data-x=vcamSize]', '1920x1080');
+    await p.click('.vc-sw');
+    ok('switch on starts the camera at the chosen size', await until(() => p.evaluate(() => window.__vc && window.__vc.width === 1920 && window.webmix.settings.vcam.on === true), 3000));
+    ok('status says where it sends', await until(async () => /กำลังส่งภาพไป \/dev\/video9 · 1920×1080/.test(await p.textContent('.vc-set-status')), 3000));
+    await p.selectOption('[data-x=vcamSize]', '640x360');
+    ok('changing size while on restarts at the new size', await until(() => p.evaluate(() => window.__vc && window.__vc.width === 640), 3000));
+    await p.click('.vc-sw');
+    ok('switch off stops it and remembers off', await until(() => p.evaluate(() => !window.webmix.vcam.running && window.webmix.settings.vcam.on === false), 3000));
+    await p.click('.vc-sw');
+    await until(() => p.evaluate(() => window.webmix.vcam.running), 3000);
+    await p.keyboard.press('Escape');
+    // เปิดแอปใหม่ (โหลดหน้าใหม่) ขณะเปิดไว้ → เริ่มเอง
+    await p.evaluate(() => { window.webmix.vcam.running = false; });
+    await p.reload(); await p.waitForTimeout(1500);
+    ok('turned on last time → starts by itself when the app opens', await until(() => p.evaluate(() => window.webmix.vcam.running && window.__vc && window.__vc.width === 640), 5000));
+    await p.evaluate(() => { window.webmix.settings.vcam.on = false; });
+  }
   // หน้าต่าง Program Output: เลือกจอแล้วแอปสั่งหน้าต่างเต็มจอบนจอนั้น (WebView บน Mac เต็มจอเองไม่ได้) · จำจอไว้ เปิดครั้งหน้าเต็มจอเอง
   {
     const [win] = await Promise.all([p.waitForEvent('popup'), p.evaluate(() => window.webmix.openOutputWindow())]);
