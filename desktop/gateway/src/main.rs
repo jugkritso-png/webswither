@@ -31,7 +31,9 @@ async fn main() {
         webmix_gateway::feed::set_enabled(true);
         std::thread::spawn(|| {
             let (w, h) = (320u32, 180u32);
-            for n in 0u64.. {
+            let mut n = 0u64;
+            loop {
+                n += 1;
                 let y = 16 + (n % 200) as u8;
                 let frame: Vec<u8> = (0..w * h).flat_map(|_| [128, y]).collect();
                 webmix_gateway::feed::push_video(frame, w, h);
