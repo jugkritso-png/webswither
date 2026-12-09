@@ -1749,7 +1749,7 @@ impl Session {
             tokio::spawn(async move {
                 let mut frame = vec![0u8; (w * h * 2) as usize];
                 while stdout.read_exact(&mut frame).await.is_ok() {
-                    if pending.load(Ordering::Relaxed) < 2 {
+                    if pending.load(Ordering::Relaxed) < 6 {
                         pending.fetch_add(1, Ordering::Relaxed);
                         if tx.send(Msg::Video(frame.clone())).is_err() {
                             break;
@@ -1813,10 +1813,25 @@ impl Session {
             );
             let mut live = false;
             let mut seen = -1;
+            // ปล่อยเฟรมตามจังหวะ fps — ffmpeg ถอดรหัสมาเป็นชุด ๆ ถ้าส่งทันทีผู้รับจะเห็นกระตุก
+            let frame_dur = Duration::from_secs_f64(fps.1.max(1) as f64 / fps.0.max(1) as f64);
+            let mut next_at: Option<Instant> = None;
             let mut checked = Instant::now();
             while let Ok(m) = rx.recv() {
                 match m {
                     Msg::Video(f) => {
+                        let target = next_at.unwrap_or_else(Instant::now);
+                        let now = Instant::now();
+                        if target > now {
+                            std::thread::sleep(target - now);
+                        }
+                        // ช้ากว่ากำหนดเกิน 2 เฟรม (เช่น ต้นทางสะดุด) → ตั้งจังหวะใหม่ ไม่เร่งส่งชดเชย
+                        let base = if now > target + frame_dur * 2 {
+                            now
+                        } else {
+                            target
+                        };
+                        next_at = Some(base + frame_dur);
                         pending.fetch_sub(1, Ordering::Relaxed);
                         sender.video(&f, w, h, fps);
                         let mut st = s.st.lock().unwrap();
