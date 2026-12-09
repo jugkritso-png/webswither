@@ -111,8 +111,8 @@ PROGS=(--disable-ffprobe); [ "${BUILD_FFPROBE:-}" = 1 ] && PROGS=(--enable-ffpro
   --enable-demuxer=matroska,mov,mpegts,flv,aac,h264,hevc,rtsp,sdp,rtp,rawvideo,pcm_f32le \
   --enable-indev=lavfi --enable-avdevice --enable-avfilter --enable-swscale --enable-swresample \
   --enable-decoder=vp8,vp9,h264,hevc,av1,opus,aac,mp3,pcm_s16le,pcm_f32le,pcm_mulaw,pcm_alaw,rawvideo,wrapped_avframe \
-  --enable-encoder=libx264,h264_nvenc,h264_amf,aac,wrapped_avframe \
-  --enable-muxer=flv,mpegts,null,matroska,mp4 \
+  --enable-encoder=libx264,h264_nvenc,h264_amf,aac,wrapped_avframe,rawvideo,pcm_f32le \
+  --enable-muxer=flv,mpegts,null,matroska,mp4,rawvideo,f32le \
   --enable-parser=h264,hevc,aac,opus,vp8,vp9,av1 \
   --enable-bsf=dump_extradata,h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,extract_extradata,vp9_superframe_split,h264_metadata \
   --enable-filter=color,testsrc,scale,format,aformat,aresample,fps,null,anull,setpts,asetpts,anullsrc,trim,atrim,split,crop,boxblur,overlay,setsar,pad \
