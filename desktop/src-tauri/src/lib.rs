@@ -420,6 +420,31 @@ fn disk_free(app: AppHandle, dir: Option<String>) -> Option<serde_json::Value> {
     Some(serde_json::json!({ "free": free, "total": total, "dir": path.to_string_lossy() }))
 }
 
+/// ส่งภาพ Program ตรงเข้า NDI / OMT (ไม่ผ่าน H.264) — เปิดก่อนเริ่มปลายทาง ปิดเมื่อหยุดไลฟ์
+#[tauri::command]
+fn program_feed(on: bool) {
+    webmix_gateway::feed::set_enabled(on);
+}
+
+/// ภาพ Program หนึ่งเฟรม: UYVY ดิบ · ส่วนหัว x-w / x-h
+#[tauri::command]
+fn program_frame(request: Request<'_>) -> Result<bool, String> {
+    let w: u32 = header(&request, "x-w")?.parse().map_err(|_| "bad width")?;
+    let h: u32 = header(&request, "x-h")?.parse().map_err(|_| "bad height")?;
+    let data = body_bytes(&request)?.into_owned();
+    Ok(webmix_gateway::feed::push_video(data, w, h))
+}
+
+/// เสียง Program: f32 สเตอริโอสลับช่อง (little-endian) · ส่วนหัว x-rate
+#[tauri::command]
+fn program_audio(request: Request<'_>) -> Result<(), String> {
+    let rate: u32 = header(&request, "x-rate")?.parse().map_err(|_| "bad rate")?;
+    let data = body_bytes(&request)?;
+    let samples: Vec<f32> = data.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    webmix_gateway::feed::push_audio(samples, rate);
+    Ok(())
+}
+
 /// การใช้เครื่อง: CPU ทั้งเครื่อง (%), CPU ของแอป+ลูก (ffmpeg, WebView ที่เป็นลูก) เทียบทั้งเครื่อง (%), หน่วยความจำ
 /// เรียกซ้ำทุก ~2 วินาที — ค่า CPU คิดจากช่วงระหว่างสองครั้ง (ครั้งแรกเป็น 0)
 #[tauri::command]
@@ -1193,6 +1218,9 @@ pub fn run() {
             rec_open,
             disk_free,
             sys_usage,
+            program_feed,
+            program_frame,
+            program_audio,
             convert::media_convert,
             convert::media_convert_cancel,
             convert::media_read,

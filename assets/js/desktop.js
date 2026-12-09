@@ -62,6 +62,11 @@
     // [เต็มจออยู่ไหม, ชื่อจอที่หน้าต่างอยู่] หรือ null ถ้ายังไม่พบหน้าต่าง
     windowState: title => invoke('window_state', { title }).catch(() => null),
 
+    // ภาพ Program ตรงเข้า NDI / OMT (ไม่ผ่าน H.264): เปิด/ปิด · ภาพ UYVY ดิบ · เสียง f32 สเตอริโอสลับช่อง
+    programFeed: on => invoke('program_feed', { on: !!on }),
+    programFrame: (uyvy, w, h) => invoke('program_frame', uyvy, { headers: { 'x-w': String(w), 'x-h': String(h) } }),
+    programAudio: (f32, rate) => invoke('program_audio', new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength), { headers: { 'x-rate': String(rate) } }),
+
     // แปลงวิดีโอให้เล็กลง (เช่น 4K → 1080p) ด้วย ffmpeg ของแอป + ชิปของเครื่อง → { done: Promise<File>, cancel() }
     // onProgress({ stage: 'copy' | 'convert' | 'read', pct }) · ไฟล์ชั่วคราวถูกลบเมื่อเสร็จ/ล้มเหลว
     convertVideo(file, height, onProgress = () => {}) {

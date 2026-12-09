@@ -34,6 +34,9 @@ const MOCK = () => {
     media_read: ({ offset, len }) => window.__convOut.slice(offset, offset + len).buffer,
     media_remove: ({ path }) => { (window.__removed = window.__removed || []).push(path); return null; },
     media_convert_cancel: () => null,
+    program_feed: ({ on }) => { window.__feedOn = on; return null; },
+    program_frame: (body, h) => { const b = bytes(body); window.__frames = (window.__frames || 0) + 1; window.__frame = { w: +h['x-w'], h: +h['x-h'], len: b.length, head: [...b.slice(0, 8)] }; return true; },
+    program_audio: (body, h) => { window.__audio = { n: bytes(body).length, rate: +h['x-rate'] }; return null; },
     sys_usage: () => ({ cpu: 42.4, app: 18.2, ffmpeg: 6.1, ffmpegCount: 1, appMem: 5e8, memUsed: 9.2 * 1073741824, memTotal: 16 * 1073741824, cores: 8 }),
     window_state: ({ title }) => title === 'WebMix — Program Output' ? [!!window.__fsOn, window.__fsMon === 1 ? 'HDMI TV' : 'Built-in Retina Display'] : null
   };
@@ -216,6 +219,33 @@ const MOCK = () => {
   // ---- การใช้เครื่องในแถบสถานะ ----
   await p.waitForTimeout(2200);
   ok('status bar shows machine CPU / WebMix / RAM', /CPU 42% · WebMix 18% \(ffmpeg 6%\) · RAM 9\.2\/16\.0 GB/.test(await p.textContent('#st-sys')), await p.textContent('#st-sys'));
+
+  // ---- ส่ง Program ตรงเข้า NDI ----
+  const feed = await p.evaluate(async () => {
+    const w = window.webmix;
+    w.settings.destinations.push({ id: 'ndi1', platform: 'ndi', name: 'WebMix Program', enabled: true });
+    w.streamer.dests.set('ndi1', { state: 'live', message: '', kbps: 0 });
+    await w.pfeedStart();
+    await new Promise(r => setTimeout(r, 1500));
+    const n1 = window.__frames || 0;
+    await new Promise(r => setTimeout(r, 1000));
+    const fps = (window.__frames || 0) - n1;
+    w.streamer.dests.delete('ndi1');
+    await new Promise(r => setTimeout(r, 1300));
+    // ค่าที่ควรได้จากพิกเซลจริงสองจุดแรกของ Program (BT.709 ช่วงจำกัด)
+    const c = document.createElement('canvas'); c.width = 2; c.height = 1;
+    const g = c.getContext('2d'); g.drawImage(document.querySelector('#pgm-canvas'), 0, 0, 2, 1, 0, 0, 2, 1);
+    const [r0, g0, b0, , r1, g1, b1] = g.getImageData(0, 0, 2, 1).data;
+    const Y = (r, gg, b) => 16 + (0.1826 * r + 0.6142 * gg + 0.0620 * b);
+    const cr = (r0 + r1) / 2, cg = (g0 + g1) / 2, cb = (b0 + b1) / 2;
+    const want = [128 - 0.1006 * cr - 0.3386 * cg + 0.4392 * cb, Y(r0, g0, b0), 128 + 0.4392 * cr - 0.3989 * cg - 0.0403 * cb, Y(r1, g1, b1)].map(Math.round);
+    return { on: window.__feedOn, fps, frame: window.__frame, audio: window.__audio, stopped: !w.pfeed.on, want };
+  });
+  ok('direct NDI feed sends UYVY frames of the Program size', feed.frame && feed.frame.w === 1280 && feed.frame.h === 720 && feed.frame.len === 1280 * 720 * 2, JSON.stringify(feed.frame));
+  ok('…colours convert to UYVY (BT.709)', feed.frame && feed.want.every((v, i) => Math.abs(v - feed.frame.head[i]) <= 2), `got ${JSON.stringify(feed.frame && feed.frame.head.slice(0, 4))} want ${JSON.stringify(feed.want)}`);
+  ok('…every rendered frame', feed.fps >= 20, `${feed.fps} fps`);
+  ok('…with Program audio', feed.audio && feed.audio.n > 0 && feed.audio.rate > 0, JSON.stringify(feed.audio));
+  ok('feed stops when no NDI / OMT output is running', feed.stopped && feed.on === false, JSON.stringify(feed));
 
   // ---- แปลงวิดีโอที่ใหญ่กว่าเอาต์พุต ----
   const mk = (name, size) => { spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=s=${size}:r=30`, '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', S + '/' + name]); return fs.readFileSync(S + '/' + name).toString('base64'); };

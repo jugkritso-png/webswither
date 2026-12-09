@@ -26,6 +26,20 @@ async fn main() {
             .and_then(|v| v.parse().ok())
             .unwrap_or(6),
     };
+    // ชุดทดสอบ: จำลองหน้าเว็บที่ส่งภาพ Program ตรงเข้ามา (ปลายทาง NDI / OMT ทุกตัวใช้เส้นทางส่งตรง)
+    if env::var_os("WEBMIX_FEED_TEST").is_some() {
+        webmix_gateway::feed::set_enabled(true);
+        std::thread::spawn(|| {
+            let (w, h) = (320u32, 180u32);
+            for n in 0u64.. {
+                let y = 16 + (n % 200) as u8;
+                let frame: Vec<u8> = (0..w * h).flat_map(|_| [128, y]).collect();
+                webmix_gateway::feed::push_video(frame, w, h);
+                webmix_gateway::feed::push_audio(vec![0.0; 1600 * 2], 48000);
+                std::thread::sleep(std::time::Duration::from_millis(33));
+            }
+        });
+    }
     let args: Vec<String> = env::args().skip(1).collect();
     let mut i = 0;
     while i < args.len() {

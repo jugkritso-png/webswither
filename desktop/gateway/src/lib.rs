@@ -19,6 +19,7 @@
 //!
 //! ใช้ในแอปเดสก์ท็อป (ทำงานในเครื่องเดียวกับหน้า WebMix — ไม่ต้องมีเซิร์ฟเวอร์) และรันแยกเป็นโปรแกรม `webmix-gateway` ได้
 
+pub mod feed;
 mod ingest;
 pub mod netvideo;
 
@@ -1493,6 +1494,13 @@ impl Session {
             (d.url.clone(), d.name.clone(), d.generation)
         };
         let net = netvideo::parse_url(&url);
+        // NDI / OMT ในแอปเดสก์ท็อป: หน้าเว็บส่งภาพ Program ดิบเข้ามาเอง → ส่งตรง ไม่ต้องใช้ ffmpeg
+        if let Some((proto, src_name)) = net.clone() {
+            if feed::enabled() {
+                self.run_net_direct(id, generation, proto, src_name, name);
+                return;
+            }
+        }
         // NDI / OMT: ถอดรหัส Program เป็นเฟรมดิบ — ภาพ UYVY ทาง stdout · เสียงทาง TCP ภายในเครื่อง
         let net_audio = match net {
             Some(_) => match std::net::TcpListener::bind("127.0.0.1:0")
@@ -1732,6 +1740,132 @@ impl Session {
     }
 
     /// เฟรม UYVY จาก ffmpeg + เสียงจาก TCP → แหล่ง NDI / OMT · แสดงจำนวนเครื่องที่รับอยู่ในสถานะปลายทาง
+    /// NDI / OMT จากภาพดิบที่หน้าเว็บส่งมา (feed) — ไม่มี ffmpeg · หยุดเมื่อสั่งหยุด / ปิดเซสชัน / เริ่มรุ่นใหม่
+    fn run_net_direct(
+        &self,
+        id: &str,
+        generation: u64,
+        proto: netvideo::Proto,
+        src_name: String,
+        name: String,
+    ) {
+        // ช่องข้อมูล MPEG-TS ไม่ได้ใช้ แต่ต้องมีไว้ให้คำสั่งหยุดปิดได้ (ทิ้งข้อมูลที่ส่งมา)
+        let (tx, mut rx) = mpsc::channel::<Arc<Vec<u8>>>(DEST_QUEUE);
+        tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        {
+            let mut st = self.st.lock().unwrap();
+            if let Some(d) = st
+                .dests
+                .iter_mut()
+                .find(|d| d.id == id && d.generation == generation)
+            {
+                d.tx = Some(tx);
+            }
+        }
+        let rx = feed::subscribe();
+        let s = self.clone();
+        let id = id.to_string();
+        let fps = (self.fps as i32, 1);
+        std::thread::spawn(move || {
+            let sender = match netvideo::Sender::new(proto, &src_name) {
+                Ok(x) => x,
+                Err(e) => {
+                    s.dest_failed(&id, &e);
+                    s.stop_dest(&id);
+                    return;
+                }
+            };
+            eprintln!(
+                "{} {} source \"{src_name}\" direct from Program",
+                s.tag,
+                proto.label()
+            );
+            let (mut live, mut seen, mut waiting) = (false, -1, false);
+            let mut checked = Instant::now();
+            loop {
+                let m = rx.recv_timeout(Duration::from_millis(500));
+                // ยังต้องทำงานอยู่ไหม
+                {
+                    let mut st = s.st.lock().unwrap();
+                    let closed = st.closed;
+                    let Some(d) = st
+                        .dests
+                        .iter_mut()
+                        .find(|d| d.id == id && d.generation == generation)
+                    else {
+                        break;
+                    };
+                    if closed || d.tx.is_none() {
+                        d.state = "stopped";
+                        d.message.clear();
+                        drop(st);
+                        s.report();
+                        break;
+                    }
+                    let fresh = feed::fresh(2000);
+                    if !fresh && !waiting {
+                        waiting = true;
+                        d.message = "ไม่มีภาพจาก Program — หน้า WebMix หยุดส่งภาพ".into();
+                        drop(st);
+                        s.report();
+                    } else if fresh && waiting {
+                        waiting = false;
+                        d.message.clear();
+                        seen = -1;
+                    }
+                }
+                match m {
+                    Ok(feed::Frame::Video {
+                        uyvy,
+                        width,
+                        height,
+                    }) => {
+                        sender.video(&uyvy, width, height, fps);
+                        if !live {
+                            live = true;
+                            let mut st = s.st.lock().unwrap();
+                            if let Some(d) = st
+                                .dests
+                                .iter_mut()
+                                .find(|d| d.id == id && d.generation == generation)
+                            {
+                                d.state = "live";
+                            }
+                            drop(st);
+                            eprintln!("{} ✓ {} live (direct)", s.tag, name);
+                            s.report();
+                        }
+                    }
+                    Ok(feed::Frame::Audio { samples, rate }) => sender.audio(&samples, rate),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(_) => break,
+                }
+                if live && checked.elapsed() > Duration::from_secs(1) {
+                    checked = Instant::now();
+                    let n = sender.connections();
+                    if n != seen && !waiting {
+                        seen = n;
+                        let msg = if n > 0 {
+                            format!("{} “{src_name}” · ผู้รับ {n} เครื่อง · ส่งตรง", proto.label())
+                        } else {
+                            format!("{} “{src_name}” · ยังไม่มีเครื่องรับ · ส่งตรง", proto.label())
+                        };
+                        let mut st = s.st.lock().unwrap();
+                        if let Some(d) = st
+                            .dests
+                            .iter_mut()
+                            .find(|d| d.id == id && d.generation == generation)
+                        {
+                            d.message = msg;
+                        }
+                        drop(st);
+                        s.report();
+                    }
+                }
+            }
+        });
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_net_sender(
         &self,

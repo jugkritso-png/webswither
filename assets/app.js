@@ -1242,6 +1242,8 @@
     frameCount++;
     if (now - fpsSince >= 1000) { fps = frameCount * 1000 / (now - fpsSince); frameCount = 0; fpsSince = now; }
     updateLoad(now);
+    window.WebMix.wcrec?.rendered?.();
+    pfeedTick();
   }
 
   /* ---- ปรับงานตามกำลังเครื่อง: วาดไม่ทันเฟรมเรตเอาต์พุต → ลดงานที่ผู้ชมไม่เห็นก่อน (จอ Preview, ภาพย่อบนการ์ด)
@@ -1338,7 +1340,6 @@
     const iv = 1000 / Math.min(60, +settings.fps || 30);
     if (!document.hidden && now >= rafDue - 4) {
       frame(now);
-      window.WebMix.wcrec?.rendered?.();
       rafDue = now - rafDue > iv ? now + iv : rafDue + iv; // ช้าไปเกิน 1 เฟรม → ตั้งจังหวะใหม่ ไม่วาดรัวชดเชย
     }
     requestAnimationFrame(rafLoop);
@@ -7484,6 +7485,90 @@ onmessage = async e => {
     b.querySelector('.label').textContent = rec.active ? 'STOP' : 'REC';
   }
 
+  /* ---- ส่งภาพ Program ตรงเข้า NDI / OMT (แอปเดสก์ท็อป + Gateway ในแอป) ----
+     GPU แปลงภาพเป็น UYVY 4:2:2 ทุกเฟรมที่วาด → ส่งเข้าโปรเซสของแอป → ไลบรารี NDI/OMT
+     ไม่ต้องเข้ารหัส H.264 แล้วถอดกลับ: เบาเครื่องกว่ามาก ดีเลย์ ~1 เฟรม · ปิดได้ในตั้งค่า (สตรีม) */
+  const pfeed = { on: false, gl: null, prog: null, tex: null, buf: null, busy: false, sent: 0, drops: 0, proc: null, sink: null, checkAt: 0 };
+  const pfeedWanted = () => !!(desktop && !desktop.mobile && desktop.programFeed && usingLocalGateway() && settings.ndiDirect !== false);
+  const netRunning = () => settings.destinations.some(d => isNet(d) && isRunning(d.id));
+  function pfeedStart() {
+    if (pfeed.on || !pfeedWanted()) return Promise.resolve();
+    pfeed.on = true;
+    pfeedAudio(true);
+    return desktop.programFeed(true).catch(() => { pfeed.on = false; pfeedAudio(false); });
+  }
+  function pfeedStop() {
+    if (!pfeed.on) return;
+    pfeed.on = false;
+    pfeedAudio(false);
+    desktop.programFeed(false).catch(() => {});
+  }
+  function pfeedGl() {
+    if (pfeed.gl) return pfeed.gl;
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2', { antialias: false, depth: false, stencil: false, alpha: true, premultipliedAlpha: false });
+    if (!gl) return null;
+    const sh = (type, src) => { const x = gl.createShader(type); gl.shaderSource(x, src); gl.compileShader(x); return x; };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, '#version 300 es\nvoid main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.0-1.0,0.0,1.0);}'));
+    // แต่ละพิกเซลผลลัพธ์ = 2 พิกเซลต้นทาง → (U, Y0, V, Y1) · BT.709 ช่วงจำกัด (16–235)
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;uniform sampler2D s;out vec4 o;
+void main(){ivec2 q=ivec2(gl_FragCoord.xy);vec3 a=texelFetch(s,ivec2(q.x*2,q.y),0).rgb,b=texelFetch(s,ivec2(q.x*2+1,q.y),0).rgb,c=(a+b)*0.5;
+const vec3 Y=vec3(0.1826,0.6142,0.0620);
+o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(c,vec3(0.4392,-0.3989,-0.0403)),0.06275+dot(b,Y));}`));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.useProgram(prog);
+    Object.assign(pfeed, { gl, prog, tex });
+    return gl;
+  }
+  function pfeedTick() {
+    if (!pfeed.on) return;
+    const now = performance.now();
+    if (now - pfeed.checkAt > 1000) { pfeed.checkAt = now; if (!netRunning() || !pfeedWanted()) { pfeedStop(); return; } }
+    if (pfeed.busy) { pfeed.drops++; return; }
+    const gl = pfeedGl();
+    if (!gl) return;
+    const w = W & ~1, h = H, ow = w >> 1;
+    if (gl.canvas.width !== ow || gl.canvas.height !== h) { gl.canvas.width = ow; gl.canvas.height = h; }
+    if (!pfeed.buf || pfeed.buf.length !== ow * h * 4) pfeed.buf = new Uint8Array(ow * h * 4);
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, pfeed.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pgmCanvas);
+      gl.viewport(0, 0, ow, h);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.readPixels(0, 0, ow, h, gl.RGBA, gl.UNSIGNED_BYTE, pfeed.buf);
+    } catch (e) { return; }
+    pfeed.busy = true;
+    desktop.programFrame(pfeed.buf, w, h).then(() => { pfeed.sent++; }, () => {}).finally(() => { pfeed.busy = false; });
+  }
+  function pfeedAudio(on) {
+    if (!on) {
+      if (pfeed.proc) { try { audio.post.disconnect(pfeed.proc); } catch (e) {} pfeed.proc.disconnect(); pfeed.sink.disconnect(); pfeed.proc.onaudioprocess = null; }
+      pfeed.proc = pfeed.sink = null;
+      return;
+    }
+    audio.ensure();
+    if (!audio.ctx || !audio.post || pfeed.proc) return;
+    const ctx = audio.ctx;
+    pfeed.proc = ctx.createScriptProcessor(1024, 2, 2);
+    pfeed.sink = ctx.createGain(); pfeed.sink.gain.value = 0;
+    audio.post.connect(pfeed.proc); pfeed.proc.connect(pfeed.sink); pfeed.sink.connect(ctx.destination);
+    pfeed.proc.onaudioprocess = e => {
+      if (!pfeed.on) return;
+      const ib = e.inputBuffer, n = ib.length, l = ib.getChannelData(0), r = ib.numberOfChannels > 1 ? ib.getChannelData(1) : l;
+      const out = new Float32Array(n * 2);
+      for (let i = 0; i < n; i++) { out[2 * i] = l[i]; out[2 * i + 1] = r[i]; }
+      desktop.programAudio(out, ctx.sampleRate).catch(() => {});
+    };
+  }
+
   const streamer = { active: false, state: 'idle', ws: null, recorder: null, sent: 0, kbps: 0, lastBytes: 0, lastAt: 0, start: 0, dests: new Map(), queue: [] };
 
   // ปุ่ม STREAM เปิดแผงควบคุมปลายทาง — เริ่ม/หยุดแต่ละช่องได้อิสระ หรือเริ่ม/หยุดทั้งหมดพร้อมกัน
@@ -7522,11 +7607,14 @@ onmessage = async e => {
     }
 
     for (const d of list) streamer.dests.set(d.id, { state: 'connecting', message: '', kbps: 0 });
+    // NDI / OMT: เปิดการส่งภาพตรงก่อน Gateway เริ่มปลายทาง (ปลายทางเลือกเส้นทางตอนเริ่ม)
+    const feedReady = list.some(isNet) ? pfeedStart() : Promise.resolve();
     if (streamer.reconnecting && !streamer.ws) {
       // กำลังรอเชื่อมต่อใหม่ — ปลายทางนี้จะเริ่มพร้อมกันเมื่อเชื่อมต่อได้
     } else if (streamer.ws) {
       if (streamer.ws.readyState === WebSocket.OPEN) {
-        for (const d of list) streamer.ws.send(JSON.stringify({ type: 'add', destination: destPayload(d) }));
+        const ws = streamer.ws;
+        feedReady.then(() => { if (ws.readyState === WebSocket.OPEN) for (const d of list) ws.send(JSON.stringify({ type: 'add', destination: destPayload(d) })); });
       } else {
         streamer.queue.push(...list);
       }
@@ -7587,6 +7675,7 @@ onmessage = async e => {
     abrReset(true);
     streamer.abrSwitch = false;
     Object.assign(streamer, { active: false, state: 'idle', ws: null, recorder: null, kbps: 0, queue: [], encoder: null, reconnecting: false, attempt: 0 });
+    pfeedStop();
     streamer.dests.clear();
     setStreamButton();
     refreshLiveDialog();
@@ -9124,6 +9213,7 @@ onmessage = async e => {
         <h3 class="set-h">ทั่วไป</h3>
         ${row('ขนาดการ์ดแหล่งภาพ', seg('cardSize', cardSize(), [['s', 'เล็ก'], ['m', 'กลาง'], ['l', 'ใหญ่']]))}
         ${sw('keepAwake', settings.keepAwake !== false, 'ป้องกันจอดับระหว่างไลฟ์ / บันทึก')}
+        ${desktop && !desktop.mobile ? sw('ndiDirect', settings.ndiDirect !== false, 'ส่ง NDI / OMT ตรงจาก Program', 'ไม่ผ่านการเข้ารหัส H.264 — เบาเครื่องและดีเลย์ต่ำมาก · ปิดเพื่อกลับไปใช้แบบเดิม (มีผลกับปลายทางที่เริ่มใหม่)') : ''}
         ${sw('pauseOffAir', !!settings.pauseOffAir, 'พักวิดีโอที่ไม่ได้ออกอากาศ', 'คลิปที่ไม่ได้อยู่ใน Program / Preview / Overlay หยุดเล่นเอง (ลดภาระเครื่อง) · ขึ้น Program แล้วเล่นต่อจากเฟรมเดิม')}
         ${sw('playOnCut', settings.playOnCut !== false, 'เล่นวิดีโอเองเมื่อขึ้น Program', 'CUT / AUTO แล้วคลิปที่หยุดอยู่เริ่มเล่นจากเฟรมที่เห็นใน Preview')}
         ${row('ขนาดแผงต่าง ๆ', '<button type="button" class="btn btn-sm" data-x-act="layout">คืนขนาดเริ่มต้น</button>')}
@@ -9192,6 +9282,7 @@ onmessage = async e => {
       if (k === 'keepAwake') { settings.keepAwake = e.target.checked; saveSettings(); updateOnAir(); }
       else if (k === 'playOnCut') { settings.playOnCut = e.target.checked; saveSettings(); }
       else if (k === 'pauseOffAir') { settings.pauseOffAir = e.target.checked; saveSettings(); }
+      else if (k === 'ndiDirect') { settings.ndiDirect = e.target.checked; saveSettings(); }
       else if (k === 'vcam' || k === 'vcamSize') {
         const on = k === 'vcam' ? e.target.checked : vcam.running, size = $('[data-x=vcamSize]', modal).value;
         if (k === 'vcamSize' && !on) { settings.vcam = { on: false, size }; saveSettings(); return; }
@@ -11052,7 +11143,7 @@ onmessage = async e => {
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level }), load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput };
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level }), load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart };
   }
 
   boot();
