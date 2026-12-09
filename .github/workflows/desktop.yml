@@ -182,7 +182,7 @@ jobs:
           lipo -archs desktop/src-tauri/ffmpeg/ffmpeg
           desktop/src-tauri/ffmpeg/ffmpeg -hide_banner -version | head -1
           # NDI / OMT ส่งออก: ต้องมี rawvideo + f32le (ไม่งั้นจอดำ)
-          desktop/src-tauri/ffmpeg/ffmpeg -hide_banner -muxers 2>/dev/null | grep -qw rawvideo && desktop/src-tauri/ffmpeg/ffmpeg -hide_banner -muxers 2>/dev/null | grep -qw f32le
+          MUX=$(desktop/src-tauri/ffmpeg/ffmpeg -hide_banner -muxers 2>/dev/null); grep -qw rawvideo <<<"$MUX"; grep -qw f32le <<<"$MUX"
           echo "FFMPEG_BUNDLED=1" >> "$GITHUB_ENV"
       - name: Get ffmpeg for Windows
         if: runner.os == 'Windows'
@@ -198,7 +198,7 @@ jobs:
           cp desktop/windows/ffmpeg-out/ffmpeg.exe desktop/windows/ffmpeg-out/LICENSE-GPLv2.txt desktop/windows/ffmpeg-out/SOURCES.txt desktop/src-tauri/ffmpeg/
           desktop/src-tauri/ffmpeg/ffmpeg.exe -hide_banner -version | head -1
           # NDI / OMT ส่งออก: ต้องมี rawvideo + f32le (ไม่งั้นจอดำ)
-          desktop/src-tauri/ffmpeg/ffmpeg.exe -hide_banner -muxers 2>/dev/null | grep -qw rawvideo && desktop/src-tauri/ffmpeg/ffmpeg.exe -hide_banner -muxers 2>/dev/null | grep -qw f32le
+          MUX=$(desktop/src-tauri/ffmpeg/ffmpeg.exe -hide_banner -muxers 2>/dev/null); grep -qw rawvideo <<<"$MUX"; grep -qw f32le <<<"$MUX"
           desktop/src-tauri/ffmpeg/ffmpeg.exe -hide_banner -encoders 2>/dev/null | grep -E 'libx264|nvenc|amf' || true
           echo "FFMPEG_BUNDLED=1" >> "$GITHUB_ENV"
       - name: Set up MSBuild (virtual camera)
