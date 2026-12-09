@@ -1306,11 +1306,16 @@
     },
     setRate(f) { if (this.worker) this.worker.postMessage(1000 / f); }
   };
+  let rafDue = 0;
   function rafLoop(now) {
     // วาดไม่เกินเฟรมเรตเอาต์พุต: สตรีม/ไฟล์ใช้แค่ settings.fps — วาด 60 ครั้ง/วินาทีตอนส่งออก 30 คืองานเปล่าครึ่งหนึ่ง
     // (ภาพที่ออกอากาศเหมือนเดิม · เครื่องเบาลง ไม่ร้อน) · +1 กันจังหวะจอที่คลาดเล็กน้อยทำให้ตกเฟรม
-    const gap = 1000 / (Math.min(60, +settings.fps || 30) + 1);
-    if (!document.hidden && now - lastFrame >= gap) frame(now);
+    // นับเวลาสะสมตามเป้า ไม่ใช่ "ห่างจากเฟรมก่อนพอไหม" — แบบเดิมบนจอ 60Hz ตั้ง 25p แล้ววาดได้แค่ 20 fps (ภาพออก NDI/สตรีมกระตุก)
+    const iv = 1000 / Math.min(60, +settings.fps || 30);
+    if (!document.hidden && now >= rafDue - 4) {
+      frame(now);
+      rafDue = now - rafDue > iv ? now + iv : rafDue + iv; // ช้าไปเกิน 1 เฟรม → ตั้งจังหวะใหม่ ไม่วาดรัวชดเชย
+    }
     requestAnimationFrame(rafLoop);
   }
 
@@ -6550,7 +6555,18 @@
   function connectSrtInput(inp) {
     if (inp.removed) return;
     clearTimeout(inp.srtRetry);
-    if (gatewayProblem()) { inp.srtState = 'offline'; inp.srtMessage = 'ยังไม่ได้ตั้งค่า Stream Gateway'; return; }
+    // แอปเดสก์ท็อป: Gateway ในแอปยังเริ่มไม่เสร็จตอนเปิดโปรเจกต์ — รอแล้วต่อเอง (เดิมค้าง "ยังไม่ได้ตั้งค่า" ตลอด)
+    if (desktop && !desktop.info && desktop.ready) {
+      inp.srtState = 'connecting';
+      desktop.ready.then(() => connectSrtInput(inp), () => connectSrtInput(inp));
+      return;
+    }
+    if (gatewayProblem()) {
+      inp.srtState = 'offline'; inp.srtMessage = 'ยังไม่ได้ตั้งค่า Stream Gateway';
+      // ตั้งค่า Gateway ทีหลังได้ — ลองใหม่เรื่อย ๆ
+      inp.srtRetry = setTimeout(() => connectSrtInput(inp), 5000);
+      return;
+    }
     const ws = new WebSocket(gatewayEndpoint('/srt-in'));
     inp.srtCtl = ws;
     inp.srtState = 'connecting';
