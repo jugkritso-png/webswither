@@ -109,6 +109,7 @@ PROGS=(--disable-ffprobe); [ "${BUILD_FFPROBE:-}" = 1 ] && PROGS=(--enable-ffpro
   --enable-libx264 --enable-libsrt --enable-openssl --enable-ffnvcodec --enable-nvenc --enable-amf \
   --enable-protocol=file,pipe,tcp,udp,tls,rtmp,rtmps,libsrt,rtp,srtp \
   --enable-demuxer=matroska,mov,mpegts,flv,aac,h264,hevc,rtsp,sdp,rtp,rawvideo,pcm_f32le \
+  --enable-d3d11va --enable-dxva2 --enable-hwaccel=h264_d3d11va,h264_d3d11va2,h264_dxva2,hevc_d3d11va,hevc_d3d11va2,hevc_dxva2 \
   --enable-indev=lavfi --enable-avdevice --enable-avfilter --enable-swscale --enable-swresample \
   --enable-decoder=vp8,vp9,h264,hevc,av1,opus,aac,mp3,pcm_s16le,pcm_f32le,pcm_mulaw,pcm_alaw,rawvideo,wrapped_avframe \
   --enable-encoder=libx264,h264_nvenc,h264_amf,aac,wrapped_avframe,rawvideo,pcm_f32le \

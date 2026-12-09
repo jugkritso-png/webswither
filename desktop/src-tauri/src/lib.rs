@@ -318,6 +318,61 @@ fn disk_free(app: AppHandle, dir: Option<String>) -> Option<serde_json::Value> {
     Some(serde_json::json!({ "free": free, "total": total, "dir": path.to_string_lossy() }))
 }
 
+/// การใช้เครื่อง: CPU ทั้งเครื่อง (%), CPU ของแอป+ลูก (ffmpeg, WebView ที่เป็นลูก) เทียบทั้งเครื่อง (%), หน่วยความจำ
+/// เรียกซ้ำทุก ~2 วินาที — ค่า CPU คิดจากช่วงระหว่างสองครั้ง (ครั้งแรกเป็น 0)
+#[tauri::command]
+fn sys_usage() -> serde_json::Value {
+    use sysinfo::{Pid, ProcessesToUpdate, System};
+    static SYS: std::sync::Mutex<Option<System>> = std::sync::Mutex::new(None);
+    let mut g = SYS.lock().unwrap();
+    if g.is_none() {
+        *g = System::new().ok();
+    }
+    let Some(sys) = g.as_mut() else {
+        return serde_json::Value::Null;
+    };
+    sys.refresh_cpu_usage();
+    sys.refresh_memory();
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+    let me = Pid::from_u32(std::process::id());
+    let cores = sys.cpus().len().max(1) as f32;
+    let (mut app_cpu, mut app_mem, mut ff_cpu, mut ff_n) = (0f32, 0u64, 0f32, 0u32);
+    for (pid, p) in sys.processes() {
+        // เป็นตัวแอปเอง หรือมีบรรพบุรุษเป็นแอป (ลึกไม่เกิน 4 ชั้น)
+        let mut cur = Some(*pid);
+        let mut ours = false;
+        for _ in 0..5 {
+            match cur {
+                Some(c) if c == me => {
+                    ours = true;
+                    break;
+                }
+                Some(c) => cur = sys.process(c).and_then(|x| x.parent()),
+                None => break,
+            }
+        }
+        if !ours {
+            continue;
+        }
+        app_cpu += p.cpu_usage();
+        app_mem += p.memory();
+        if p.name().to_string_lossy().to_lowercase().starts_with("ffmpeg") {
+            ff_cpu += p.cpu_usage();
+            ff_n += 1;
+        }
+    }
+    serde_json::json!({
+        "cpu": sys.global_cpu_usage(),
+        "app": app_cpu / cores,
+        "ffmpeg": ff_cpu / cores,
+        "ffmpegCount": ff_n,
+        "appMem": app_mem,
+        "memUsed": sys.used_memory(),
+        "memTotal": sys.total_memory(),
+        "cores": cores as u32,
+    })
+}
+
 #[cfg(unix)]
 fn space_of(path: &std::path::Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
@@ -863,6 +918,7 @@ pub fn run() {
             pick_folder,
             rec_open,
             disk_free,
+            sys_usage,
             rec_write,
             rec_patch,
             rec_close,
@@ -941,4 +997,17 @@ fn create_desktop_window(app: &mut tauri::App) -> tauri::Result<()> {
         enable_linux_media(&main);
         let _ = main;
         Ok(())
+}
+
+#[cfg(test)]
+mod sys_usage_tests {
+    #[test]
+    fn reports_cpu_and_memory() {
+        let _ = super::sys_usage();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let v = super::sys_usage();
+        assert!(v["cpu"].as_f64().is_some());
+        assert!(v["memTotal"].as_u64().unwrap_or(0) > 0);
+        assert!(v["appMem"].as_u64().unwrap_or(0) > 0, "{v}");
+    }
 }

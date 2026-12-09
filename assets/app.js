@@ -10080,6 +10080,24 @@ onmessage = async e => {
     el.querySelector('b').textContent = text;
   }
 
+  // การใช้เครื่อง (แอปเดสก์ท็อป): ดูได้ว่า CPU / RAM เต็มหรือยัง และ WebMix กับ ffmpeg ใช้ไปเท่าไร
+  const sysUse = { v: null };
+  if (desktop && desktop.sysUsage) {
+    const poll = async () => {
+      const u = await desktop.sysUsage();
+      const el = $('#st-sys');
+      if (!u || !el) return;
+      sysUse.v = u;
+      el.hidden = false;
+      const gb = b => (b / 1073741824).toFixed(1);
+      const memPct = u.memTotal ? u.memUsed / u.memTotal * 100 : 0;
+      setStat('#st-sys', `CPU ${Math.round(u.cpu)}% · WebMix ${Math.round(u.app)}%${u.ffmpegCount ? ` (ffmpeg ${Math.round(u.ffmpeg)}%)` : ''} · RAM ${gb(u.memUsed)}/${gb(u.memTotal)} GB`,
+        u.cpu > 90 || memPct > 92 ? 'bad' : u.cpu > 75 || memPct > 85 ? 'warn' : 'ok');
+    };
+    poll();
+    setInterval(poll, 2000);
+  }
+
   function updateStatus() {
     setStat('#st-engine', `${renderer.label()} · ${fps ? fps.toFixed(0) : '--'} fps · ${renderMs.toFixed(1)} ms${load.level ? ' · ลดงาน Preview' : ''}`, fps && fps < settings.fps * 0.8 ? 'warn' : 'ok');
     setStat('#st-output', `${W}×${H} ${formatTag(Math.min(W, H), settings.fps)} · ${settings.videoKbps} kbps`, 'ok');

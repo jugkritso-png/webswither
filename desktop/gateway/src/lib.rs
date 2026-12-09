@@ -1523,6 +1523,10 @@ impl Session {
         // NDI/OMT: ถอดรหัสเธรดเดียว — แบบหลายเธรดต่อเฟรมหน่วงภาพไว้เท่าจำนวนเธรด (เครื่องหลายคอร์ = หลายร้อยมิลลิวินาที)
         if net.is_some() {
             args.extend(["-threads", "1", "-flags", "low_delay"].map(String::from));
+            // ถอดรหัสด้วยชิปของเครื่อง (Mac: VideoToolbox · Windows: D3D11) — ลด CPU มาก · ไม่มี/ใช้ไม่ได้ = CPU ตามเดิม
+            if let Some(hw) = hw_decoder(&self.cfg.ffmpeg) {
+                args.extend(["-hwaccel".to_string(), hw.to_string()]);
+            }
         }
         // ต้องอ่านนานกว่า 1 ช่วงคีย์เฟรม ปลายทางที่เริ่มกลางไลฟ์จึงเจอ SPS/PPS เสมอ
         args.extend(
@@ -1912,6 +1916,41 @@ fn field(line: &str, key: &str) -> Option<f64> {
         .take_while(|c| c.is_ascii_digit() || *c == '.')
         .collect();
     num.parse().ok()
+}
+
+/// ตัวถอดรหัสฮาร์ดแวร์ที่ ffmpeg ตัวนี้มี (ถามครั้งเดียวต่อโปรแกรม) — ใส่ `-hwaccel` ที่ไม่มีจะทำให้ ffmpeg ไม่ยอมเริ่ม
+fn hw_decoder(ffmpeg: &str) -> Option<&'static str> {
+    static HW: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *HW.get_or_init(|| {
+        let want: &[&'static str] = if cfg!(target_os = "macos") {
+            &["videotoolbox"]
+        } else if cfg!(windows) {
+            &["d3d11va", "dxva2"]
+        } else {
+            &[]
+        };
+        if want.is_empty() {
+            return None;
+        }
+        let mut cmd = std::process::Command::new(ffmpeg);
+        cmd.args(["-hide_banner", "-hwaccels"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let out = cmd.output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let have: Vec<&str> = text.lines().map(str::trim).collect();
+        let hw = want.iter().copied().find(|w| have.contains(w));
+        eprintln!(
+            "hardware decode for NDI/OMT: {}",
+            hw.unwrap_or("none (CPU)")
+        );
+        hw
+    })
 }
 
 #[cfg(test)]

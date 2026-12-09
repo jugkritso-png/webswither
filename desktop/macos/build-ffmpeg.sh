@@ -101,6 +101,7 @@ build_arch() {
     --enable-libx264 --enable-libsrt --enable-openssl --enable-videotoolbox --enable-audiotoolbox \
     --enable-protocol=file,pipe,tcp,udp,tls,rtmp,rtmps,libsrt,rtp,srtp \
     --enable-demuxer=matroska,mov,mpegts,flv,aac,h264,hevc,rtsp,sdp,rtp,rawvideo,pcm_f32le \
+    --enable-hwaccel=h264_videotoolbox,hevc_videotoolbox \
     --enable-indev=lavfi --enable-avdevice --enable-avfilter --enable-swscale --enable-swresample \
     --enable-decoder=vp8,vp9,h264,hevc,av1,opus,aac,mp3,pcm_s16le,pcm_f32le,pcm_mulaw,pcm_alaw,rawvideo,wrapped_avframe \
     --enable-encoder=libx264,h264_videotoolbox,aac,wrapped_avframe,rawvideo,pcm_f32le \

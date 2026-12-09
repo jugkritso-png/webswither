@@ -29,6 +29,8 @@
 
     pickFolder: () => invoke('pick_folder'),
     // พื้นที่ว่างของดิสก์ที่บันทึก → { free, total, dir } (ไบต์) หรือ null
+    // การใช้เครื่อง → { cpu, app, ffmpeg, ffmpegCount, appMem, memUsed, memTotal, cores } (CPU เป็น % ของทั้งเครื่อง) หรือ null
+    sysUsage: () => invoke('sys_usage').catch(() => null),
     diskFree: dir => invoke('disk_free', { dir: dir || null }).catch(() => null),
     // อัปเดตแอป (Windows / macOS / Linux AppImage): ตรวจ → { version, current, notes } หรือ null · ติดตั้งแล้วแอปเปิดใหม่เอง
     updateCheck: () => invoke('update_check'),

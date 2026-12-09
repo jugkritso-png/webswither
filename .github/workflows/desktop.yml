@@ -185,6 +185,7 @@ jobs:
           desktop/src-tauri/ffmpeg/ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=s=64x36:r=5 -t 0.4 -pix_fmt uyvy422 -f rawvideo -y "$RUNNER_TEMP/t.uyvy"
           desktop/src-tauri/ffmpeg/ffmpeg -hide_banner -loglevel error -f lavfi -i anullsrc=r=48000:cl=stereo,aformat=sample_fmts=flt -t 0.1 -f f32le -y "$RUNNER_TEMP/t.f32"
           test -s "$RUNNER_TEMP/t.uyvy" && test -s "$RUNNER_TEMP/t.f32"
+          desktop/src-tauri/ffmpeg/ffmpeg -hide_banner -hwaccels | grep -qx videotoolbox
           echo "FFMPEG_BUNDLED=1" >> "$GITHUB_ENV"
       - name: Get ffmpeg for Windows
         if: runner.os == 'Windows'
@@ -203,6 +204,7 @@ jobs:
           desktop/src-tauri/ffmpeg/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i testsrc=s=64x36:r=5 -t 0.4 -pix_fmt uyvy422 -f rawvideo -y "$RUNNER_TEMP/t.uyvy"
           desktop/src-tauri/ffmpeg/ffmpeg.exe -hide_banner -loglevel error -f lavfi -i anullsrc=r=48000:cl=stereo,aformat=sample_fmts=flt -t 0.1 -f f32le -y "$RUNNER_TEMP/t.f32"
           test -s "$RUNNER_TEMP/t.uyvy" && test -s "$RUNNER_TEMP/t.f32"
+          desktop/src-tauri/ffmpeg/ffmpeg.exe -hide_banner -hwaccels | tr -d "\r" | grep -qx d3d11va
           desktop/src-tauri/ffmpeg/ffmpeg.exe -hide_banner -encoders 2>/dev/null | grep -E 'libx264|nvenc|amf' || true
           echo "FFMPEG_BUNDLED=1" >> "$GITHUB_ENV"
       - name: Set up MSBuild (virtual camera)
