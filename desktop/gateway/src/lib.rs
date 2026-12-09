@@ -1520,6 +1520,10 @@ impl Session {
         .into_iter()
         .map(String::from)
         .collect();
+        // NDI/OMT: ถอดรหัสเธรดเดียว — แบบหลายเธรดต่อเฟรมหน่วงภาพไว้เท่าจำนวนเธรด (เครื่องหลายคอร์ = หลายร้อยมิลลิวินาที)
+        if net.is_some() {
+            args.extend(["-threads", "1", "-flags", "low_delay"].map(String::from));
+        }
         // ต้องอ่านนานกว่า 1 ช่วงคีย์เฟรม ปลายทางที่เริ่มกลางไลฟ์จึงเจอ SPS/PPS เสมอ
         args.extend(
             [
@@ -1746,6 +1750,7 @@ impl Session {
         // ภาพ: อ่านทีละเฟรมเต็ม ส่งให้เธรดของไลบรารี · ข้อมูลมาเป็นช่วง ๆ (ก้อนละ ~0.2 วิ) จึงต้องพักได้ ~1 วินาที
         // (เดิมพักได้แค่ 6 เฟรม → เฟรมที่มาพร้อมกันถูกทิ้งเกือบหมด ภาพปลายทางกระตุก/เฟรมเรตไม่สม่ำเสมอ)
         let cap = (fps.0.max(1) as u64).max(10);
+        let keep = fps.0.max(1) as u64 / 5 + 4;
         {
             let (tx, pending) = (tx.clone(), pending.clone());
             tokio::spawn(async move {
@@ -1822,8 +1827,9 @@ impl Session {
             while let Ok(m) = rx.recv() {
                 match m {
                     Msg::Video(f) => {
-                        // ค้างในคิวเกินครึ่งวินาที = หน่วงสะสม → ข้ามเฟรมเก่าทิ้งจนตามทัน
-                        if pending.load(Ordering::Relaxed) > cap / 2 + 2 {
+                        // ค้างในคิวเกินหนึ่งก้อนข้อมูล (~0.2 วิ) + 3 เฟรม = หน่วงสะสม → ข้ามเฟรมเก่าทิ้งจนตามทัน
+                        // (ต้นทางกับตัวส่งเดินที่ fps เดียวกัน คิวที่ค้างจะไม่ลดเอง — เดิมยอมค้างถึง ~0.6 วิ ภาพหน่วงตลอด)
+                        if pending.load(Ordering::Relaxed) > keep {
                             pending.fetch_sub(1, Ordering::Relaxed);
                             continue;
                         }
