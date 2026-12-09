@@ -1314,6 +1314,7 @@
     const iv = 1000 / Math.min(60, +settings.fps || 30);
     if (!document.hidden && now >= rafDue - 4) {
       frame(now);
+      window.WebMix.wcrec?.rendered?.();
       rafDue = now - rafDue > iv ? now + iv : rafDue + iv; // ช้าไปเกิน 1 เฟรม → ตั้งจังหวะใหม่ ไม่วาดรัวชดเชย
     }
     requestAnimationFrame(rafLoop);
@@ -7702,7 +7703,7 @@ onmessage = async e => {
       r.ondataavailable = e => {
         if (e.data.size && ws.readyState === WebSocket.OPEN) { ws.send(e.data); streamer.sent += e.data.size; }
       };
-      r.start(1000);
+      r.start(200); // ส่งถี่ ๆ ปลายทาง NDI/OMT ได้ภาพสม่ำเสมอ ไม่มาเป็นก้อนทุก 1 วินาที
       streamer.lastMsgAt = Date.now();
       Object.assign(streamer, { active: true, state: 'live', reconnecting: false, attempt: 0 });
       if (!reconnecting) streamer.start = Date.now();

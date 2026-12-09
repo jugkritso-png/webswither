@@ -223,6 +223,7 @@
 
   // ตัวจับเวลาใน Worker — เบราว์เซอร์ลด setInterval ของหน้าที่ซ่อนอยู่ (ปิดจอ/สลับแอป) เหลือวินาทีละครั้ง
   // แต่ไม่ลดของ Worker จึงยังเข้ารหัสได้ครบทุกเฟรมระหว่างไลฟ์เบื้องหลัง
+  const renderHooks = new Set();
   function every(fn, ms) {
     try {
       const src = 'let id;onmessage=e=>{clearInterval(id);if(e.data>0)id=setInterval(()=>postMessage(0),e.data)}';
@@ -378,11 +379,17 @@
 
     // ตัวจับเวลาเดินถี่กว่าเฟรมเรต แล้วจับภาพตามเวลาจริง — ข้อความจาก Worker อาจมาเป็นชุดตอนหน้าเว็บทำงานหนัก
     // เวลาของเฟรมวางบนตาราง 1/fps (ช่องละหนึ่งเฟรม) จึงไม่มีสองเฟรมในช่องเดียวกัน และปลายทางได้จังหวะภาพสม่ำเสมอ
+    // ถ้าหน้าเว็บบอกว่า "วาดเฟรมเสร็จ" (rendered) ให้จับภาพทันทีหลังวาด — ตรงจังหวะภาพจริงทุกเฟรม
+    // (นาฬิกาแยกสองตัวที่ 30/วินาทีเหมือนกันจะคลาดกัน → จับเฟรมเดิมซ้ำ/ข้ามเฟรม = ภาพปลายทางกระตุก) · ตัวจับเวลาไว้สำรองตอนหน้าไม่วาด
     const frameMs = 1000 / fps;
-    let lastSlot = -1;
-    const grab = () => {
+    let lastSlot = -1, lastRender = -Infinity;
+    const grab = fromRender => {
       if (rec.state !== 'recording') return;
-      const slot = Math.round((performance.now() - t0) / frameMs);
+      const now = performance.now();
+      if (fromRender === true) lastRender = now;
+      else if (now - lastRender < frameMs * 3) return;
+      let slot = Math.round((now - t0) / frameMs);
+      if (fromRender === true && slot === lastSlot) slot++;
       if (slot <= lastSlot) return;
       lastSlot = slot;
       if (venc.state === 'closed') { restartVideo(new Error('ตัวเข้ารหัสวิดีโอถูกปิด')); return; }
@@ -411,7 +418,10 @@
       t0 = performance.now();
       lastOut = t0;
       lastSlot = -1;
-      stopFrames = every(grab, Math.max(4, frameMs / 4));
+      const onRender = () => grab(true);
+      renderHooks.add(onRender);
+      const stopTimer = every(grab, Math.max(4, frameMs / 4));
+      stopFrames = () => { renderHooks.delete(onRender); stopTimer(); };
       grab();
       stopSlice = every(emit, Math.max(100, timeslice));
     };
@@ -471,5 +481,6 @@
     return rec;
   }
 
-  WM.wcrec = { preferred, recorder, createRecorder, createMuxer, hasApi, avcSupported, avcBenchmark, avcProbe, every };
+  WM.wcrec = { preferred, recorder, createRecorder, createMuxer, hasApi, avcSupported, avcBenchmark, avcProbe, every,
+    rendered: () => { for (const f of renderHooks) f(); } };
 })(window.WebMix = window.WebMix || {});

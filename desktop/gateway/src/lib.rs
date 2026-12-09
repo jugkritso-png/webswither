@@ -1743,13 +1743,15 @@ impl Session {
         let pending = Arc::new(AtomicU64::new(0));
         let (w, h) = size;
         let fps = (self.fps as i32, 1);
-        // ภาพ: อ่านทีละเฟรมเต็ม ส่งให้เธรดของไลบรารี (คิวเกิน 2 เฟรม = ข้าม ไม่หน่วงสะสม)
+        // ภาพ: อ่านทีละเฟรมเต็ม ส่งให้เธรดของไลบรารี · ข้อมูลมาเป็นช่วง ๆ (ก้อนละ ~0.2 วิ) จึงต้องพักได้ ~1 วินาที
+        // (เดิมพักได้แค่ 6 เฟรม → เฟรมที่มาพร้อมกันถูกทิ้งเกือบหมด ภาพปลายทางกระตุก/เฟรมเรตไม่สม่ำเสมอ)
+        let cap = (fps.0.max(1) as u64).max(10);
         {
             let (tx, pending) = (tx.clone(), pending.clone());
             tokio::spawn(async move {
                 let mut frame = vec![0u8; (w * h * 2) as usize];
                 while stdout.read_exact(&mut frame).await.is_ok() {
-                    if pending.load(Ordering::Relaxed) < 6 {
+                    if pending.load(Ordering::Relaxed) < cap {
                         pending.fetch_add(1, Ordering::Relaxed);
                         if tx.send(Msg::Video(frame.clone())).is_err() {
                             break;
@@ -1820,14 +1822,20 @@ impl Session {
             while let Ok(m) = rx.recv() {
                 match m {
                     Msg::Video(f) => {
-                        let target = next_at.unwrap_or_else(Instant::now);
+                        // ค้างในคิวเกินครึ่งวินาที = หน่วงสะสม → ข้ามเฟรมเก่าทิ้งจนตามทัน
+                        if pending.load(Ordering::Relaxed) > cap / 2 + 2 {
+                            pending.fetch_sub(1, Ordering::Relaxed);
+                            continue;
+                        }
+                        // เริ่มใหม่ = รอให้มีเฟรมพักไว้สัก 3 เฟรมก่อน จังหวะที่ส่งออกจะไม่สะดุดตามข้อมูลที่มาไม่สม่ำเสมอ
+                        let target = next_at.unwrap_or_else(|| Instant::now() + frame_dur * 3);
                         let now = Instant::now();
                         if target > now {
                             std::thread::sleep(target - now);
                         }
                         // ช้ากว่ากำหนดเกิน 2 เฟรม (เช่น ต้นทางสะดุด) → ตั้งจังหวะใหม่ ไม่เร่งส่งชดเชย
                         let base = if now > target + frame_dur * 2 {
-                            now
+                            now + frame_dur * 2
                         } else {
                             target
                         };
