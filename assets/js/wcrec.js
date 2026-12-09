@@ -387,7 +387,7 @@
       if (rec.state !== 'recording') return;
       const now = performance.now();
       if (fromRender === true) lastRender = now;
-      else if (now - lastRender < frameMs * 3) return;
+      else if (now - lastRender < frameMs * 1.5) return; // หน้าวาดไม่ทัน fps → ตัวจับเวลาเติมเฟรม (ซ้ำภาพเดิม) ให้ครบ fps
       let slot = Math.round((now - t0) / frameMs);
       if (fromRender === true && slot === lastSlot) slot++;
       if (slot <= lastSlot) return;
