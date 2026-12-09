@@ -29,6 +29,10 @@ tauri-plugin-updater = "2"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# กล้องเสมือนบน Windows: โหลด webmix-vcam.dll (Softcam) ตอนใช้งาน
+[target.'cfg(windows)'.dependencies]
+libloading = "0.8"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "2", features = ["v2_40"] }
 

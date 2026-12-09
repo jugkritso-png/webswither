@@ -4,3 +4,4 @@ src-tauri/gen/
 android/ffmpeg-out/
 .ffmpeg-build/
 node_modules/
+src-tauri/vcam/

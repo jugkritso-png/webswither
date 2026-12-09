@@ -2752,6 +2752,9 @@
     "เปิดกล้องเสมือน": "Virtual camera on",
     "กล้องเสมือนเริ่มเองไม่ได้: {}": "The virtual camera couldn't start by itself: {}",
     "กำลังส่งภาพไป {} · {}": "Sending to {} · {}",
+    "ติดตั้งกล้องเสมือน (ครั้งแรก)": "Install virtual camera (first time)",
+    "ติดตั้งกล้องเสมือนแล้ว — กดเปิดกล้องเสมือนได้เลย": "Virtual camera installed — you can turn it on now",
+    "ติดตั้งกล้องเสมือนไม่สำเร็จ: {}": "Installing the virtual camera failed: {}",
     "ทีวี": "TV", "หน้า": "Page", "รายการ": "Item", "ความยาว": "Length", "เหลือ": "Remain", "สไลด์": "Slides"
   });
 })(window.WebMix = window.WebMix || {});

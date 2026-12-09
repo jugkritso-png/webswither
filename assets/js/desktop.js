@@ -51,6 +51,8 @@
     vcamStart: (width, height, fps) => invoke('vcam_start', { width, height, fps }),
     vcamFrame: bytes => invoke('vcam_frame', bytes),
     vcamStop: () => invoke('vcam_stop').catch(() => {}),
+    // Windows: ลงทะเบียนกล้องกับระบบครั้งแรก (ขึ้นหน้าต่างขอสิทธิ์ผู้ดูแล)
+    vcamInstall: () => invoke('vcam_install'),
     setLive: (active, text) => invoke('set_live', { active: !!active, text: String(text || '') }).catch(() => {}),
     // จอที่ต่ออยู่ → [{ index, name, width, height, x, y, scale, primary }] · หน้าต่างแยก (หาจากชื่อหน้าต่าง) เต็มจอบนจอที่เลือก
     monitors: () => invoke('monitors').catch(() => []),

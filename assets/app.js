@@ -8782,8 +8782,8 @@ onmessage = async e => {
   }
 
   // ห้องประชุมออนไลน์ Zoom / Meet / Teams → assets/js/meeting.js
-  const { vcam, vcamInfo, vcamStart, vcamStop, VCAM_SIZES } = window.WebMix.createVcam({ pgmCanvas, toast, desktop });
-  const { openMeetingDialog } = window.WebMix.createMeeting({ dialog, addScreen, openOutputWindow, openRtmpInputDialog, vcam, vcamInfo, VCAM_SIZES, toast,
+  const { vcam, vcamInfo, vcamStart, vcamStop, vcamInstall, VCAM_SIZES } = window.WebMix.createVcam({ pgmCanvas, toast, desktop });
+  const { openMeetingDialog } = window.WebMix.createMeeting({ dialog, addScreen, openOutputWindow, openRtmpInputDialog, vcam, vcamInfo, vcamInstall, VCAM_SIZES, toast,
     // เปิด/ปิดจากหน้าต่างห้องประชุมก็จำไว้ในตั้งค่าเหมือนกัน
     vcamStart: async size => { await vcamStart(size); settings.vcam = { on: true, size }; saveSettings(); },
     vcamStop: () => { vcamStop(); settings.vcam = { ...(settings.vcam || {}), on: false }; saveSettings(); } });
@@ -9059,13 +9059,16 @@ onmessage = async e => {
     return `<div class="field vc-set"><span>กล้องเสมือน “WebMix Camera” — ใช้ภาพ Program เป็นกล้องใน Zoom / Teams / Meet / OBS</span>
       <div class="vc-row"><label class="set-sw vc-sw"><span><b>เปิดกล้องเสมือน</b></span><input type="checkbox" data-x="vcam" ${vcam.running ? 'checked' : ''}><i aria-hidden="true"></i></label>
         <select class="select" data-x="vcamSize">${VCAM_SIZES.map(z => `<option value="${z}" ${z === (v.size || vcam.size) ? 'selected' : ''}>${z.replace('x', '×')}</option>`).join('')}</select></div>
-      <p class="note vc-set-status"></p></div>`;
+      <p class="note vc-set-status"></p><button type="button" class="btn btn-sm vc-install" hidden>ติดตั้งกล้องเสมือน (ครั้งแรก)</button></div>`;
   }
   async function vcamSettingsPaint(modal) {
     const box = $('.vc-set', modal); if (!box) return;
     const i = await vcamInfo(), sw = $('[data-x=vcam]', box);
     sw.checked = vcam.running; sw.disabled = !vcam.running && !i.device;
     $('.vc-set-status', box).textContent = vcam.running ? `กำลังส่งภาพไป ${vcam.device} · ${vcam.size.replace('x', '×')}` : i.device ? `พร้อม · ${i.device}` : i.reason;
+    const ins = $('.vc-install', box);
+    ins.hidden = !i.needs_install;
+    ins.onclick = async () => { ins.disabled = true; await vcamInstall(); ins.disabled = false; vcamSettingsPaint(modal); };
   }
   async function vcamApply(on, size) {
     settings.vcam = { on, size }; saveSettings();

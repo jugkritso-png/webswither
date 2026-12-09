@@ -22,7 +22,8 @@ const MOCK = () => {
     rec_patch: (body, h) => { const f = files[h['x-rec-id']]; const pos = +h['x-position']; const b = bytes(body); if (pos + b.length > f.data.length) throw new Error('ตำแหน่งเกินขนาดไฟล์'); f.data.set(b, pos); return null; },
     rec_close: ({ id }) => { files[id].closed = true; return { path: files[id].name, bytes: files[id].data.length }; },
     save_as: (body, h) => { const r = { name: decodeURIComponent(h['x-name']), dir: h['x-dir'] ? decodeURIComponent(h['x-dir']) : '', bytes: bytes(body).length, text: new TextDecoder().decode(bytes(body)) }; (window.__saves = window.__saves || []).push(r); if (window.__saveCancel) return null; return { path: `/Users/u/Shows/${r.name}`, dir: '/Users/u/Shows' }; },
-    vcam_info: () => ({ supported: true, device: '/dev/video9', reason: '', running: !!window.__vc }),
+    vcam_info: () => window.__vcNeedsInstall ? { supported: true, device: '', reason: 'ติดตั้งกล้องเสมือนครั้งแรก', running: false, needs_install: true } : { supported: true, device: '/dev/video9', reason: '', running: !!window.__vc, needs_install: false },
+    vcam_install: () => { window.__vcNeedsInstall = false; window.__vcInstalled = true; return true; },
     vcam_start: ({ width, height, fps }) => { window.__vc = { width, height, fps, frames: 0, bad: 0 }; return '/dev/video9'; },
     vcam_frame: body => { const v = window.__vc; if (!v) return false; if (bytes(body).length === v.width * v.height * 4) v.frames++; else v.bad++; return true; },
     vcam_stop: () => { window.__vcStopped = true; window.__vc = null; return null; },
@@ -152,6 +153,17 @@ const MOCK = () => {
     const n = await p.evaluate(() => window.webmix.vcam.sent);
     await p.waitForTimeout(500);
     ok('stop ends the camera and frames stop', await p.evaluate(n => window.__vcStopped && !window.webmix.vcam.running && window.webmix.vcam.sent <= n + 1, n));
+    await p.keyboard.press('Escape');
+  }
+  // Windows: กล้องยังไม่ได้ลงทะเบียน → ปุ่มติดตั้งครั้งแรก → ติดตั้งแล้วเปิดได้
+  {
+    await p.evaluate(() => { window.__vcNeedsInstall = true; });
+    await p.click('[data-action=settings]'); await p.waitForSelector('.set-modal');
+    await p.click('[data-mtab=output]');
+    await p.waitForSelector('.vc-set .vc-install:not([hidden])');
+    ok('not registered yet → install button, switch disabled', await p.isDisabled('[data-x=vcam]') && /ติดตั้งกล้องเสมือนครั้งแรก/.test(await p.textContent('.vc-set-status')));
+    await p.click('.vc-set .vc-install');
+    ok('install registers the camera and enables the switch', await until(async () => await p.evaluate(() => window.__vcInstalled) && !(await p.isDisabled('[data-x=vcam]')) && await p.isHidden('.vc-set .vc-install'), 3000));
     await p.keyboard.press('Escape');
   }
   // ตั้งค่า → วิดีโอและเอาต์พุต: เปิด/ปิดกล้องเสมือนและเลือกขนาดได้ · จำไว้ เปิดแอปครั้งหน้าเริ่มเอง

@@ -874,6 +874,7 @@ pub fn run() {
             vcam::vcam_start,
             vcam::vcam_frame,
             vcam::vcam_stop,
+            vcam::vcam_install,
             monitors,
             window_fullscreen,
             window_state,

@@ -197,6 +197,15 @@ jobs:
           desktop/src-tauri/ffmpeg/ffmpeg.exe -hide_banner -version | head -1
           desktop/src-tauri/ffmpeg/ffmpeg.exe -hide_banner -encoders 2>/dev/null | grep -E 'libx264|nvenc|amf' || true
           echo "FFMPEG_BUNDLED=1" >> "$GITHUB_ENV"
+      - name: Set up MSBuild (virtual camera)
+        if: runner.os == 'Windows'
+        uses: microsoft/setup-msbuild@v2
+      # กล้องเสมือน "WebMix Camera" (Softcam, MIT) — สร้างไม่ผ่านก็ยังออกแอปได้ แค่ไม่มีกล้องเสมือน
+      - name: Build virtual camera (Softcam, MIT)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          if bash desktop/windows/build-vcam.sh; then echo "VCAM_BUNDLED=1" >> "$GITHUB_ENV"; else echo "::warning::สร้างกล้องเสมือนไม่สำเร็จ — ออกแอปโดยไม่มีกล้องเสมือน"; fi
       - name: Build installers
         working-directory: desktop
         shell: bash
@@ -212,6 +221,7 @@ jobs:
           RES=()
           [ "$OMT_BUNDLED" = 1 ] && RES+=('"omt/":"omt/"')
           [ "$FFMPEG_BUNDLED" = 1 ] && RES+=('"ffmpeg/":"ffmpeg/"')
+          [ "$VCAM_BUNDLED" = 1 ] && RES+=('"vcam/":"vcam/"')
           if [ ${#RES[@]} -gt 0 ]; then EXTRA+=(--config "{\"bundle\":{\"resources\":{$(IFS=,; echo "${RES[*]}")}}}"); fi
           npx --yes @tauri-apps/cli@2 build ${{ matrix.target && format('--target {0}', matrix.target) || '' }} "${EXTRA[@]}"
       - name: Self-test (open the real app)

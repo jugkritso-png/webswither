@@ -43,6 +43,11 @@
       clearInterval(timer); timer = 0;
       const d = desktop(); if (d) d.vcamStop();
     }
-    return { vcam, vcamInfo: info, vcamStart: start, vcamStop: stop, VCAM_SIZES: Object.keys(SIZES) };
+    // Windows: ลงทะเบียนกล้องครั้งแรก — แจ้งผลเอง
+    async function install() {
+      const d = desktop();
+      try { await d.vcamInstall(); studio.toast('ติดตั้งกล้องเสมือนแล้ว — กดเปิดกล้องเสมือนได้เลย', 'success', 6000); return true; } catch (e) { studio.toast(`ติดตั้งกล้องเสมือนไม่สำเร็จ: ${e && e.message || e}`, 'error', 8000); return false; }
+    }
+    return { vcam, vcamInfo: info, vcamStart: start, vcamStop: stop, vcamInstall: install, VCAM_SIZES: Object.keys(SIZES) };
   };
 })(window.WebMix = window.WebMix || {});
