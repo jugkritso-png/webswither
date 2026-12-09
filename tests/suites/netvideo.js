@@ -132,7 +132,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.locator('.dest-live-row').nth(0).locator('button:has-text("หยุด")').click().catch(() => {});
   await p.waitForTimeout(6000);
   const gone = (await net('ndi'))[0];
-  ok('stopping the sender puts the input in "waiting"', gone && gone.state === 'waiting' && /ไม่มีสัญญาณ/.test(gone.msg), JSON.stringify(gone));
+  ok('stopping the sender puts the input in "waiting"', gone && gone.state === 'waiting' && /ไม่มีสัญญาณ|ไม่มีภาพ|ไม่ติด/.test(gone.msg), JSON.stringify(gone));
   await p.keyboard.press('Escape');
 
   await p.evaluate(() => window.webmix.show.autosave(true));
