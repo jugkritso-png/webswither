@@ -181,6 +181,11 @@ fn exe_dirs() -> Vec<PathBuf> {
 }
 
 fn open_first(cands: &[PathBuf]) -> Result<Library, String> {
+    open_first_path(cands).map(|(l, _)| l)
+}
+
+/// เหมือน open_first แต่บอกด้วยว่าโหลดไฟล์ไหน (ไว้แสดงตอนแก้ปัญหา)
+fn open_first_path(cands: &[PathBuf]) -> Result<(Library, PathBuf), String> {
     let mut last = String::new();
     for c in cands {
         // ชื่อไฟล์เปล่า = ให้ระบบค้นหาเอง (PATH / ld.so) · พาธเต็ม = ต้องมีไฟล์อยู่จริง
@@ -188,7 +193,7 @@ fn open_first(cands: &[PathBuf]) -> Result<Library, String> {
             continue;
         }
         match unsafe { Library::new(c) } {
-            Ok(l) => return Ok(l),
+            Ok(l) => return Ok((l, c.clone())),
             Err(e) => last = e.to_string(),
         }
     }
@@ -298,6 +303,7 @@ struct NdiLib {
     recv_free_video: unsafe extern "C" fn(Inst, *const NdiVideo),
     recv_free_audio: unsafe extern "C" fn(Inst, *const NdiAudio),
     recv_free_meta: unsafe extern "C" fn(Inst, *const NdiMeta),
+    recv_connections: unsafe extern "C" fn(Inst) -> i32,
     version: String,
 }
 
@@ -414,10 +420,11 @@ pub const NDI_MISSING: &str =
 fn ndi() -> Result<&'static NdiLib, String> {
     static LIB: OnceLock<Result<NdiLib, String>> = OnceLock::new();
     LIB.get_or_init(|| unsafe {
-        let lib = open_first(&ndi_candidates()).map_err(|e| {
+        let (lib, path) = open_first_path(&ndi_candidates()).map_err(|e| {
             eprintln!("NDI runtime not found: {e}");
             NDI_MISSING.to_string()
         })?;
+        eprintln!("NDI runtime: {}", path.display());
         macro_rules! sym {
             ($n:literal) => {
                 *lib.get(concat!($n, "\0").as_bytes()).map_err(|e| format!("NDI Runtime เวอร์ชันนี้ใช้ไม่ได้ ({}: {e})", $n))?
@@ -429,6 +436,11 @@ fn ndi() -> Result<&'static NdiLib, String> {
             return Err("NDI ใช้กับ CPU เครื่องนี้ไม่ได้ (ต้องรองรับ SSE4.2)".into());
         }
         let version = CStr::from_ptr(version()).to_string_lossy().into_owned();
+        // บอกที่มาของไลบรารีถ้าไม่ใช่ชื่อไฟล์เปล่า (เช่น ใช้ libndi ที่ฝังในแอป NDI Tools)
+        let version = match path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            Some(_) => format!("{version} · {}", path.display()),
+            None => version,
+        };
         Ok(NdiLib {
             find_create: sym!("NDIlib_find_create_v2"),
             find_sources: sym!("NDIlib_find_get_current_sources"),
@@ -444,6 +456,7 @@ fn ndi() -> Result<&'static NdiLib, String> {
             recv_free_video: sym!("NDIlib_recv_free_video_v2"),
             recv_free_audio: sym!("NDIlib_recv_free_audio_v2"),
             recv_free_meta: sym!("NDIlib_recv_free_metadata"),
+            recv_connections: sym!("NDIlib_recv_get_no_connections"),
             version,
             _lib: lib,
         })
@@ -778,6 +791,16 @@ impl Receiver {
                     Frame::None
                 }
             }
+        }
+    }
+}
+
+impl Receiver {
+    /// จำนวนการเชื่อมต่อกับผู้ส่ง (NDI) · OMT ไม่รู้ = -1
+    pub fn connections(&self) -> i32 {
+        match self.proto {
+            Proto::Ndi => unsafe { (ndi().unwrap().recv_connections)(self.inst) },
+            Proto::Omt => -1,
         }
     }
 }

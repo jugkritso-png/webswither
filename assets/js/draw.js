@@ -94,6 +94,13 @@
     fitFont(ctx, inp.name, 500, 22 * s, FONT, w * 0.8);
     ctx.fillText(inp.name, w / 2, h * 0.56);
     const relink = tr(RELINK_HINT[inp.type]);
+    // เหตุผลจาก Gateway (เช่น NDI ต่อไม่ติด / ต่อแล้วแต่ไม่มีภาพ) — ให้เห็นบนจอเลย ไม่ต้องเดา
+    if (srtWaiting && inp.srtMessage && !(relink && inp.missing)) {
+      const why = tr(inp.srtMessage);
+      ctx.fillStyle = '#c9a25e';
+      fitFont(ctx, why, 500, 17 * s, FONT, w * 0.9);
+      ctx.fillText(why, w / 2, h * 0.72);
+    }
     if (relink && inp.missing) {
       ctx.fillStyle = '#f5a524';
       fitFont(ctx, relink, 500, 18 * s, FONT, w * 0.85);

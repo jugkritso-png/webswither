@@ -155,6 +155,7 @@ int NDIlib_recv_capture_v2(void *inst, NDIlib_video_frame_v2_t *v, NDIlib_audio_
 void NDIlib_recv_free_video_v2(void *r, const NDIlib_video_frame_v2_t *v) { (void)r; (void)v; }
 void NDIlib_recv_free_audio_v2(void *r, const NDIlib_audio_frame_v2_t *a) { (void)r; (void)a; }
 void NDIlib_recv_free_metadata(void *r, const NDIlib_metadata_frame_t *m) { (void)r; (void)m; }
+int NDIlib_recv_get_no_connections(void *r) { (void)r; return 1; }
 
 /* ------------------------------------------------------------------ OMT */
 typedef struct {

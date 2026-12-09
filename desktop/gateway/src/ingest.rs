@@ -800,6 +800,7 @@ fn netvideo_loop(
     let mut enc: Option<RawEncoder> = None;
     let mut last = std::time::Instant::now();
     let mut waiting = false;
+    let mut last_conns = i32::MIN;
     while !quit.load(Ordering::Relaxed) {
         match rx.capture(200) {
             netvideo::Frame::Video(v) => {
@@ -858,13 +859,29 @@ fn netvideo_loop(
             }
             netvideo::Frame::None => {
                 // แหล่งหายไป (ปิดโปรแกรม/สายหลุด) — ปิดตัวแปลง รอแหล่งกลับมาในตัวรับเดิม (NDI/OMT ต่อใหม่เอง)
-                if last.elapsed() > Duration::from_secs(3) && !waiting {
-                    waiting = true;
-                    if let Some(e) = enc.take() {
-                        e.stop();
+                if last.elapsed() > Duration::from_secs(3) {
+                    // แยกให้เห็นว่า "ต่อไม่ติด" หรือ "ต่อแล้วแต่ไม่มีภาพ" — แสดงใหม่เมื่อสถานะเปลี่ยน
+                    let conns = rx.connections();
+                    if !waiting || conns != last_conns {
+                        last_conns = conns;
+                        if !waiting {
+                            if let Some(e) = enc.take() {
+                                e.stop();
+                            }
+                            ing.viewers.lock().unwrap().clear();
+                        }
+                        waiting = true;
+                        let msg = match conns {
+                            0 => format!("ต่อ “{source}” ไม่ติด — ตรวจว่าเครื่องส่งเปิดอยู่ ไฟร์วอลล์ และสิทธิ์ “เครือข่ายในบ้าน” (Mac)"),
+                            n if n > 0 => format!("ต่อ “{source}” แล้ว แต่ยังไม่มีภาพส่งมา — รอแหล่งเริ่มส่ง"),
+                            _ => format!("ไม่มีสัญญาณจาก “{source}” — รอแหล่งกลับมา"),
+                        };
+                        eprintln!(
+                            "{tag} {} {source}: no frames (connections {conns})",
+                            proto.label()
+                        );
+                        shared.status("waiting", &msg);
                     }
-                    ing.viewers.lock().unwrap().clear();
-                    shared.status("waiting", &format!("ไม่มีสัญญาณจาก “{source}” — รอแหล่งกลับมา"));
                 }
             }
         }
