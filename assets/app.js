@@ -642,6 +642,20 @@
     return s;
   }
   const inUse = inp => liveSet().has(inp.id);
+  // ภาพย่อบนการ์ดที่อยู่นอกจอ → ข้ามการวาด
+  const thumbVis = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver(es => { for (const e of es) e.target._hidden = !e.isIntersecting; }) : null;
+  // ตั้งค่า "พักวิดีโอที่ไม่ได้ออกอากาศ": คลิปที่ออกจาก Program / Preview / Overlay เกิน 1 วินาทีหยุดเล่น (ไม่ต้องถอดรหัสต่อ)
+  // ขึ้น Program อีกครั้ง → “เล่นวิดีโอเองเมื่อขึ้น Program” เล่นต่อจากเฟรมเดิม
+  function pauseOffAir(now) {
+    if (!settings.pauseOffAir) return;
+    for (const inp of inputs) {
+      if ((inp.type !== 'media' && inp.type !== 'url') || !inp.el || inp.el.tagName !== 'VIDEO' || inp.el.paused) continue;
+      if (inUse(inp)) { inp._offSince = 0; continue; }
+      if (!inp._offSince) { inp._offSince = now; continue; }
+      if (now - inp._offSince > 1000) { inp.el.pause(); inp._offSince = 0; inp._autoPaused = true; }
+    }
+  }
   const HEAVY_THUMBS = new Set(['vset', 'lottie', 'imgseq', 'photos', 'delay', 'mixsrc', 'scene']);
 
   // ปรับสีต่อแหล่งภาพ (กล้อง/วิดีโอ/รูป): b ความสว่าง ×, c คอนทราสต์ ×, s ความอิ่มสี ×, t อุณหภูมิสี (−1 เย็น … +1 อุ่น)
@@ -1204,14 +1218,18 @@
 
     enforceMarks();
     const thumbsDue = now - lastThumbs > THUMB_MS[load.level];
-    if (thumbsDue) { lastThumbs = now; transport.update(); lufs.render(); }
+    if (thumbsDue) { lastThumbs = now; transport.update(); lufs.render(); pauseOffAir(now); }
     for (const inp of inputs) {
       const ctx = thumbs.get(inp.id);
       if (!ctx) continue;
       // วิดีโอ / กล้องที่กำลังเล่น: ภาพย่อบนการ์ดเดินเต็มเฟรมเรตเมื่อเครื่องทำทัน (10 ครั้ง/วินาทีดูกระตุก)
       // เครื่องเริ่มไม่ทัน → กลับไปอัปเดตห่างตาม THUMB_MS ให้ภาพไลฟ์ได้เฟรมเรตเต็มก่อน
+      // การ์ดที่มองไม่เห็น (เลื่อนพ้นจอ / แผงถูกซ่อน) ไม่ต้องวาด
+      if (ctx.canvas._hidden) continue;
       const moving = load.level === 0 && !HEAVY_THUMBS.has(inp.type) && inp.el instanceof HTMLVideoElement && !inp.el.paused && !inp.el.ended && inp.status === 'live';
       if (!thumbsDue && !moving) continue;
+      // วิดีโอที่ไม่ได้ออกอากาศ / ไม่ได้อยู่ใน Preview: ภาพย่อ 15 ครั้งต่อวินาทีพอ (ลดงานถอด/วาดภาพ)
+      if (!thumbsDue && !inUse(inp)) { if (now - (inp._thumbAt || 0) < 66) continue; inp._thumbAt = now; }
       // ภาพย่อของแหล่งที่วาดหนัก แต่ยังไม่ได้ใช้: อัปเดต 2 ครั้งต่อวินาทีพอ
       if (HEAVY_THUMBS.has(inp.type) && !inUse(inp)) { if (now - (inp._thumbAt || 0) < 500) continue; inp._thumbAt = now; }
       drawThumb(ctx, inp, ctx.canvas.width, ctx.canvas.height);
@@ -1678,6 +1696,7 @@
     const grid = $('#inputs-grid');
     grid.innerHTML = '';
     thumbs.clear();
+    if (thumbVis) thumbVis.disconnect();
     $('#input-count').textContent = inputs.length;
     if (!inputs.length) {
       // หน้าว่าง: ขั้นตอนเริ่มต้น + ทางลัดเพิ่มแหล่งภาพที่ใช้บ่อย (ลากไฟล์มาวางก็ได้)
@@ -1772,6 +1791,7 @@
       grid.appendChild(card);
       const ctx = card.querySelector('canvas').getContext('2d');
       thumbs.set(inp.id, ctx);
+      if (thumbVis) thumbVis.observe(ctx.canvas);
       drawThumb(ctx, inp, tw, th);
     });
     renderSourceBar();
@@ -4734,8 +4754,10 @@
   // คลิปวิดีโอ / เพลย์ลิสต์ที่หยุดอยู่ → เล่นเองตอนขึ้น Program โดยเริ่มจากเฟรมที่ Preview แสดงอยู่ (ไม่กรอกลับ)
   // ถึงจุด Out หรือจบคลิปแล้ว → เริ่มจาก In · กำลังเล่นอยู่แล้ว → ไม่แตะ · ปิดได้ในตั้งค่า (ทั่วไป)
   function clipGoingOn(id) {
-    if (settings.playOnCut === false) return;
     const inp = byId(id);
+    // พักไว้เองเพราะไม่ได้ออกอากาศ → เล่นต่อเสมอ ไม่ว่าจะตั้ง “เล่นวิดีโอเองเมื่อขึ้น Program” ไว้อย่างไร
+    if (inp && inp._autoPaused) { inp._autoPaused = false; if (inp.el && inp.el.paused) inp.el.play().catch(() => {}); return; }
+    if (settings.playOnCut === false) return;
     if (!inp || inp.missing) return;
     if (inp.type === 'playlist') { if (!inp.list.playing && inp.list.items.length) playlist.setPlaying(inp, true); return; }
     if ((inp.type !== 'media' && inp.type !== 'url') || !inp.el || inp.el.tagName !== 'VIDEO') return;
@@ -9102,6 +9124,7 @@ onmessage = async e => {
         <h3 class="set-h">ทั่วไป</h3>
         ${row('ขนาดการ์ดแหล่งภาพ', seg('cardSize', cardSize(), [['s', 'เล็ก'], ['m', 'กลาง'], ['l', 'ใหญ่']]))}
         ${sw('keepAwake', settings.keepAwake !== false, 'ป้องกันจอดับระหว่างไลฟ์ / บันทึก')}
+        ${sw('pauseOffAir', !!settings.pauseOffAir, 'พักวิดีโอที่ไม่ได้ออกอากาศ', 'คลิปที่ไม่ได้อยู่ใน Program / Preview / Overlay หยุดเล่นเอง (ลดภาระเครื่อง) · ขึ้น Program แล้วเล่นต่อจากเฟรมเดิม')}
         ${sw('playOnCut', settings.playOnCut !== false, 'เล่นวิดีโอเองเมื่อขึ้น Program', 'CUT / AUTO แล้วคลิปที่หยุดอยู่เริ่มเล่นจากเฟรมที่เห็นใน Preview')}
         ${row('ขนาดแผงต่าง ๆ', '<button type="button" class="btn btn-sm" data-x-act="layout">คืนขนาดเริ่มต้น</button>')}
         ${row('ปุ่มลัดคีย์บอร์ด', '<button type="button" class="btn btn-sm" data-x-act="help">ดูคู่มือและคีย์ลัด</button>')}
@@ -9168,6 +9191,7 @@ onmessage = async e => {
       if (!k) return;
       if (k === 'keepAwake') { settings.keepAwake = e.target.checked; saveSettings(); updateOnAir(); }
       else if (k === 'playOnCut') { settings.playOnCut = e.target.checked; saveSettings(); }
+      else if (k === 'pauseOffAir') { settings.pauseOffAir = e.target.checked; saveSettings(); }
       else if (k === 'vcam' || k === 'vcamSize') {
         const on = k === 'vcam' ? e.target.checked : vcam.running, size = $('[data-x=vcamSize]', modal).value;
         if (k === 'vcamSize' && !on) { settings.vcam = { on: false, size }; saveSettings(); return; }

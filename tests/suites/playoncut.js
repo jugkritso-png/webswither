@@ -56,6 +56,20 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; while (Da
   await p.waitForTimeout(800);
   const c3 = await clip();
   ok('turned off → CUT leaves the clip paused where it was', c3.paused && Math.abs(c3.t - 1.5) < 0.05, JSON.stringify(c3));
+
+  // พักวิดีโอที่ไม่ได้ออกอากาศ (ค่าเริ่มต้นปิด) — ยังปิด “เล่นเองเมื่อขึ้น Program” อยู่ ก็ต้องเล่นต่อเมื่อกลับขึ้น Program
+  await p.click('[data-action=settings]'); await p.waitForSelector('.set-modal'); await p.click('[data-mtab=general]');
+  ok('pause-off-air is off by default', !(await p.isChecked('[data-x=pauseOffAir]')));
+  await p.click('.set-sw:has([data-x=pauseOffAir])');
+  await p.keyboard.press('Escape');
+  const off = () => p.evaluate(() => { const w = window.webmix, inp = w.inputs.find(i => i.type === 'media'), other = w.inputs.find(i => i.id !== inp.id); w.setPreview(other.id); w.cut(); w.setPreview(other.id); });
+  await p.evaluate(() => window.webmix.inputs.find(i => i.type === 'media').el.play());
+  await off();
+  ok('clip taken off air keeps playing for a moment', !(await clip()).paused);
+  ok('…then pauses by itself after ~1 s', await until(async () => (await clip()).paused, 3000));
+  const tp = (await clip()).t;
+  await p.evaluate(() => { const w = window.webmix; w.setPreview(w.inputs.find(i => i.type === 'media').id); w.cut(); });
+  ok('cut back to Program → resumes from the same frame', await until(async () => { const c = await clip(); return !c.paused && c.t >= tp - 0.05; }, 3000), JSON.stringify(await clip()));
   ok('no page errors', errs.length === 0, JSON.stringify(errs.slice(0, 3)));
   console.log(results.join('\n')); await b.close();
 })().catch(e => { console.log(results.join('\n')); console.error('CRASH', e.message); process.exit(1); });
