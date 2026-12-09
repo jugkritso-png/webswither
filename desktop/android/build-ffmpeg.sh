@@ -114,7 +114,7 @@ rm -rf "$BUILD/ffmpeg" && mkdir -p "$BUILD/ffmpeg"
   --enable-indev=lavfi --enable-avdevice --enable-avfilter --enable-swscale --enable-swresample \
   --enable-decoder=vp8,vp9,h264,hevc,av1,opus,aac,mp3,pcm_s16le,pcm_f32le,wrapped_avframe \
   --enable-encoder=libx264,aac,wrapped_avframe,rawvideo,pcm_f32le \
-  --enable-muxer=flv,mpegts,null,matroska,mp4,rawvideo,f32le \
+  --enable-muxer=flv,mpegts,null,matroska,mp4,rawvideo,pcm_f32le \
   --enable-parser=h264,hevc,aac,opus,vp8,vp9,av1 \
   --enable-bsf=dump_extradata,h264_mp4toannexb,aac_adtstoasc,extract_extradata,vp9_superframe_split,h264_metadata \
   --enable-filter=color,testsrc,scale,format,aformat,aresample,fps,null,anull,setpts,asetpts,anullsrc,trim,atrim \
