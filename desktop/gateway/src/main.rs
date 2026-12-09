@@ -13,12 +13,18 @@ use std::env;
 async fn main() {
     let mut cfg = webmix_gateway::Config {
         bind: "0.0.0.0".parse().unwrap(),
-        port: env::var("PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8080),
+        port: env::var("PORT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(8080),
         token: env::var("STREAM_TOKEN").unwrap_or_default(),
         ffmpeg: env::var("FFMPEG_PATH").unwrap_or_else(|_| "ffmpeg".into()),
         video_encoder: env::var("VIDEO_ENCODER").unwrap_or_else(|_| "libx264".into()),
         x264_preset: env::var("X264_PRESET").unwrap_or_default(),
-        max_destinations: env::var("MAX_DESTINATIONS").ok().and_then(|v| v.parse().ok()).unwrap_or(6),
+        max_destinations: env::var("MAX_DESTINATIONS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(6),
     };
     let args: Vec<String> = env::args().skip(1).collect();
     let mut i = 0;
@@ -31,8 +37,12 @@ async fn main() {
             "--ffmpeg" => cfg.ffmpeg = val,
             "--encoder" => cfg.video_encoder = val,
             "--netvideo-selftest" => {
-                let proto = webmix_gateway::netvideo::Proto::parse(&val).expect("--netvideo-selftest ndi|omt");
-                match tokio::task::spawn_blocking(move || webmix_gateway::netvideo::selftest(proto)).await.unwrap() {
+                let proto = webmix_gateway::netvideo::Proto::parse(&val)
+                    .expect("--netvideo-selftest ndi|omt");
+                match tokio::task::spawn_blocking(move || webmix_gateway::netvideo::selftest(proto))
+                    .await
+                    .unwrap()
+                {
                     Ok(msg) => {
                         println!("OK {msg}");
                         return;
@@ -43,7 +53,9 @@ async fn main() {
                     }
                 }
             }
-            "--max-destinations" => cfg.max_destinations = val.parse().expect("--max-destinations ต้องเป็นตัวเลข"),
+            "--max-destinations" => {
+                cfg.max_destinations = val.parse().expect("--max-destinations ต้องเป็นตัวเลข")
+            }
             "-h" | "--help" => {
                 println!("webmix-gateway [--port 8080] [--bind 0.0.0.0] [--token รหัส] [--ffmpeg path] [--encoder libx264] [--max-destinations 6]");
                 return;
@@ -53,15 +65,30 @@ async fn main() {
         i += 2;
     }
     match webmix_gateway::probe_ffmpeg(&cfg.ffmpeg).await {
-        Some((version, srt)) => eprintln!("{version} · SRT {}", if srt { "enabled" } else { "NOT available" }),
-        None => eprintln!("คำเตือน: เรียก ffmpeg ที่ '{}' ไม่ได้ — การสตรีมจะไม่ทำงาน", cfg.ffmpeg),
+        Some((version, srt)) => eprintln!(
+            "{version} · SRT {}",
+            if srt { "enabled" } else { "NOT available" }
+        ),
+        None => eprintln!(
+            "คำเตือน: เรียก ffmpeg ที่ '{}' ไม่ได้ — การสตรีมจะไม่ทำงาน",
+            cfg.ffmpeg
+        ),
     }
     // --encoder auto: ลองตัวเข้ารหัสฮาร์ดแวร์ของเครื่องนี้ ใช้ libx264 ถ้าไม่มีตัวไหนใช้ได้
     if cfg.video_encoder == "auto" {
-        cfg.video_encoder = webmix_gateway::pick_encoder(&cfg.ffmpeg, webmix_gateway::hardware_encoders()).await;
+        cfg.video_encoder =
+            webmix_gateway::pick_encoder(&cfg.ffmpeg, webmix_gateway::hardware_encoders()).await;
         eprintln!("video encoder: {}", cfg.video_encoder);
     }
     let handle = webmix_gateway::start(cfg).await.expect("เปิดพอร์ตไม่ได้");
-    eprintln!("WebMix Stream Gateway (Rust) listening on ws://{}{}", handle.addr, if handle.token.is_empty() { "" } else { " (token required)" });
+    eprintln!(
+        "WebMix Stream Gateway (Rust) listening on ws://{}{}",
+        handle.addr,
+        if handle.token.is_empty() {
+            ""
+        } else {
+            " (token required)"
+        }
+    );
     let _ = tokio::signal::ctrl_c().await;
 }

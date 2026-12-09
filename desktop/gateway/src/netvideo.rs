@@ -39,7 +39,13 @@ impl Proto {
 pub fn parse_url(url: &str) -> Option<(Proto, String)> {
     let (scheme, rest) = url.split_once("://")?;
     let proto = Proto::parse(&scheme.to_ascii_lowercase())?;
-    let name: String = rest.trim().trim_end_matches('/').chars().filter(|c| !c.is_control()).take(60).collect();
+    let name: String = rest
+        .trim()
+        .trim_end_matches('/')
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(60)
+        .collect();
     (!name.is_empty()).then_some((proto, name))
 }
 
@@ -101,7 +107,12 @@ pub fn pack_rows(src: &[u8], stride: usize, row: usize, rows: usize) -> Vec<u8> 
 }
 
 /// เสียงแบบแยกช่อง (planar) → สเตอริโอสลับช่อง: โมโนซ้ำสองข้าง · มากกว่า 2 ช่องใช้ 2 ช่องแรก
-pub fn planar_to_stereo(planar: &[f32], channels: usize, samples: usize, channel_stride: usize) -> Vec<f32> {
+pub fn planar_to_stereo(
+    planar: &[f32],
+    channels: usize,
+    samples: usize,
+    channel_stride: usize,
+) -> Vec<f32> {
     let mut out = Vec::with_capacity(samples * 2);
     if channels == 0 {
         out.resize(samples * 2, 0.0);
@@ -147,8 +158,19 @@ pub fn resample_stereo(stereo: &[f32], from: u32, to: u32) -> Vec<f32> {
 }
 
 fn exe_dirs() -> Vec<PathBuf> {
-    let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())) else { return vec![] };
-    let mut v = vec![dir.join("omt"), dir.clone(), dir.join("resources").join("omt"), dir.join("../Resources/omt"), dir.join("../Resources")];
+    let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+    else {
+        return vec![];
+    };
+    let mut v = vec![
+        dir.join("omt"),
+        dir.clone(),
+        dir.join("resources").join("omt"),
+        dir.join("../Resources/omt"),
+        dir.join("../Resources"),
+    ];
     // Linux (.deb/.rpm): ไฟล์ประกอบอยู่ที่ /usr/lib/<ชื่อแอป>/
     v.push(PathBuf::from("/usr/lib/WebMix Pro/omt"));
     v.push(PathBuf::from("/usr/lib/webmix-pro/omt"));
@@ -271,7 +293,8 @@ struct NdiLib {
     send_connections: unsafe extern "C" fn(Inst, u32) -> i32,
     recv_create: unsafe extern "C" fn(*const NdiRecvCreate) -> Inst,
     recv_destroy: unsafe extern "C" fn(Inst),
-    recv_capture: unsafe extern "C" fn(Inst, *mut NdiVideo, *mut NdiAudio, *mut NdiMeta, u32) -> i32,
+    recv_capture:
+        unsafe extern "C" fn(Inst, *mut NdiVideo, *mut NdiAudio, *mut NdiMeta, u32) -> i32,
     recv_free_video: unsafe extern "C" fn(Inst, *const NdiVideo),
     recv_free_audio: unsafe extern "C" fn(Inst, *const NdiAudio),
     recv_free_meta: unsafe extern "C" fn(Inst, *const NdiMeta),
@@ -288,7 +311,11 @@ fn ndi_candidates() -> Vec<PathBuf> {
     }
     #[cfg(target_os = "windows")]
     {
-        for env in ["NDI_RUNTIME_DIR_V6", "NDI_RUNTIME_DIR_V5", "NDI_RUNTIME_DIR_V4"] {
+        for env in [
+            "NDI_RUNTIME_DIR_V6",
+            "NDI_RUNTIME_DIR_V5",
+            "NDI_RUNTIME_DIR_V4",
+        ] {
             if let Ok(d) = std::env::var(env) {
                 v.push(PathBuf::from(d).join("Processing.NDI.Lib.x64.dll"));
             }
@@ -302,9 +329,17 @@ fn ndi_candidates() -> Vec<PathBuf> {
                 v.push(PathBuf::from(d).join("libndi.dylib"));
             }
         }
-        for p in ["/usr/local/lib/libndi.dylib", "/Library/NDI SDK for Apple/lib/macOS/libndi.dylib", "/Library/NDI 6 SDK/lib/macOS/libndi.dylib", "/Applications/NDI Video Monitor.app/Contents/Frameworks/libndi_advanced.dylib"] {
+        for p in [
+            "/usr/local/lib/libndi.dylib",
+            "/opt/homebrew/lib/libndi.dylib",
+            "/Library/NDI SDK for Apple/lib/macOS/libndi.dylib",
+            "/Library/NDI 6 SDK/lib/macOS/libndi.dylib",
+            "/Library/NDI Advanced SDK for Apple/lib/macOS/libndi_advanced.dylib",
+        ] {
             v.push(PathBuf::from(p));
         }
+        // NDI Tools ไม่ได้ลง runtime แยก — ใช้ libndi ที่ฝังอยู่ในแอปของ NDI Tools แทน
+        v.extend(mac_bundled_ndi());
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
@@ -320,7 +355,61 @@ fn ndi_candidates() -> Vec<PathBuf> {
     v
 }
 
-pub const NDI_MISSING: &str = "ไม่พบ NDI Runtime ในเครื่องนี้ — ติดตั้ง NDI Tools (ฟรี) จาก https://ndi.video/tools แล้วเปิดแอปใหม่";
+/// หา libndi*.dylib ที่ฝังในแอป NDI (NDI Tools / Video Monitor / Scan Capture ฯลฯ) ใต้ /Applications
+#[cfg(target_os = "macos")]
+fn mac_bundled_ndi() -> Vec<PathBuf> {
+    fn libs_in(app: &std::path::Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(app.join("Contents/Frameworks")) else {
+            return;
+        };
+        let mut found: Vec<PathBuf> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("libndi") && n.ends_with(".dylib"))
+            })
+            .collect();
+        found.sort();
+        out.extend(found);
+    }
+    let mut out = Vec::new();
+    let mut roots = vec![PathBuf::from("/Applications")];
+    if let Some(h) = std::env::var_os("HOME") {
+        roots.push(PathBuf::from(h).join("Applications"));
+    }
+    for root in roots {
+        let Ok(rd) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+            if !name.contains("NDI") {
+                continue;
+            }
+            if name.ends_with(".app") {
+                libs_in(&p, &mut out);
+            } else if let Ok(sub) = std::fs::read_dir(&p) {
+                // โฟลเดอร์ "NDI Tools" ที่มีแอปย่อยข้างใน
+                for a in sub.flatten() {
+                    if a.path().extension().is_some_and(|x| x == "app") {
+                        libs_in(&a.path(), &mut out);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+pub const NDI_MISSING: &str =
+    "ไม่พบ NDI Runtime ในเครื่องนี้ — ติดตั้ง NDI Tools (ฟรี) จาก https://ndi.video/tools แล้วเปิดแอปใหม่";
 
 fn ndi() -> Result<&'static NdiLib, String> {
     static LIB: OnceLock<Result<NdiLib, String>> = OnceLock::new();
@@ -371,7 +460,11 @@ fn ndi_sources(wait_ms: u32) -> Result<Vec<String>, String> {
     let lib = ndi()?;
     static FINDER: OnceLock<Mutex<Finder>> = OnceLock::new();
     let f = FINDER.get_or_init(|| {
-        let c = NdiFindCreate { show_local_sources: true, groups: std::ptr::null(), extra_ips: std::ptr::null() };
+        let c = NdiFindCreate {
+            show_local_sources: true,
+            groups: std::ptr::null(),
+            extra_ips: std::ptr::null(),
+        };
         Mutex::new(Finder(unsafe { (lib.find_create)(&c) }))
     });
     let f = f.lock().unwrap();
@@ -385,7 +478,9 @@ fn ndi_sources(wait_ms: u32) -> Result<Vec<String>, String> {
             (lib.find_wait)(f.0, wait_ms);
             list = (lib.find_sources)(f.0, &mut n);
         }
-        Ok((0..n as usize).filter_map(|i| ptr_str((*list.add(i)).name)).collect())
+        Ok((0..n as usize)
+            .filter_map(|i| ptr_str((*list.add(i)).name))
+            .collect())
     }
 }
 
@@ -506,7 +601,9 @@ fn omt_sources() -> Result<Vec<String>, String> {
         let mut n = 0i32;
         let list = unsafe { (lib.discovery)(&mut n) };
         if n > 0 && !list.is_null() {
-            return Ok((0..n as usize).filter_map(|i| ptr_str(unsafe { *list.add(i) })).collect());
+            return Ok((0..n as usize)
+                .filter_map(|i| ptr_str(unsafe { *list.add(i) }))
+                .collect());
         }
         if i < 5 {
             std::thread::sleep(std::time::Duration::from_millis(300));
@@ -550,7 +647,10 @@ impl Receiver {
                 let lib = ndi()?;
                 let me = CString::new("WebMix Pro").unwrap();
                 let c = NdiRecvCreate {
-                    source: NdiSource { name: name.as_ptr(), url: std::ptr::null() },
+                    source: NdiSource {
+                        name: name.as_ptr(),
+                        url: std::ptr::null(),
+                    },
                     color_format: NDI_COLOR_UYVY_BGRA,
                     bandwidth: NDI_BANDWIDTH_HIGHEST,
                     allow_video_fields: false,
@@ -560,7 +660,14 @@ impl Receiver {
             }
             Proto::Omt => {
                 let lib = omt()?;
-                unsafe { (lib.recv_create)(name.as_ptr(), OMT_VIDEO | OMT_AUDIO, OMT_PREF_UYVY_OR_BGRA, 0) }
+                unsafe {
+                    (lib.recv_create)(
+                        name.as_ptr(),
+                        OMT_VIDEO | OMT_AUDIO,
+                        OMT_PREF_UYVY_OR_BGRA,
+                        0,
+                    )
+                }
             }
         };
         if inst.is_null() {
@@ -592,7 +699,13 @@ impl Receiver {
                                     let row = w * pix.bytes();
                                     let stride = (v.line_stride as usize).max(row);
                                     let src = std::slice::from_raw_parts(v.data, stride * h);
-                                    Frame::Video(VideoFrame { pix, width: w as u32, height: h as u32, fps: (v.frame_rate_n, v.frame_rate_d.max(1)), data: pack_rows(src, stride, row, h) })
+                                    Frame::Video(VideoFrame {
+                                        pix,
+                                        width: w as u32,
+                                        height: h as u32,
+                                        fps: (v.frame_rate_n, v.frame_rate_d.max(1)),
+                                        data: pack_rows(src, stride, row, h),
+                                    })
                                 }
                                 _ => Frame::None,
                             };
@@ -604,9 +717,13 @@ impl Receiver {
                                 Frame::None
                             } else {
                                 let ch = a.channels.max(0) as usize;
-                                let stride = (a.channel_stride as usize / 4).max(a.samples as usize);
+                                let stride =
+                                    (a.channel_stride as usize / 4).max(a.samples as usize);
                                 let src = std::slice::from_raw_parts(a.data, stride * ch.max(1));
-                                Frame::Audio(AudioFrame { rate: a.sample_rate as u32, stereo: planar_to_stereo(src, ch, a.samples as usize, stride) })
+                                Frame::Audio(AudioFrame {
+                                    rate: a.sample_rate as u32,
+                                    stereo: planar_to_stereo(src, ch, a.samples as usize, stride),
+                                })
                             };
                             (lib.recv_free_audio)(self.inst, &a);
                             out
@@ -626,18 +743,37 @@ impl Receiver {
                     }
                     let f = &*f;
                     if f.kind == OMT_VIDEO && !f.data.is_null() && f.width > 0 && f.height > 0 {
-                        let pix = if f.codec == OMT_UYVY { Pix::Uyvy } else if f.codec == OMT_BGRA || f.codec == fourcc(b"BGRX") { Pix::Bgra } else { return Frame::None };
+                        let pix = if f.codec == OMT_UYVY {
+                            Pix::Uyvy
+                        } else if f.codec == OMT_BGRA || f.codec == fourcc(b"BGRX") {
+                            Pix::Bgra
+                        } else {
+                            return Frame::None;
+                        };
                         let (w, h) = (f.width as usize, f.height as usize);
                         let row = w * pix.bytes();
                         let stride = (f.stride as usize).max(row);
                         let src = std::slice::from_raw_parts(f.data as *const u8, stride * h);
-                        return Frame::Video(VideoFrame { pix, width: w as u32, height: h as u32, fps: (f.frame_rate_n, f.frame_rate_d.max(1)), data: pack_rows(src, stride, row, h) });
+                        return Frame::Video(VideoFrame {
+                            pix,
+                            width: w as u32,
+                            height: h as u32,
+                            fps: (f.frame_rate_n, f.frame_rate_d.max(1)),
+                            data: pack_rows(src, stride, row, h),
+                        });
                     }
-                    if f.kind == OMT_AUDIO && f.codec == OMT_FPA1 && !f.data.is_null() && f.samples > 0 {
+                    if f.kind == OMT_AUDIO
+                        && f.codec == OMT_FPA1
+                        && !f.data.is_null()
+                        && f.samples > 0
+                    {
                         let ch = f.channels.max(0) as usize;
                         let n = f.samples as usize;
                         let src = std::slice::from_raw_parts(f.data as *const f32, n * ch.max(1));
-                        return Frame::Audio(AudioFrame { rate: f.sample_rate as u32, stereo: planar_to_stereo(src, ch, n, n) });
+                        return Frame::Audio(AudioFrame {
+                            rate: f.sample_rate as u32,
+                            stereo: planar_to_stereo(src, ch, n, n),
+                        });
                     }
                     Frame::None
                 }
@@ -672,7 +808,12 @@ impl Sender {
             Proto::Ndi => {
                 let lib = ndi()?;
                 // ไม่ให้ NDI หน่วงเวลาเอง — เฟรมมาตามเวลาจริงจาก ffmpeg อยู่แล้ว
-                let c = NdiSendCreate { name: cname.as_ptr(), groups: std::ptr::null(), clock_video: false, clock_audio: false };
+                let c = NdiSendCreate {
+                    name: cname.as_ptr(),
+                    groups: std::ptr::null(),
+                    clock_video: false,
+                    clock_audio: false,
+                };
                 unsafe { (lib.send_create)(&c) }
             }
             Proto::Omt => {
@@ -681,9 +822,16 @@ impl Sender {
             }
         };
         if inst.is_null() {
-            return Err(format!("สร้างแหล่ง {} ไม่ได้ (ชื่อซ้ำกับแหล่งอื่นในเครื่องนี้?)", proto.label()));
+            return Err(format!(
+                "สร้างแหล่ง {} ไม่ได้ (ชื่อซ้ำกับแหล่งอื่นในเครื่องนี้?)",
+                proto.label()
+            ));
         }
-        Ok(Sender { proto, inst, _name: cname })
+        Ok(Sender {
+            proto,
+            inst,
+            _name: cname,
+        })
     }
 
     /// เฟรม UYVY ขนาด width × height (เรียงชิด) · fps = (ตัวเศษ, ตัวส่วน)
@@ -795,12 +943,22 @@ pub fn selftest(proto: Proto) -> Result<String, String> {
     let sender = std::sync::Arc::new(Sender::new(proto, &name)?);
     let (w, h) = (320u32, 180u32);
     // ภาพสีเขียวล้วน (UYVY: U=44 Y=145 V=34)
-    let frame: Vec<u8> = [44u8, 145, 34, 145].iter().copied().cycle().take((w * h * 2) as usize).collect();
+    let frame: Vec<u8> = [44u8, 145, 34, 145]
+        .iter()
+        .copied()
+        .cycle()
+        .take((w * h * 2) as usize)
+        .collect();
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let pump = {
         let (sender, stop) = (sender.clone(), stop.clone());
         std::thread::spawn(move || {
-            let tone: Vec<f32> = (0..1600).flat_map(|i| { let v = (i as f32 * 0.0577).sin() * 0.25; [v, v] }).collect();
+            let tone: Vec<f32> = (0..1600)
+                .flat_map(|i| {
+                    let v = (i as f32 * 0.0577).sin() * 0.25;
+                    [v, v]
+                })
+                .collect();
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                 sender.video(&frame, w, h, (30, 1));
                 sender.audio(&tone, 48000);
@@ -816,7 +974,10 @@ pub fn selftest(proto: Proto) -> Result<String, String> {
                 break n;
             }
             if started.elapsed().as_secs() > 15 {
-                return Err(format!("ค้นหาแหล่ง {} ของตัวเองไม่เจอใน 15 วินาที", proto.label()));
+                return Err(format!(
+                    "ค้นหาแหล่ง {} ของตัวเองไม่เจอใน 15 วินาที",
+                    proto.label()
+                ));
             }
         };
         let mut rx = Receiver::new(proto, &full)?;
@@ -845,8 +1006,14 @@ mod tests {
 
     #[test]
     fn urls() {
-        assert_eq!(parse_url("ndi://WebMix Program"), Some((Proto::Ndi, "WebMix Program".into())));
-        assert_eq!(parse_url("OMT://Cam 1/"), Some((Proto::Omt, "Cam 1".into())));
+        assert_eq!(
+            parse_url("ndi://WebMix Program"),
+            Some((Proto::Ndi, "WebMix Program".into()))
+        );
+        assert_eq!(
+            parse_url("OMT://Cam 1/"),
+            Some((Proto::Omt, "Cam 1".into()))
+        );
         assert_eq!(parse_url("ndi://"), None);
         assert_eq!(parse_url("rtmp://x/app"), None);
     }
@@ -854,9 +1021,18 @@ mod tests {
     #[test]
     fn audio_and_rows() {
         // planar L=[1,2] R=[3,4] (stride 3) → L R L R
-        assert_eq!(planar_to_stereo(&[1.0, 2.0, 0.0, 3.0, 4.0, 0.0], 2, 2, 3), vec![1.0, 3.0, 2.0, 4.0]);
-        assert_eq!(planar_to_stereo(&[5.0, 6.0], 1, 2, 2), vec![5.0, 5.0, 6.0, 6.0]);
-        assert_eq!(stereo_to_planar(&[1.0, 3.0, 2.0, 4.0]), vec![1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(
+            planar_to_stereo(&[1.0, 2.0, 0.0, 3.0, 4.0, 0.0], 2, 2, 3),
+            vec![1.0, 3.0, 2.0, 4.0]
+        );
+        assert_eq!(
+            planar_to_stereo(&[5.0, 6.0], 1, 2, 2),
+            vec![5.0, 5.0, 6.0, 6.0]
+        );
+        assert_eq!(
+            stereo_to_planar(&[1.0, 3.0, 2.0, 4.0]),
+            vec![1.0, 2.0, 3.0, 4.0]
+        );
         assert_eq!(pack_rows(&[1, 2, 9, 3, 4, 9], 3, 2, 2), vec![1, 2, 3, 4]);
         let r = resample_stereo(&vec![0.5f32; 44100 * 2 / 10], 44100, 48000);
         assert_eq!(r.len(), 4800 * 2);

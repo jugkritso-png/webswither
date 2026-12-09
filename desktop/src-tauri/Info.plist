@@ -6,5 +6,12 @@
   <string>WebMix uses your cameras as video inputs.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>WebMix uses your microphones and audio interfaces as audio inputs.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>WebMix finds and exchanges NDI and OMT video sources on your local network.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_ndi._tcp</string>
+    <string>_omt._tcp</string>
+  </array>
 </dict>
 </plist>

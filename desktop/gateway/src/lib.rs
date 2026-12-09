@@ -95,7 +95,11 @@ pub struct Handle {
 impl Handle {
     /// URL สำหรับใส่ในหน้า WebMix
     pub fn url(&self) -> String {
-        let host = if self.addr.ip().is_unspecified() { "127.0.0.1".to_string() } else { self.addr.ip().to_string() };
+        let host = if self.addr.ip().is_unspecified() {
+            "127.0.0.1".to_string()
+        } else {
+            self.addr.ip().to_string()
+        };
         if self.token.is_empty() {
             format!("ws://{}:{}/", host, self.addr.port())
         } else {
@@ -106,14 +110,28 @@ impl Handle {
 
 /// ตรวจว่ามี ffmpeg และรองรับ SRT หรือไม่: คืน (เวอร์ชัน, รองรับ SRT)
 pub async fn probe_ffmpeg(ffmpeg: &str) -> Option<(String, bool)> {
-    let version = quiet(Command::new(ffmpeg).args(["-hide_banner", "-version"])).output().await.ok()?;
+    let version = quiet(Command::new(ffmpeg).args(["-hide_banner", "-version"]))
+        .output()
+        .await
+        .ok()?;
     if !version.status.success() {
         return None;
     }
-    let first = String::from_utf8_lossy(&version.stdout).lines().next().unwrap_or("").to_string();
-    let protocols = quiet(Command::new(ffmpeg).args(["-hide_banner", "-protocols"])).output().await.ok();
+    let first = String::from_utf8_lossy(&version.stdout)
+        .lines()
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let protocols = quiet(Command::new(ffmpeg).args(["-hide_banner", "-protocols"]))
+        .output()
+        .await
+        .ok();
     let srt = protocols
-        .map(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() == "srt"))
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .any(|l| l.trim() == "srt")
+        })
         .unwrap_or(false);
     Some((first, srt))
 }
@@ -121,7 +139,14 @@ pub async fn probe_ffmpeg(ffmpeg: &str) -> Option<(String, bool)> {
 /// สรุปข้อผิดพลาดของ ffmpeg ปลายทาง: บรรทัดสุดท้ายมักเป็นข้อความกว้าง ๆ ("Error opening output files: I/O error")
 /// จึงเลือกบรรทัดที่บอกสาเหตุจริง และเติมคำอธิบายภาษาไทยสำหรับสาเหตุที่พบบ่อย
 pub fn explain_ffmpeg_error(lines: &[String]) -> String {
-    const GENERIC: [&str; 6] = ["Error opening output", "Conversion failed", "Error initializing", "Error writing trailer", "Error submitting", "Terminating thread"];
+    const GENERIC: [&str; 6] = [
+        "Error opening output",
+        "Conversion failed",
+        "Error initializing",
+        "Error writing trailer",
+        "Error submitting",
+        "Terminating thread",
+    ];
     let strip = |l: &str| -> String {
         // "[tls @ 0x5555] ข้อความ" → "tls: ข้อความ"
         if let (Some(a), Some(b)) = (l.find('['), l.find(']')) {
@@ -132,23 +157,39 @@ pub fn explain_ffmpeg_error(lines: &[String]) -> String {
         }
         l.to_string()
     };
-    let specific = lines.iter().rev().find(|l| !GENERIC.iter().any(|g| l.contains(g)) && !l.contains("Last message repeated"));
+    let specific = lines
+        .iter()
+        .rev()
+        .find(|l| !GENERIC.iter().any(|g| l.contains(g)) && !l.contains("Last message repeated"));
     let last = lines.last().map(String::as_str).unwrap_or("");
     let detail = match specific {
-        Some(s) if s.as_str() != last => format!("{} ({})", strip(s), last.rsplit(": ").next().unwrap_or(last)),
+        Some(s) if s.as_str() != last => format!(
+            "{} ({})",
+            strip(s),
+            last.rsplit(": ").next().unwrap_or(last)
+        ),
         Some(s) => strip(s),
         None => last.to_string(),
     };
     let all = lines.join("\n").to_lowercase();
-    let hint = if all.contains("resolve hostname") || all.contains("name or service") || all.contains("no address associated") {
+    let hint = if all.contains("resolve hostname")
+        || all.contains("name or service")
+        || all.contains("no address associated")
+    {
         "หาเซิร์ฟเวอร์ไม่เจอ (DNS) — ตรวจอินเทอร์เน็ตและที่อยู่ Server"
-    } else if all.contains("mbedtls") || all.contains("ssl routines") || all.contains("tls") && (all.contains("handshake") || all.contains("certificate")) {
+    } else if all.contains("mbedtls")
+        || all.contains("ssl routines")
+        || all.contains("tls") && (all.contains("handshake") || all.contains("certificate"))
+    {
         "เชื่อมต่อแบบเข้ารหัส (RTMPS/TLS) ไม่สำเร็จ"
     } else if all.contains("connection refused") {
         "เซิร์ฟเวอร์ปฏิเสธการเชื่อมต่อ — ตรวจที่อยู่และพอร์ต"
     } else if all.contains("timed out") || all.contains("timeout") {
         "เชื่อมต่อไม่ทันเวลา — อินเทอร์เน็ตหรือไฟร์วอลล์อาจบล็อกพอร์ต"
-    } else if all.contains("server error") || all.contains("unauthorized") || all.contains("publish") && all.contains("fail") {
+    } else if all.contains("server error")
+        || all.contains("unauthorized")
+        || all.contains("publish") && all.contains("fail")
+    {
         "เซิร์ฟเวอร์ไม่รับสตรีม — ตรวจ Stream Key (คีย์อาจหมดอายุหรือถูกรีเซ็ต)"
     } else {
         ""
@@ -156,10 +197,23 @@ pub fn explain_ffmpeg_error(lines: &[String]) -> String {
     // ไม่ให้ Stream Key หลุดไปในข้อความ (ffmpeg พิมพ์ URL ปลายทางเต็ม ๆ)
     let detail = detail
         .split(' ')
-        .map(|w| if ["rtmp://", "rtmps://", "srt://"].iter().any(|p| w.starts_with(p)) { mask_url(w.trim_end_matches(':')) } else { w.to_string() })
+        .map(|w| {
+            if ["rtmp://", "rtmps://", "srt://"]
+                .iter()
+                .any(|p| w.starts_with(p))
+            {
+                mask_url(w.trim_end_matches(':'))
+            } else {
+                w.to_string()
+            }
+        })
         .collect::<Vec<_>>()
         .join(" ");
-    let out = if hint.is_empty() { detail } else { format!("{hint} · {detail}") };
+    let out = if hint.is_empty() {
+        detail
+    } else {
+        format!("{hint} · {detail}")
+    };
     out.chars().take(300).collect()
 }
 
@@ -184,24 +238,70 @@ pub async fn pick_encoder(ffmpeg: &str, candidates: &[&str]) -> String {
 
 /// เหมือน pick_encoder แต่คืนเหตุผลที่ตัวเข้ารหัสฮาร์ดแวร์ใช้ไม่ได้ด้วย (แสดงในหน้าตั้งค่า)
 pub async fn pick_encoder_report(ffmpeg: &str, candidates: &[&str]) -> (String, Option<String>) {
-    const KNOWN: [&str; 5] = ["h264_nvenc", "h264_qsv", "h264_videotoolbox", "h264_amf", "h264_mediacodec"];
+    const KNOWN: [&str; 5] = [
+        "h264_nvenc",
+        "h264_qsv",
+        "h264_videotoolbox",
+        "h264_amf",
+        "h264_mediacodec",
+    ];
     let mut failures = Vec::new();
     for enc in candidates.iter().filter(|e| KNOWN.contains(e)) {
-        let cfg = Config { video_encoder: enc.to_string(), ..Default::default() };
-        let mut args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=1280x720:r=30", "-frames:v", "30"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let cfg = Config {
+            video_encoder: enc.to_string(),
+            ..Default::default()
+        };
+        let mut args: Vec<String> = [
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=1280x720:r=30",
+            "-frames:v",
+            "30",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         args.extend(video_args(&cfg, 720));
-        args.extend(["-pix_fmt", pix_fmt(enc), "-b:v", "2000k", "-g", "60", "-f", "null", "-"].iter().map(|s| s.to_string()));
-        let run = quiet(Command::new(ffmpeg).args(&args)).stdin(Stdio::null()).output();
+        args.extend(
+            [
+                "-pix_fmt",
+                pix_fmt(enc),
+                "-b:v",
+                "2000k",
+                "-g",
+                "60",
+                "-f",
+                "null",
+                "-",
+            ]
+            .iter()
+            .map(|s| s.to_string()),
+        );
+        let run = quiet(Command::new(ffmpeg).args(&args))
+            .stdin(Stdio::null())
+            .output();
         match tokio::time::timeout(Duration::from_secs(20), run).await {
             Ok(Ok(out)) if out.status.success() => return (enc.to_string(), None),
             Ok(Ok(out)) => {
                 let err = String::from_utf8_lossy(&out.stderr);
-                let lines: Vec<&str> = err.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+                let lines: Vec<&str> = err
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect();
                 let tail = lines[lines.len().saturating_sub(2)..].join(" · ");
-                failures.push(format!("{enc}: {}", if tail.is_empty() { format!("exit {}", out.status) } else { tail }));
+                failures.push(format!(
+                    "{enc}: {}",
+                    if tail.is_empty() {
+                        format!("exit {}", out.status)
+                    } else {
+                        tail
+                    }
+                ));
             }
             Ok(Err(e)) => failures.push(format!("{enc}: {e}")),
             Err(_) => failures.push(format!("{enc}: ไม่ตอบสนองภายใน 20 วินาที")),
@@ -214,13 +314,21 @@ pub async fn pick_encoder_report(ffmpeg: &str, candidates: &[&str]) -> (String, 
 /// รูปแบบพิกเซลที่ส่งให้ตัวเข้ารหัส — MediaCodec ของ Android รองรับ NV12 (YUV420SemiPlanar) แทบทุกเครื่อง
 /// แต่ตัวเข้ารหัสของ Qualcomm หลายรุ่นไม่รับ YUV420Planar (yuv420p)
 fn pix_fmt(encoder: &str) -> &'static str {
-    if encoder == "h264_mediacodec" { "nv12" } else { "yuv420p" }
+    if encoder == "h264_mediacodec" {
+        "nv12"
+    } else {
+        "yuv420p"
+    }
 }
 
 /// ภาพแนวตั้ง 9:16 (TikTok / Reels / Shorts) สร้างจาก Program 16:9 ที่เข้ารหัสแล้ว — เข้ารหัสใหม่เฉพาะปลายทางแนวตั้ง
 /// crop = ตัดกลางภาพให้เต็มจอแนวตั้ง · fit = ภาพเต็มกลางจอ พื้นหลังเป็นภาพเดิมขยายแล้วเบลอ
 fn vertical_size(height: u32) -> (u32, u32) {
-    if height >= 1080 { (1080, 1920) } else { (720, 1280) }
+    if height >= 1080 {
+        (1080, 1920)
+    } else {
+        (720, 1280)
+    }
 }
 fn vertical_filter(mode: &str, w: u32, h: u32) -> String {
     if mode == "fit" {
@@ -243,12 +351,22 @@ fn quiet(cmd: &mut Command) -> &mut Command {
 pub async fn start(cfg: Config) -> std::io::Result<Handle> {
     let listener = TcpListener::bind(SocketAddr::new(cfg.bind, cfg.port)).await?;
     let addr = listener.local_addr()?;
-    let srt_supported = probe_ffmpeg(&cfg.ffmpeg).await.map(|(_, s)| s).unwrap_or(false);
-    let handle = Handle { addr, token: cfg.token.clone(), srt_supported, encoder: cfg.video_encoder.clone() };
+    let srt_supported = probe_ffmpeg(&cfg.ffmpeg)
+        .await
+        .map(|(_, s)| s)
+        .unwrap_or(false);
+    let handle = Handle {
+        addr,
+        token: cfg.token.clone(),
+        srt_supported,
+        encoder: cfg.video_encoder.clone(),
+    };
     let cfg = Arc::new(cfg);
     tokio::spawn(async move {
         loop {
-            let Ok((stream, peer)) = listener.accept().await else { continue };
+            let Ok((stream, peer)) = listener.accept().await else {
+                continue;
+            };
             let cfg = cfg.clone();
             tokio::spawn(async move {
                 if let Err(e) = handle_conn(stream, peer, cfg, srt_supported).await {
@@ -271,12 +389,19 @@ fn same_secret(a: &str, b: &str) -> bool {
 }
 
 fn query_map(query: Option<&str>) -> HashMap<String, String> {
-    url::form_urlencoded::parse(query.unwrap_or("").as_bytes()).into_owned().collect()
+    url::form_urlencoded::parse(query.unwrap_or("").as_bytes())
+        .into_owned()
+        .collect()
 }
 
 // ชนิด Err ของ callback กำหนดโดย tokio-tungstenite (ตอบ HTTP error กลับได้) — ไม่ได้เลือกเอง
 #[allow(clippy::result_large_err)]
-async fn handle_conn(stream: TcpStream, peer: SocketAddr, cfg: Arc<Config>, srt_supported: bool) -> Result<(), String> {
+async fn handle_conn(
+    stream: TcpStream,
+    peer: SocketAddr,
+    cfg: Arc<Config>,
+    srt_supported: bool,
+) -> Result<(), String> {
     // คำขอ HTTP ธรรมดา (ไม่ใช่ WebSocket) = หน้าเช็กสถานะ
     let mut head = [0u8; 2048];
     let n = stream.peek(&mut head).await.map_err(|e| e.to_string())?;
@@ -305,24 +430,58 @@ async fn handle_conn(stream: TcpStream, peer: SocketAddr, cfg: Arc<Config>, srt_
     let params = query_map(query.as_deref());
     let (mut sink, mut source) = ws.split();
 
-    let reject = |reason: &'static str| Message::Close(Some(CloseFrame { code: CloseCode::Policy, reason: reason.into() }));
-    if !cfg.token.is_empty() && !same_secret(params.get("token").map(String::as_str).unwrap_or(""), &cfg.token) {
+    let reject = |reason: &'static str| {
+        Message::Close(Some(CloseFrame {
+            code: CloseCode::Policy,
+            reason: reason.into(),
+        }))
+    };
+    if !cfg.token.is_empty()
+        && !same_secret(
+            params.get("token").map(String::as_str).unwrap_or(""),
+            &cfg.token,
+        )
+    {
         let _ = sink.send(reject("invalid token")).await;
         return Ok(());
     }
     // รับสัญญาณเข้ามาเป็น Input: SRT / กล้อง IP (RTSP) / RTMP — ดู ingest.rs
     if path == "/srt-in" {
-        ingest::control(sink, source, cfg.clone(), srt_supported, format!("[{peer}]")).await;
+        ingest::control(
+            sink,
+            source,
+            cfg.clone(),
+            srt_supported,
+            format!("[{peer}]"),
+        )
+        .await;
         return Ok(());
     }
     if path == "/srt-in/data" {
-        ingest::data(sink, source, params.get("id").map(String::as_str).unwrap_or("")).await;
+        ingest::data(
+            sink,
+            source,
+            params.get("id").map(String::as_str).unwrap_or(""),
+        )
+        .await;
         return Ok(());
     }
 
-    let fps = params.get("fps").and_then(|v| v.parse::<u32>().ok()).filter(|f| [24, 25, 30, 50, 60].contains(f)).unwrap_or(30);
-    let kbps = params.get("vb").and_then(|v| v.parse::<u32>().ok()).unwrap_or(4500).clamp(500, MAX_KBPS);
-    let height = params.get("res").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0).min(4320);
+    let fps = params
+        .get("fps")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|f| [24, 25, 30, 50, 60].contains(f))
+        .unwrap_or(30);
+    let kbps = params
+        .get("vb")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(4500)
+        .clamp(500, MAX_KBPS);
+    let height = params
+        .get("res")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0)
+        .min(4320);
     let video_copy = params.get("vcopy").is_some_and(|v| v == "1");
 
     // ข้อความที่จะส่งกลับไปหน้า WebMix (ส่งจาก task เดียวตามลำดับ)
@@ -338,7 +497,15 @@ async fn handle_conn(stream: TcpStream, peer: SocketAddr, cfg: Arc<Config>, srt_
         let _ = sink.close().await;
     });
 
-    let mut session = Session::new(cfg.clone(), srt_supported, fps, kbps, height, out_tx.clone(), format!("[{peer}]"));
+    let mut session = Session::new(
+        cfg.clone(),
+        srt_supported,
+        fps,
+        kbps,
+        height,
+        out_tx.clone(),
+        format!("[{peer}]"),
+    );
     session.video_copy = video_copy;
     eprintln!("{} connected", session.tag);
 
@@ -367,7 +534,9 @@ async fn handle_conn(stream: TcpStream, peer: SocketAddr, cfg: Arc<Config>, srt_
         match msg {
             Ok(Message::Binary(data)) => session.write_input(data.to_vec()),
             Ok(Message::Text(text)) => {
-                let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(&text) else {
+                    continue;
+                };
                 match v.get("type").and_then(Value::as_str) {
                     Some("start") => {
                         session.start_encoder();
@@ -390,8 +559,18 @@ async fn handle_conn(stream: TcpStream, peer: SocketAddr, cfg: Arc<Config>, srt_
                     }
                     Some("probe") => {
                         if let Some(d) = v.get("destination") {
-                            let id: String = d.get("id").and_then(Value::as_str).unwrap_or("").chars().take(40).collect();
-                            let url = d.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+                            let id: String = d
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .chars()
+                                .take(40)
+                                .collect();
+                            let url = d
+                                .get("url")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
                             let (ffmpeg, out) = (cfg.ffmpeg.clone(), out_tx.clone());
                             tokio::spawn(async move {
                                 let (ok, message) = probe_dest(&ffmpeg, &url).await;
@@ -409,7 +588,10 @@ async fn handle_conn(stream: TcpStream, peer: SocketAddr, cfg: Arc<Config>, srt_
 
     ticker.abort();
     session.close();
-    let _ = out_tx.send(Message::Close(Some(CloseFrame { code: CloseCode::Normal, reason: "".into() })));
+    let _ = out_tx.send(Message::Close(Some(CloseFrame {
+        code: CloseCode::Normal,
+        reason: "".into(),
+    })));
     let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
     eprintln!("{} disconnected", session.tag);
     Ok(())
@@ -420,18 +602,36 @@ async fn handle_conn(stream: TcpStream, peer: SocketAddr, cfg: Arc<Config>, srt_
 async fn probe_dest(ffmpeg: &str, url: &str) -> (bool, String) {
     if !is_rtmp(url) && !is_srt(url) {
         let l = url.to_ascii_lowercase();
-        let msg = if l.starts_with("ndi://") || l.starts_with("omt://") { "ส่งออกในวง LAN — ไม่ต้องตรวจรหัส" } else { "URL ต้องเป็น rtmp://, rtmps:// หรือ srt://host:port" };
+        let msg = if l.starts_with("ndi://") || l.starts_with("omt://") {
+            "ส่งออกในวง LAN — ไม่ต้องตรวจรหัส"
+        } else {
+            "URL ต้องเป็น rtmp://, rtmps:// หรือ srt://host:port"
+        };
         return (false, msg.into());
     }
     let args = probe_args(url);
-    let child = quiet(Command::new(ffmpeg).args(&args)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).kill_on_drop(true).spawn();
-    let Ok(child) = child else { return (false, "เปิด ffmpeg ไม่ได้".into()) };
+    let child = quiet(Command::new(ffmpeg).args(&args))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn();
+    let Ok(child) = child else {
+        return (false, "เปิด ffmpeg ไม่ได้".into());
+    };
     match tokio::time::timeout(Duration::from_secs(15), child.wait_with_output()).await {
-        Err(_) => (false, "ปลายทางไม่ตอบภายใน 15 วินาที — ตรวจที่อยู่ Server และไฟร์วอลล์".into()),
+        Err(_) => (
+            false,
+            "ปลายทางไม่ตอบภายใน 15 วินาที — ตรวจที่อยู่ Server และไฟร์วอลล์".into(),
+        ),
         Ok(Err(e)) => (false, e.to_string()),
         Ok(Ok(out)) if out.status.success() => (true, String::new()),
         Ok(Ok(out)) => {
-            let lines: Vec<String> = String::from_utf8_lossy(&out.stderr).lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && !l.contains("Output file is empty")).collect();
+            let lines: Vec<String> = String::from_utf8_lossy(&out.stderr)
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty() && !l.contains("Output file is empty"))
+                .collect();
             (false, explain_ffmpeg_error(&lines))
         }
     }
@@ -442,14 +642,32 @@ async fn probe_dest(ffmpeg: &str, url: &str) -> (bool, String) {
 const PROBE_AUDIO: &str = "anullsrc=r=44100:cl=mono,aformat=sample_fmts=s16";
 
 fn probe_args(url: &str) -> Vec<String> {
-    let mut args: Vec<String> = ["-hide_banner", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", PROBE_AUDIO, "-t", "0", "-c:a", "aac"].iter().map(|s| s.to_string()).collect();
+    let mut args: Vec<String> = [
+        "-hide_banner",
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        PROBE_AUDIO,
+        "-t",
+        "0",
+        "-c:a",
+        "aac",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     args.extend(output_args(url));
     args
 }
 
 fn is_rtmp(url: &str) -> bool {
     let l = url.to_ascii_lowercase();
-    (l.starts_with("rtmp://") || l.starts_with("rtmps://")) && url.len() > 8 && !url.chars().any(char::is_whitespace)
+    (l.starts_with("rtmp://") || l.starts_with("rtmps://"))
+        && url.len() > 8
+        && !url.chars().any(char::is_whitespace)
 }
 
 fn is_srt(url: &str) -> bool {
@@ -482,15 +700,80 @@ fn mask_url(url: &str) -> String {
 /// ตัวเข้ารหัสวิดีโอ — การ์ดจอช่วยให้ 4K ลื่น
 fn video_args(cfg: &Config, height: u32) -> Vec<String> {
     let v: Vec<&str> = match cfg.video_encoder.as_str() {
-        "h264_nvenc" => vec!["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "ll", "-rc", "cbr", "-profile:v", "high", "-bsf:v", "dump_extra"],
-        "h264_qsv" => vec!["-c:v", "h264_qsv", "-preset", "veryfast", "-profile:v", "high", "-bsf:v", "dump_extra"],
-        "h264_videotoolbox" => vec!["-c:v", "h264_videotoolbox", "-realtime", "1", "-profile:v", "high", "-bsf:v", "dump_extra"],
-        "h264_amf" => vec!["-c:v", "h264_amf", "-usage", "lowlatency", "-profile:v", "high", "-bsf:v", "dump_extra"],
+        "h264_nvenc" => vec![
+            "-c:v",
+            "h264_nvenc",
+            "-preset",
+            "p4",
+            "-tune",
+            "ll",
+            "-rc",
+            "cbr",
+            "-profile:v",
+            "high",
+            "-bsf:v",
+            "dump_extra",
+        ],
+        "h264_qsv" => vec![
+            "-c:v",
+            "h264_qsv",
+            "-preset",
+            "veryfast",
+            "-profile:v",
+            "high",
+            "-bsf:v",
+            "dump_extra",
+        ],
+        "h264_videotoolbox" => vec![
+            "-c:v",
+            "h264_videotoolbox",
+            "-realtime",
+            "1",
+            "-profile:v",
+            "high",
+            "-bsf:v",
+            "dump_extra",
+        ],
+        "h264_amf" => vec![
+            "-c:v",
+            "h264_amf",
+            "-usage",
+            "lowlatency",
+            "-profile:v",
+            "high",
+            "-bsf:v",
+            "dump_extra",
+        ],
         // Android: ตัวเข้ารหัสฮาร์ดแวร์ของเครื่องผ่าน NDK MediaCodec (ไม่ต้องมี Java VM ในโปรเซส ffmpeg)
-        "h264_mediacodec" => vec!["-c:v", "h264_mediacodec", "-ndk_codec", "1", "-bsf:v", "dump_extra"],
+        "h264_mediacodec" => vec![
+            "-c:v",
+            "h264_mediacodec",
+            "-ndk_codec",
+            "1",
+            "-bsf:v",
+            "dump_extra",
+        ],
         _ => {
-            let preset = if !cfg.x264_preset.is_empty() { cfg.x264_preset.as_str() } else if height >= 1440 { "superfast" } else { "veryfast" };
-            return ["-c:v", "libx264", "-preset", preset, "-tune", "zerolatency", "-profile:v", "high"].iter().map(|s| s.to_string()).collect();
+            let preset = if !cfg.x264_preset.is_empty() {
+                cfg.x264_preset.as_str()
+            } else if height >= 1440 {
+                "superfast"
+            } else {
+                "veryfast"
+            };
+            return [
+                "-c:v",
+                "libx264",
+                "-preset",
+                preset,
+                "-tune",
+                "zerolatency",
+                "-profile:v",
+                "high",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         }
     };
     v.into_iter().map(String::from).collect()
@@ -501,7 +784,10 @@ fn output_args(url: &str) -> Vec<String> {
     if is_srt(url) {
         if let Ok(u) = url::Url::parse(url) {
             let mut pairs: Vec<(String, String)> = u.query_pairs().into_owned().collect();
-            let passphrase = pairs.iter().find(|(k, _)| k == "passphrase").map(|(_, v)| v.clone());
+            let passphrase = pairs
+                .iter()
+                .find(|(k, _)| k == "passphrase")
+                .map(|(_, v)| v.clone());
             pairs.retain(|(k, _)| k != "passphrase");
             if !pairs.iter().any(|(k, _)| k == "pkt_size") {
                 pairs.push(("pkt_size".into(), "1316".into()));
@@ -509,10 +795,15 @@ fn output_args(url: &str) -> Vec<String> {
             if !pairs.iter().any(|(k, _)| k == "mode") {
                 pairs.push(("mode".into(), "caller".into()));
             }
-            let q: String = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(pairs).finish();
+            let q: String = url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(pairs)
+                .finish();
             let host = u.host_str().unwrap_or("");
             let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
-            let mut args: Vec<String> = ["-f", "mpegts", "-mpegts_flags", "+resend_headers"].iter().map(|s| s.to_string()).collect();
+            let mut args: Vec<String> = ["-f", "mpegts", "-mpegts_flags", "+resend_headers"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
             if let Some(p) = passphrase.filter(|p| !p.is_empty()) {
                 args.push("-passphrase".into());
                 args.push(p);
@@ -592,7 +883,15 @@ struct Session {
 }
 
 impl Session {
-    fn new(cfg: Arc<Config>, srt_supported: bool, fps: u32, kbps: u32, height: u32, out: mpsc::UnboundedSender<Message>, tag: String) -> Self {
+    fn new(
+        cfg: Arc<Config>,
+        srt_supported: bool,
+        fps: u32,
+        kbps: u32,
+        height: u32,
+        out: mpsc::UnboundedSender<Message>,
+        tag: String,
+    ) -> Self {
         Self {
             enc_cfg: Arc::new(Mutex::new(cfg.clone())),
             input_head: Arc::new(Mutex::new(InputHead::default())),
@@ -604,7 +903,14 @@ impl Session {
             video_copy: false,
             out,
             tag,
-            st: Arc::new(Mutex::new(State { dests: Vec::new(), encoder_tx: None, encoder_started: false, encoder_stats: None, verticals: Vec::new(), closed: false })),
+            st: Arc::new(Mutex::new(State {
+                dests: Vec::new(),
+                encoder_tx: None,
+                encoder_started: false,
+                encoder_stats: None,
+                verticals: Vec::new(),
+                closed: false,
+            })),
             last_tick: Arc::new(Mutex::new(Instant::now())),
             rx_bytes: Arc::new(AtomicU64::new(0)),
             rx_kbps: Arc::new(AtomicU64::new(0)),
@@ -627,7 +933,9 @@ impl Session {
                 json!({ "id": d.id, "name": d.name, "state": d.state, "message": d.message, "kbps": if live { d.kbps } else { 0 }, "lag": lag })
             })
             .collect();
-        let encoder = st.encoder_stats.map(|(speed, fps)| json!({ "speed": speed, "fps": fps }));
+        let encoder = st
+            .encoder_stats
+            .map(|(speed, fps)| json!({ "speed": speed, "fps": fps }));
         drop(st);
         self.send(json!({ "type": "status", "destinations": dests, "encoder": encoder, "rx": self.rx_kbps.load(Ordering::Relaxed) }));
     }
@@ -638,7 +946,10 @@ impl Session {
         *last = Instant::now();
         drop(last);
         let rx = self.rx_bytes.swap(0, Ordering::Relaxed);
-        self.rx_kbps.store((rx as f64 * 8.0 / 1000.0 / secs).round() as u64, Ordering::Relaxed);
+        self.rx_kbps.store(
+            (rx as f64 * 8.0 / 1000.0 / secs).round() as u64,
+            Ordering::Relaxed,
+        );
         let mut st = self.st.lock().unwrap();
         for d in st.dests.iter_mut() {
             d.kbps = (d.bytes as f64 * 8.0 / 1000.0 / secs).round() as u64;
@@ -647,7 +958,8 @@ impl Session {
     }
 
     fn write_input(&self, data: Vec<u8>) {
-        self.rx_bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
+        self.rx_bytes
+            .fetch_add(data.len() as u64, Ordering::Relaxed);
         let tx = self.st.lock().unwrap().encoder_tx.clone();
         let mut data = data;
         {
@@ -672,7 +984,9 @@ impl Session {
                 if tx.is_none() {
                     return;
                 }
-                let Some(i) = find_bytes(&data, &WEBM_CLUSTER) else { return };
+                let Some(i) = find_bytes(&data, &WEBM_CLUSTER) else {
+                    return;
+                };
                 let mut v = h.bytes.clone();
                 v.extend_from_slice(&data[i..]);
                 data = v;
@@ -695,14 +1009,21 @@ impl Session {
                 return false;
             }
             let now = Instant::now();
-            h.restarts.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
+            h.restarts
+                .retain(|t| now.duration_since(*t) < Duration::from_secs(60));
             if h.restarts.len() >= ENCODER_RESTARTS_PER_MIN {
                 return false;
             }
             h.restarts.push(now);
             let mut enc = self.enc_cfg.lock().unwrap();
-            if !self.video_copy && enc.video_encoder != "libx264" && (h.restarts.len() >= 2 || ran < Duration::from_secs(5)) {
-                eprintln!("{} encoder {} failed again — switching to libx264", self.tag, enc.video_encoder);
+            if !self.video_copy
+                && enc.video_encoder != "libx264"
+                && (h.restarts.len() >= 2 || ran < Duration::from_secs(5))
+            {
+                eprintln!(
+                    "{} encoder {} failed again — switching to libx264",
+                    self.tag, enc.video_encoder
+                );
                 let mut c = (**enc).clone();
                 c.video_encoder = "libx264".into();
                 *enc = Arc::new(c);
@@ -717,9 +1038,17 @@ impl Session {
             st.encoder_tx = None;
             st.encoder_started = false;
             st.verticals.clear(); // ตัวเข้ารหัสแนวตั้งปิดแล้วเริ่มใหม่เอง (มีปลายทางแนวตั้งรออยู่)
-            st.dests.iter().filter(|d| d.wanted && d.tx.is_some()).map(|d| d.id.clone()).collect()
+            st.dests
+                .iter()
+                .filter(|d| d.wanted && d.tx.is_some())
+                .map(|d| d.id.clone())
+                .collect()
         };
-        eprintln!("{} restarting encoder ({} destination(s))", self.tag, ids.len());
+        eprintln!(
+            "{} restarting encoder ({} destination(s))",
+            self.tag,
+            ids.len()
+        );
         self.start_encoder();
         for id in ids {
             self.spawn_dest(&id);
@@ -739,30 +1068,80 @@ impl Session {
         }
         let (fps, kbps) = (self.fps.to_string(), self.kbps);
         let cfg = self.enc_cfg.lock().unwrap().clone();
-        let mut args: Vec<String> = ["-hide_banner", "-loglevel", "warning", "-stats", "-stats_period", "2", "-i", "pipe:0"].iter().map(|s| s.to_string()).collect();
+        let mut args: Vec<String> = [
+            "-hide_banner",
+            "-loglevel",
+            "warning",
+            "-stats",
+            "-stats_period",
+            "2",
+            "-i",
+            "pipe:0",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         if self.video_copy {
             args.extend(["-c:v", "copy"].iter().map(|s| s.to_string()));
         } else {
             args.extend(video_args(&cfg, self.height));
             for a in [
-                "-pix_fmt", pix_fmt(&cfg.video_encoder), "-r", &fps, "-g", &(self.fps * 2).to_string(), "-keyint_min", &(self.fps * 2).to_string(), "-sc_threshold", "0",
-                "-b:v", &format!("{kbps}k"), "-maxrate", &format!("{kbps}k"), "-bufsize", &format!("{}k", kbps * 2),
+                "-pix_fmt",
+                pix_fmt(&cfg.video_encoder),
+                "-r",
+                &fps,
+                "-g",
+                &(self.fps * 2).to_string(),
+                "-keyint_min",
+                &(self.fps * 2).to_string(),
+                "-sc_threshold",
+                "0",
+                "-b:v",
+                &format!("{kbps}k"),
+                "-maxrate",
+                &format!("{kbps}k"),
+                "-bufsize",
+                &format!("{}k", kbps * 2),
             ] {
                 args.push(a.to_string());
             }
         }
         for a in [
-            "-c:a", "aac", "-ar", "44100", "-b:a", "128k", "-f", "mpegts", "-mpegts_flags", "+resend_headers", "pipe:1",
+            "-c:a",
+            "aac",
+            "-ar",
+            "44100",
+            "-b:a",
+            "128k",
+            "-f",
+            "mpegts",
+            "-mpegts_flags",
+            "+resend_headers",
+            "pipe:1",
         ] {
             args.push(a.to_string());
         }
-        let venc = if self.video_copy { "copy (H.264 จากเบราว์เซอร์)" } else { cfg.video_encoder.as_str() };
-        eprintln!("{} encoder start {}p{} {}kbps {}", self.tag, self.height, self.fps, kbps, venc);
-        let child = quiet(Command::new(&self.cfg.ffmpeg).args(&args)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+        let venc = if self.video_copy {
+            "copy (H.264 จากเบราว์เซอร์)"
+        } else {
+            cfg.video_encoder.as_str()
+        };
+        eprintln!(
+            "{} encoder start {}p{} {}kbps {}",
+            self.tag, self.height, self.fps, kbps, venc
+        );
+        let child = quiet(Command::new(&self.cfg.ffmpeg).args(&args))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
         let mut child = match child {
             Ok(c) => c,
             Err(e) => {
-                let _ = self.out.send(Message::Close(Some(CloseFrame { code: CloseCode::Error, reason: format!("ffmpeg not available: {e}").into() })));
+                let _ = self.out.send(Message::Close(Some(CloseFrame {
+                    code: CloseCode::Error,
+                    reason: format!("ffmpeg not available: {e}").into(),
+                })));
                 return;
             }
         };
@@ -848,7 +1227,10 @@ impl Session {
             if s.st.lock().unwrap().closed || s.restart_encoder(started.elapsed()) {
                 return;
             }
-            let _ = s.out.send(Message::Close(Some(CloseFrame { code: CloseCode::Error, reason: format!("encoder exited ({code:?})").into() })));
+            let _ = s.out.send(Message::Close(Some(CloseFrame {
+                code: CloseCode::Error,
+                reason: format!("encoder exited ({code:?})").into(),
+            })));
         });
     }
 
@@ -863,7 +1245,19 @@ impl Session {
         let (w, h) = vertical_size(self.height);
         let (fps, kbps) = (self.fps, self.kbps);
         let mut args: Vec<String> = [
-            "-hide_banner", "-loglevel", "warning", "-nostats", "-probesize", "5000000", "-analyzeduration", "3000000", "-f", "mpegts", "-i", "pipe:0", "-vf",
+            "-hide_banner",
+            "-loglevel",
+            "warning",
+            "-nostats",
+            "-probesize",
+            "5000000",
+            "-analyzeduration",
+            "3000000",
+            "-f",
+            "mpegts",
+            "-i",
+            "pipe:0",
+            "-vf",
         ]
         .iter()
         .map(|s| s.to_string())
@@ -872,14 +1266,38 @@ impl Session {
         let cfg = self.enc_cfg.lock().unwrap().clone();
         args.extend(video_args(&cfg, h));
         for a in [
-            "-pix_fmt", pix_fmt(&cfg.video_encoder), "-r", &fps.to_string(), "-g", &(fps * 2).to_string(), "-keyint_min", &(fps * 2).to_string(), "-sc_threshold", "0",
-            "-b:v", &format!("{kbps}k"), "-maxrate", &format!("{kbps}k"), "-bufsize", &format!("{}k", kbps * 2),
-            "-c:a", "copy", "-f", "mpegts", "-mpegts_flags", "+resend_headers", "pipe:1",
+            "-pix_fmt",
+            pix_fmt(&cfg.video_encoder),
+            "-r",
+            &fps.to_string(),
+            "-g",
+            &(fps * 2).to_string(),
+            "-keyint_min",
+            &(fps * 2).to_string(),
+            "-sc_threshold",
+            "0",
+            "-b:v",
+            &format!("{kbps}k"),
+            "-maxrate",
+            &format!("{kbps}k"),
+            "-bufsize",
+            &format!("{}k", kbps * 2),
+            "-c:a",
+            "copy",
+            "-f",
+            "mpegts",
+            "-mpegts_flags",
+            "+resend_headers",
+            "pipe:1",
         ] {
             args.push(a.to_string());
         }
         eprintln!("{} vertical {} {}x{}", self.tag, mode, w, h);
-        let child = quiet(Command::new(&self.cfg.ffmpeg).args(&args)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+        let child = quiet(Command::new(&self.cfg.ffmpeg).args(&args))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
         let mut child = match child {
             Ok(c) => c,
             Err(e) => {
@@ -888,7 +1306,11 @@ impl Session {
             }
         };
         let (tx, mut rx) = mpsc::channel::<Arc<Vec<u8>>>(DEST_QUEUE);
-        self.st.lock().unwrap().verticals.push((mode.to_string(), tx.clone()));
+        self.st
+            .lock()
+            .unwrap()
+            .verticals
+            .push((mode.to_string(), tx.clone()));
         let mut stdin = child.stdin.take().unwrap();
         tokio::spawn(async move {
             while let Some(chunk) = rx.recv().await {
@@ -941,7 +1363,8 @@ impl Session {
             eprintln!("{} vertical {} exited ({code:?})", s.tag, mode);
             let again = {
                 let mut st = s.st.lock().unwrap();
-                st.verticals.retain(|(m, t)| !(m == &mode && t.same_channel(&tx)));
+                st.verticals
+                    .retain(|(m, t)| !(m == &mode && t.same_channel(&tx)));
                 !st.closed && st.dests.iter().any(|d| d.wanted && d.vertical == mode)
             };
             // ล่มระหว่างไลฟ์ → เริ่มใหม่ ถ้ายังมีปลายทางแนวตั้งแบบนี้อยู่
@@ -957,9 +1380,25 @@ impl Session {
     }
 
     fn add_dest(&self, raw: Value) {
-        let id: String = raw.get("id").and_then(Value::as_str).unwrap_or("").chars().take(40).collect();
-        let name: String = raw.get("name").and_then(Value::as_str).unwrap_or(&id).chars().take(40).collect();
-        let url = raw.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+        let id: String = raw
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .chars()
+            .take(40)
+            .collect();
+        let name: String = raw
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or(&id)
+            .chars()
+            .take(40)
+            .collect();
+        let url = raw
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let vertical = match raw.get("vertical").and_then(Value::as_str) {
             Some(m @ ("crop" | "fit")) => m.to_string(),
             _ => String::new(),
@@ -969,7 +1408,11 @@ impl Session {
         }
         let net = netvideo::parse_url(&url);
         if !is_rtmp(&url) && !is_srt(&url) && net.is_none() {
-            return self.dest_error(&id, &name, "URL ต้องเป็น rtmp://, rtmps://, srt://host:port, ndi://ชื่อ หรือ omt://ชื่อ");
+            return self.dest_error(
+                &id,
+                &name,
+                "URL ต้องเป็น rtmp://, rtmps://, srt://host:port, ndi://ชื่อ หรือ omt://ชื่อ",
+            );
         }
         if let Some((proto, _)) = net {
             if let Err(e) = netvideo::available(proto) {
@@ -977,20 +1420,37 @@ impl Session {
             }
         }
         if is_srt(&url) && !self.srt_supported {
-            return self.dest_error(&id, &name, "ffmpeg ในเครื่องนี้ไม่รองรับ SRT (ต้องเป็น ffmpeg ที่คอมไพล์พร้อม libsrt)");
+            return self.dest_error(
+                &id,
+                &name,
+                "ffmpeg ในเครื่องนี้ไม่รองรับ SRT (ต้องเป็น ffmpeg ที่คอมไพล์พร้อม libsrt)",
+            );
         }
         {
             let mut st = self.st.lock().unwrap();
             if !st.dests.iter().any(|d| d.id == id) {
                 if st.dests.len() >= self.cfg.max_destinations {
                     drop(st);
-                    return self.dest_error(&id, &name, &format!("เกินจำนวนปลายทางสูงสุด ({})", self.cfg.max_destinations));
+                    return self.dest_error(
+                        &id,
+                        &name,
+                        &format!("เกินจำนวนปลายทางสูงสุด ({})", self.cfg.max_destinations),
+                    );
                 }
-                st.dests.push(Dest { id: id.clone(), name: name.clone(), state: "stopped", ..Default::default() });
+                st.dests.push(Dest {
+                    id: id.clone(),
+                    name: name.clone(),
+                    state: "stopped",
+                    ..Default::default()
+                });
             }
             let d = st.dests.iter_mut().find(|d| d.id == id).unwrap();
             d.url = url;
-            d.vertical = if net.is_some() { String::new() } else { vertical.clone() };
+            d.vertical = if net.is_some() {
+                String::new()
+            } else {
+                vertical.clone()
+            };
             d.wanted = true;
             if d.tx.is_some() {
                 drop(st);
@@ -1024,7 +1484,9 @@ impl Session {
             if st.closed {
                 return;
             }
-            let Some(d) = st.dests.iter_mut().find(|d| d.id == id) else { return };
+            let Some(d) = st.dests.iter_mut().find(|d| d.id == id) else {
+                return;
+            };
             d.state = "connecting";
             d.message.clear();
             d.generation += 1;
@@ -1033,34 +1495,78 @@ impl Session {
         let net = netvideo::parse_url(&url);
         // NDI / OMT: ถอดรหัส Program เป็นเฟรมดิบ — ภาพ UYVY ทาง stdout · เสียงทาง TCP ภายในเครื่อง
         let net_audio = match net {
-            Some(_) => match std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.set_nonblocking(true).map(|_| l)).and_then(TcpListener::from_std) {
+            Some(_) => match std::net::TcpListener::bind("127.0.0.1:0")
+                .and_then(|l| l.set_nonblocking(true).map(|_| l))
+                .and_then(TcpListener::from_std)
+            {
                 Ok(l) => Some(l),
                 Err(e) => return self.dest_failed(id, &format!("เปิดช่องเสียงภายในไม่ได้: {e}")),
             },
             None => None,
         };
         let (nw, nh) = (((self.height * 16 / 9) + 1) & !1, self.height & !1);
-        let mut args: Vec<String> = if net.is_some() { vec!["-hide_banner", "-loglevel", "error", "-nostats"] } else { vec!["-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1"] }
-            .into_iter()
-            .map(String::from)
-            .collect();
+        let mut args: Vec<String> = if net.is_some() {
+            vec!["-hide_banner", "-loglevel", "error", "-nostats"]
+        } else {
+            vec![
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostats",
+                "-progress",
+                "pipe:1",
+            ]
+        }
+        .into_iter()
+        .map(String::from)
+        .collect();
         // ต้องอ่านนานกว่า 1 ช่วงคีย์เฟรม ปลายทางที่เริ่มกลางไลฟ์จึงเจอ SPS/PPS เสมอ
-        args.extend(["-probesize", "5000000", "-analyzeduration", "3000000", "-f", "mpegts", "-i", "pipe:0"].map(String::from));
+        args.extend(
+            [
+                "-probesize",
+                "5000000",
+                "-analyzeduration",
+                "3000000",
+                "-f",
+                "mpegts",
+                "-i",
+                "pipe:0",
+            ]
+            .map(String::from),
+        );
         if let (Some(_), Some(l)) = (&net, &net_audio) {
             let port = l.local_addr().map(|a| a.port()).unwrap_or(0);
-            args.extend(
-                [
-                    "-map".into(), "0:v:0".into(), "-vf".into(), format!("scale={nw}:{nh}:flags=bicubic,fps={}", self.fps), "-pix_fmt".into(), "uyvy422".into(), "-f".into(), "rawvideo".into(), "pipe:1".into(),
-                    "-map".into(), "0:a:0".into(), "-ac".into(), "2".into(), "-ar".into(), "48000".into(), "-f".into(), "f32le".into(), format!("tcp://127.0.0.1:{port}"),
-                ],
-            );
+            args.extend([
+                "-map".into(),
+                "0:v:0".into(),
+                "-vf".into(),
+                format!("scale={nw}:{nh}:flags=bicubic,fps={}", self.fps),
+                "-pix_fmt".into(),
+                "uyvy422".into(),
+                "-f".into(),
+                "rawvideo".into(),
+                "pipe:1".into(),
+                "-map".into(),
+                "0:a:0".into(),
+                "-ac".into(),
+                "2".into(),
+                "-ar".into(),
+                "48000".into(),
+                "-f".into(),
+                "f32le".into(),
+                format!("tcp://127.0.0.1:{port}"),
+            ]);
         } else {
             args.push("-c".into());
             args.push("copy".into());
             args.extend(output_args(&url));
         }
         eprintln!("{} → {} {}", self.tag, name, mask_url(&url));
-        let child = quiet(Command::new(&self.cfg.ffmpeg).args(&args)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+        let child = quiet(Command::new(&self.cfg.ffmpeg).args(&args))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
         let mut child: Child = match child {
             Ok(c) => c,
             Err(e) => {
@@ -1087,36 +1593,43 @@ impl Session {
                 if stdin.write_all(&chunk).await.is_err() {
                     break;
                 }
-                queued.fetch_sub((chunk.len() as u64).min(queued.load(Ordering::Relaxed)), Ordering::Relaxed);
+                queued.fetch_sub(
+                    (chunk.len() as u64).min(queued.load(Ordering::Relaxed)),
+                    Ordering::Relaxed,
+                );
             }
         });
         let stdout = child.stdout.take().unwrap();
         if let (Some((proto, src_name)), Some(listener)) = (net, net_audio) {
             self.run_net_sender(id, generation, proto, src_name, stdout, listener, (nw, nh));
         } else {
-        // live = ffmpeg เขียนข้อมูลออกไปยังปลายทางได้จริงแล้ว (out_time เริ่มเดิน)
-        {
-            let s = self.clone();
-            let id = id.to_string();
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stdout).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    if let Some(v) = line.strip_prefix("out_time_us=") {
-                        if v.trim().parse::<i64>().map(|t| t > 0).unwrap_or(false) {
-                            let mut st = s.st.lock().unwrap();
-                            if let Some(d) = st.dests.iter_mut().find(|d| d.id == id && d.generation == generation) {
-                                if d.state == "connecting" {
-                                    d.state = "live";
-                                    eprintln!("{} ✓ {} live", s.tag, d.name);
-                                    drop(st);
-                                    s.report();
+            // live = ffmpeg เขียนข้อมูลออกไปยังปลายทางได้จริงแล้ว (out_time เริ่มเดิน)
+            {
+                let s = self.clone();
+                let id = id.to_string();
+                tokio::spawn(async move {
+                    let mut lines = BufReader::new(stdout).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        if let Some(v) = line.strip_prefix("out_time_us=") {
+                            if v.trim().parse::<i64>().map(|t| t > 0).unwrap_or(false) {
+                                let mut st = s.st.lock().unwrap();
+                                if let Some(d) = st
+                                    .dests
+                                    .iter_mut()
+                                    .find(|d| d.id == id && d.generation == generation)
+                                {
+                                    if d.state == "connecting" {
+                                        d.state = "live";
+                                        eprintln!("{} ✓ {} live", s.tag, d.name);
+                                        drop(st);
+                                        s.report();
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            });
-        }
+                });
+            }
         }
         let recent_err = Arc::new(Mutex::new(Vec::<String>::new()));
         {
@@ -1160,7 +1673,13 @@ impl Session {
             let retry = {
                 let mut st = s.st.lock().unwrap();
                 let closed = st.closed;
-                let Some(d) = st.dests.iter_mut().find(|d| d.id == id && d.generation == generation) else { return };
+                let Some(d) = st
+                    .dests
+                    .iter_mut()
+                    .find(|d| d.id == id && d.generation == generation)
+                else {
+                    return;
+                };
                 d.tx = None;
                 was_live = d.state == "live";
                 if !d.wanted || closed {
@@ -1169,7 +1688,11 @@ impl Session {
                 } else {
                     d.state = "error";
                     let err = explain_ffmpeg_error(&recent_err.lock().unwrap());
-                    d.message = if err.is_empty() { format!("การเชื่อมต่อปิดลง ({:?})", status.and_then(|c| c.code())) } else { err };
+                    d.message = if err.is_empty() {
+                        format!("การเชื่อมต่อปิดลง ({:?})", status.and_then(|c| c.code()))
+                    } else {
+                        err
+                    };
                     eprintln!("{} ✕ {}: {}", s.tag, d.name, d.message);
                     true
                 }
@@ -1179,7 +1702,10 @@ impl Session {
                 tokio::time::sleep(if was_live { RETRY_LIVE } else { RETRY }).await;
                 let again = {
                     let st = s.st.lock().unwrap();
-                    !st.closed && st.dests.iter().any(|d| d.id == id && d.wanted && d.tx.is_none() && d.generation == generation)
+                    !st.closed
+                        && st.dests.iter().any(|d| {
+                            d.id == id && d.wanted && d.tx.is_none() && d.generation == generation
+                        })
                 };
                 if again {
                     s.spawn_dest(&id);
@@ -1199,7 +1725,16 @@ impl Session {
 
     /// เฟรม UYVY จาก ffmpeg + เสียงจาก TCP → แหล่ง NDI / OMT · แสดงจำนวนเครื่องที่รับอยู่ในสถานะปลายทาง
     #[allow(clippy::too_many_arguments)]
-    fn run_net_sender(&self, id: &str, generation: u64, proto: netvideo::Proto, src_name: String, mut stdout: tokio::process::ChildStdout, listener: TcpListener, size: (u32, u32)) {
+    fn run_net_sender(
+        &self,
+        id: &str,
+        generation: u64,
+        proto: netvideo::Proto,
+        src_name: String,
+        mut stdout: tokio::process::ChildStdout,
+        listener: TcpListener,
+        size: (u32, u32),
+    ) {
         enum Msg {
             Video(Vec<u8>),
             Audio(Vec<f32>),
@@ -1227,7 +1762,11 @@ impl Session {
         {
             let tx = tx.clone();
             tokio::spawn(async move {
-                let Ok(Ok((mut sock, _))) = tokio::time::timeout(Duration::from_secs(20), listener.accept()).await else { return };
+                let Ok(Ok((mut sock, _))) =
+                    tokio::time::timeout(Duration::from_secs(20), listener.accept()).await
+                else {
+                    return;
+                };
                 let mut buf = vec![0u8; 960 * 2 * 4];
                 loop {
                     match sock.read(&mut buf).await {
@@ -1240,7 +1779,12 @@ impl Session {
                                     _ => return,
                                 }
                             }
-                            let samples: Vec<f32> = buf[..n].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+                            let samples: Vec<f32> = buf[..n]
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .map(|b| f32::from_le_bytes(*b))
+                                .collect();
                             if tx.send(Msg::Audio(samples)).is_err() {
                                 break;
                             }
@@ -1261,7 +1805,12 @@ impl Session {
                     return;
                 }
             };
-            eprintln!("{} {} source \"{src_name}\" {w}x{h}@{}", s.tag, proto.label(), fps.0);
+            eprintln!(
+                "{} {} source \"{src_name}\" {w}x{h}@{}",
+                s.tag,
+                proto.label(),
+                fps.0
+            );
             let mut live = false;
             let mut seen = -1;
             let mut checked = Instant::now();
@@ -1271,7 +1820,13 @@ impl Session {
                         pending.fetch_sub(1, Ordering::Relaxed);
                         sender.video(&f, w, h, fps);
                         let mut st = s.st.lock().unwrap();
-                        let Some(d) = st.dests.iter_mut().find(|d| d.id == id && d.generation == generation) else { break };
+                        let Some(d) = st
+                            .dests
+                            .iter_mut()
+                            .find(|d| d.id == id && d.generation == generation)
+                        else {
+                            break;
+                        };
                         if !live {
                             live = true;
                             d.state = "live";
@@ -1287,9 +1842,17 @@ impl Session {
                     let n = sender.connections();
                     if n != seen {
                         seen = n;
-                        let msg = if n > 0 { format!("{} “{src_name}” · ผู้รับ {n} เครื่อง", proto.label()) } else { format!("{} “{src_name}” · ยังไม่มีเครื่องรับ", proto.label()) };
+                        let msg = if n > 0 {
+                            format!("{} “{src_name}” · ผู้รับ {n} เครื่อง", proto.label())
+                        } else {
+                            format!("{} “{src_name}” · ยังไม่มีเครื่องรับ", proto.label())
+                        };
                         let mut st = s.st.lock().unwrap();
-                        if let Some(d) = st.dests.iter_mut().find(|d| d.id == id && d.generation == generation) {
+                        if let Some(d) = st
+                            .dests
+                            .iter_mut()
+                            .find(|d| d.id == id && d.generation == generation)
+                        {
                             d.message = msg;
                         }
                         drop(st);
@@ -1315,7 +1878,10 @@ impl Session {
 fn field(line: &str, key: &str) -> Option<f64> {
     let i = line.find(key)? + key.len();
     let rest = line[i..].trim_start();
-    let num: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
+    let num: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
     num.parse().ok()
 }
 
@@ -1328,10 +1894,19 @@ mod tests {
         let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let dns = explain_ffmpeg_error(&l(&["[tcp @ 0x55d1] Failed to resolve hostname live-api-s.facebook.com: No address associated with hostname", "[out#0/flv @ 0x1] Error opening output rtmps://x: I/O error", "Error opening output files: I/O error"]));
         assert!(dns.starts_with("หาเซิร์ฟเวอร์ไม่เจอ (DNS)"), "{dns}");
-        assert!(dns.contains("tcp: Failed to resolve hostname live-api-s.facebook.com"), "{dns}");
-        let tls = explain_ffmpeg_error(&l(&["[tls @ 0x1] mbedtls_ssl_handshake returned -0x7780", "Error opening output files: I/O error"]));
+        assert!(
+            dns.contains("tcp: Failed to resolve hostname live-api-s.facebook.com"),
+            "{dns}"
+        );
+        let tls = explain_ffmpeg_error(&l(&[
+            "[tls @ 0x1] mbedtls_ssl_handshake returned -0x7780",
+            "Error opening output files: I/O error",
+        ]));
         assert!(tls.starts_with("เชื่อมต่อแบบเข้ารหัส"), "{tls}");
-        assert_eq!(explain_ffmpeg_error(&l(&["something odd"])), "something odd");
+        assert_eq!(
+            explain_ffmpeg_error(&l(&["something odd"])),
+            "something odd"
+        );
         let key = explain_ffmpeg_error(&l(&["[rtmp @ 0x1] Server error: rtmps://live-api-s.facebook.com:443/rbtmp/FB-123-SECRET bad"]));
         assert!(!key.contains("SECRET") && key.contains("***"), "{key}");
         assert_eq!(explain_ffmpeg_error(&[]), "");
@@ -1344,16 +1919,25 @@ mod tests {
         let i = a.iter().position(|x| x == "-i").unwrap();
         assert!(a[i + 1].contains("aformat=sample_fmts=s16"), "{:?}", a);
         let build = include_str!("../../android/build-ffmpeg.sh");
-        assert!(build.contains("pcm_s16le"), "Android ffmpeg must keep the pcm_s16le decoder");
+        assert!(
+            build.contains("pcm_s16le"),
+            "Android ffmpeg must keep the pcm_s16le decoder"
+        );
     }
 
     #[tokio::test]
     async fn pick_encoder_falls_back_to_x264() {
         // ไม่มี ffmpeg หรือตัวเข้ารหัสใช้ไม่ได้ → libx264
-        assert_eq!(pick_encoder("/nonexistent/ffmpeg", &["h264_nvenc"]).await, "libx264");
+        assert_eq!(
+            pick_encoder("/nonexistent/ffmpeg", &["h264_nvenc"]).await,
+            "libx264"
+        );
         if probe_ffmpeg("ffmpeg").await.is_some() {
             // ชื่อที่ไม่รู้จักไม่ถูกเลือก (video_args จะตีความเป็น libx264 แต่รายงานผิดชื่อ)
-            assert_eq!(pick_encoder("ffmpeg", &["h264_does_not_exist"]).await, "libx264");
+            assert_eq!(
+                pick_encoder("ffmpeg", &["h264_does_not_exist"]).await,
+                "libx264"
+            );
             // AMF (การ์ดจอ AMD บน Windows) ไม่มีใน ffmpeg ของ Linux → ตกไปที่ libx264
             assert_eq!(pick_encoder("ffmpeg", &["h264_amf"]).await, "libx264");
         }
@@ -1363,8 +1947,14 @@ mod tests {
     fn vertical_filters() {
         assert_eq!(vertical_size(720), (720, 1280));
         assert_eq!(vertical_size(1080), (1080, 1920));
-        assert_eq!(vertical_filter("crop", 720, 1280), "crop=ih*9/16:ih,scale=720:1280,setsar=1");
-        assert!(vertical_filter("fit", 1080, 1920).contains("boxblur") && vertical_filter("fit", 1080, 1920).contains("overlay=0:(H-h)/2"));
+        assert_eq!(
+            vertical_filter("crop", 720, 1280),
+            "crop=ih*9/16:ih,scale=720:1280,setsar=1"
+        );
+        assert!(
+            vertical_filter("fit", 1080, 1920).contains("boxblur")
+                && vertical_filter("fit", 1080, 1920).contains("overlay=0:(H-h)/2")
+        );
     }
 
     #[test]
@@ -1379,19 +1969,31 @@ mod tests {
 
     #[test]
     fn srt_args_move_passphrase_out_of_url() {
-        let a = output_args("srt://example.com:9000?streamid=cam%201&passphrase=s%40cret+pass1&latency=500000");
-        assert_eq!(a[0..4], ["-f", "mpegts", "-mpegts_flags", "+resend_headers"]);
+        let a = output_args(
+            "srt://example.com:9000?streamid=cam%201&passphrase=s%40cret+pass1&latency=500000",
+        );
+        assert_eq!(
+            a[0..4],
+            ["-f", "mpegts", "-mpegts_flags", "+resend_headers"]
+        );
         let i = a.iter().position(|x| x == "-passphrase").unwrap();
         assert_eq!(a[i + 1], "s@cret pass1");
         let url = a.last().unwrap();
         assert!(url.starts_with("srt://example.com:9000?"));
         assert!(!url.contains("passphrase"));
-        assert!(url.contains("pkt_size=1316") && url.contains("mode=caller") && url.contains("latency=500000"));
+        assert!(
+            url.contains("pkt_size=1316")
+                && url.contains("mode=caller")
+                && url.contains("latency=500000")
+        );
     }
 
     #[test]
     fn rtmp_args() {
-        assert_eq!(output_args("rtmp://x/app/key"), ["-f", "flv", "rtmp://x/app/key"]);
+        assert_eq!(
+            output_args("rtmp://x/app/key"),
+            ["-f", "flv", "rtmp://x/app/key"]
+        );
         assert_eq!(mask_url("rtmp://x/app/key"), "rtmp://x/app/***");
         assert_eq!(mask_url("srt://x:9000?passphrase=1"), "srt://x:9000?***");
     }

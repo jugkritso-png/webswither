@@ -52,8 +52,16 @@ fn used_ports() -> &'static Mutex<HashSet<String>> {
 
 fn new_id() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
-    let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    format!("{:x}{:x}{:x}", t, std::process::id(), N.fetch_add(1, Ordering::Relaxed))
+    let t = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!(
+        "{:x}{:x}{:x}",
+        t,
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// rtsp://user:pass@host → rtsp://***@host
@@ -79,11 +87,17 @@ fn lan_ip() -> String {
 
 pub fn is_rtsp(url: &str) -> bool {
     let l = url.to_ascii_lowercase();
-    (l.starts_with("rtsp://") || l.starts_with("rtsps://")) && url.len() > 8 && !url.chars().any(|c| c.is_whitespace() || "\"'<>".contains(c))
+    (l.starts_with("rtsp://") || l.starts_with("rtsps://"))
+        && url.len() > 8
+        && !url
+            .chars()
+            .any(|c| c.is_whitespace() || "\"'<>".contains(c))
 }
 
 fn valid_key(k: &str) -> bool {
-    (4..=64).contains(&k.len()) && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    (4..=64).contains(&k.len())
+        && k.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 /// รายละเอียดการรับสัญญาณที่ตรวจแล้ว
@@ -101,7 +115,13 @@ pub struct Spec {
 impl Spec {
     /// ตรวจข้อความ open จากหน้า WebMix — ผิดคืนข้อความภาษาไทย
     pub fn parse(v: &Value, srt_supported: bool) -> Result<Spec, String> {
-        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let s = |k: &str| {
+            v.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
         let mode = match v.get("mode").and_then(Value::as_str) {
             Some(m @ ("caller" | "rtsp" | "rtmp" | "ndi" | "omt")) => m.to_string(),
             _ => "listener".to_string(),
@@ -109,13 +129,26 @@ impl Spec {
         if (mode == "listener" || mode == "caller") && !srt_supported {
             return Err("ffmpeg ในเครื่องนี้ไม่รองรับ SRT".into());
         }
-        let latency = v.get("latency").and_then(Value::as_u64).map(|x| x as u32).filter(|x| LATENCIES.contains(x)).unwrap_or(500);
+        let latency = v
+            .get("latency")
+            .and_then(Value::as_u64)
+            .map(|x| x as u32)
+            .filter(|x| LATENCIES.contains(x))
+            .unwrap_or(500);
         let passphrase = s("passphrase");
         if !passphrase.is_empty() && !(10..=64).contains(&passphrase.len()) {
             return Err("รหัสผ่าน SRT ต้องยาว 10–64 ตัวอักษร".into());
         }
         let port = v.get("port").and_then(Value::as_u64).unwrap_or(0);
-        let mut spec = Spec { mode: mode.clone(), port: 0, target: String::new(), key: String::new(), latency, passphrase, streamid: s("streamid").chars().take(512).collect() };
+        let mut spec = Spec {
+            mode: mode.clone(),
+            port: 0,
+            target: String::new(),
+            key: String::new(),
+            latency,
+            passphrase,
+            streamid: s("streamid").chars().take(512).collect(),
+        };
         match mode.as_str() {
             "rtsp" => {
                 spec.target = s("url");
@@ -125,7 +158,10 @@ impl Spec {
             }
             "rtmp" => {
                 if port < RTMP_PORTS.0 as u64 || port > RTMP_PORTS.1 as u64 {
-                    return Err(format!("พอร์ต RTMP ต้องอยู่ในช่วง {}–{}", RTMP_PORTS.0, RTMP_PORTS.1));
+                    return Err(format!(
+                        "พอร์ต RTMP ต้องอยู่ในช่วง {}–{}",
+                        RTMP_PORTS.0, RTMP_PORTS.1
+                    ));
                 }
                 spec.port = port as u16;
                 spec.key = s("key");
@@ -134,7 +170,11 @@ impl Spec {
                 }
             }
             "ndi" | "omt" => {
-                spec.target = s("source").chars().filter(|c| !c.is_control()).take(200).collect();
+                spec.target = s("source")
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(200)
+                    .collect();
                 if spec.target.is_empty() {
                     return Err("ยังไม่ได้เลือกแหล่งสัญญาณ".into());
                 }
@@ -186,27 +226,55 @@ impl Spec {
                     a.extend(["-passphrase".to_string(), self.passphrase.clone()]);
                 }
                 let u = url::Url::parse(&self.target).ok();
-                let host = u.as_ref().and_then(|u| u.host_str()).unwrap_or("").to_string();
-                let port = u.as_ref().and_then(|u| u.port()).map(|p| format!(":{p}")).unwrap_or_default();
-                let mut pairs: Vec<(String, String)> = u.map(|u| u.query_pairs().into_owned().collect()).unwrap_or_default();
-                pairs.retain(|(k, _)| !["passphrase", "mode", "latency", "timeout", "streamid"].contains(&k.as_str()));
+                let host = u
+                    .as_ref()
+                    .and_then(|u| u.host_str())
+                    .unwrap_or("")
+                    .to_string();
+                let port = u
+                    .as_ref()
+                    .and_then(|u| u.port())
+                    .map(|p| format!(":{p}"))
+                    .unwrap_or_default();
+                let mut pairs: Vec<(String, String)> = u
+                    .map(|u| u.query_pairs().into_owned().collect())
+                    .unwrap_or_default();
+                pairs.retain(|(k, _)| {
+                    !["passphrase", "mode", "latency", "timeout", "streamid"].contains(&k.as_str())
+                });
                 pairs.push(("mode".into(), "caller".into()));
                 pairs.push(("latency".into(), lat));
                 pairs.push(("timeout".into(), "3000000".into()));
                 if !self.streamid.is_empty() {
                     pairs.push(("streamid".into(), self.streamid.clone()));
                 }
-                let q: String = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(pairs).finish();
+                let q: String = url::form_urlencoded::Serializer::new(String::new())
+                    .extend_pairs(pairs)
+                    .finish();
                 format!("srt://{host}{port}?{q}")
             }
             _ => {
                 if !self.passphrase.is_empty() {
                     a.extend(["-passphrase".to_string(), self.passphrase.clone()]);
                 }
-                format!("srt://0.0.0.0:{}?mode=listener&latency={lat}&pkt_size=1316&timeout=3000000", self.port)
+                format!(
+                    "srt://0.0.0.0:{}?mode=listener&latency={lat}&pkt_size=1316&timeout=3000000",
+                    self.port
+                )
             }
         };
-        a.extend(["-fflags", "+nobuffer+genpts", "-probesize", "2000000", "-analyzeduration", "2500000", "-i"].map(String::from));
+        a.extend(
+            [
+                "-fflags",
+                "+nobuffer+genpts",
+                "-probesize",
+                "2000000",
+                "-analyzeduration",
+                "2500000",
+                "-i",
+            ]
+            .map(String::from),
+        );
         a.push(input);
         a
     }
@@ -218,7 +286,10 @@ pub fn parse_video_line(line: &str) -> Option<(String, u32, u32, f64)> {
         return None;
     }
     let after = line.split(": Video: ").nth(1)?;
-    let codec: String = after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+    let codec: String = after
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
     let mut size = None;
     let mut fps = 0.0;
     for part in after.split(", ") {
@@ -258,24 +329,49 @@ impl Shared {
 
 fn to_viewers(ing: &Ingest, chunk: &Chunk) {
     let mut v = ing.viewers.lock().unwrap();
-    v.retain(|tx| !matches!(tx.try_send(chunk.clone()), Err(mpsc::error::TrySendError::Closed(_))));
+    v.retain(|tx| {
+        !matches!(
+            tx.try_send(chunk.clone()),
+            Err(mpsc::error::TrySendError::Closed(_))
+        )
+    });
 }
 
-pub async fn control(mut sink: Sink, mut source: Source, cfg: std::sync::Arc<Config>, srt_supported: bool, tag: String) {
+pub async fn control(
+    mut sink: Sink,
+    mut source: Source,
+    cfg: std::sync::Arc<Config>,
+    srt_supported: bool,
+    tag: String,
+) {
     let send_json = |v: Value| Message::Text(v.to_string().into());
     // รอข้อความ open
     let spec = loop {
         match source.next().await {
             Some(Ok(Message::Text(t))) => {
-                let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(&t) else {
+                    continue;
+                };
                 if v.get("type").and_then(Value::as_str) == Some("sources") {
-                    let name = v.get("proto").and_then(Value::as_str).unwrap_or("").to_string();
-                    let Some(proto) = netvideo::Proto::parse(&name) else { continue };
+                    let name = v
+                        .get("proto")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    let Some(proto) = netvideo::Proto::parse(&name) else {
+                        continue;
+                    };
                     // ค้นหาใช้เวลาได้ถึง ~1.5 วินาที — ทำในเธรดแยก
-                    let r = tokio::task::spawn_blocking(move || netvideo::sources(proto)).await.unwrap_or_else(|e| Err(e.to_string()));
+                    let r = tokio::task::spawn_blocking(move || netvideo::sources(proto))
+                        .await
+                        .unwrap_or_else(|e| Err(e.to_string()));
                     let msg = match r {
-                        Ok(list) => json!({ "type": "sources", "proto": name, "list": list, "version": netvideo::available(proto).ok() }),
-                        Err(e) => json!({ "type": "sources", "proto": name, "list": [], "error": e }),
+                        Ok(list) => {
+                            json!({ "type": "sources", "proto": name, "list": list, "version": netvideo::available(proto).ok() })
+                        }
+                        Err(e) => {
+                            json!({ "type": "sources", "proto": name, "list": [], "error": e })
+                        }
                     };
                     if sink.send(send_json(msg)).await.is_err() {
                         return;
@@ -288,8 +384,15 @@ pub async fn control(mut sink: Sink, mut source: Source, cfg: std::sync::Arc<Con
                 match Spec::parse(&v, srt_supported) {
                     Ok(s) => break s,
                     Err(e) => {
-                        let _ = sink.send(send_json(json!({ "type": "error", "message": e }))).await;
-                        let _ = sink.send(Message::Close(Some(CloseFrame { code: CloseCode::Policy, reason: "rejected".into() }))).await;
+                        let _ = sink
+                            .send(send_json(json!({ "type": "error", "message": e })))
+                            .await;
+                        let _ = sink
+                            .send(Message::Close(Some(CloseFrame {
+                                code: CloseCode::Policy,
+                                reason: "rejected".into(),
+                            })))
+                            .await;
                         return;
                     }
                 }
@@ -301,23 +404,38 @@ pub async fn control(mut sink: Sink, mut source: Source, cfg: std::sync::Arc<Con
     if let Some(k) = spec.port_key() {
         if !used_ports().lock().unwrap().insert(k) {
             let _ = sink.send(send_json(json!({ "type": "error", "message": format!("พอร์ต {} ถูกใช้โดย Input อื่นอยู่แล้ว", spec.port) }))).await;
-            let _ = sink.send(Message::Close(Some(CloseFrame { code: CloseCode::Policy, reason: "rejected".into() }))).await;
+            let _ = sink
+                .send(Message::Close(Some(CloseFrame {
+                    code: CloseCode::Policy,
+                    reason: "rejected".into(),
+                })))
+                .await;
             return;
         }
     }
     let id = new_id();
-    let ing = Arc::new(Ingest { viewers: Mutex::new(Vec::new()) });
+    let ing = Arc::new(Ingest {
+        viewers: Mutex::new(Vec::new()),
+    });
     ingests().lock().unwrap().insert(id.clone(), ing.clone());
     let label = match spec.mode.as_str() {
         "listener" => format!("UDP {}", spec.port),
         "rtmp" => format!("RTMP {}", spec.port),
         "ndi" | "omt" => spec.target.clone(),
-        _ => mask_creds(&spec.target).split('?').next().unwrap_or("").to_string(),
+        _ => mask_creds(&spec.target)
+            .split('?')
+            .next()
+            .unwrap_or("")
+            .to_string(),
     };
     eprintln!("{tag} input open {} {label}", spec.mode);
 
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Message>();
-    let range = if spec.mode == "rtmp" { RTMP_PORTS } else { SRT_PORTS };
+    let range = if spec.mode == "rtmp" {
+        RTMP_PORTS
+    } else {
+        SRT_PORTS
+    };
     let _ = out_tx.send(send_json(json!({ "type": "opened", "id": id, "mode": spec.mode, "port": spec.port, "portRange": [range.0, range.1], "lanIp": lan_ip() })));
     let writer = tokio::spawn(async move {
         while let Some(m) = out_rx.recv().await {
@@ -330,9 +448,20 @@ pub async fn control(mut sink: Sink, mut source: Source, cfg: std::sync::Arc<Con
 
     let closed = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(Notify::new());
-    let shared = Arc::new(Shared { out: out_tx.clone(), state: Mutex::new(("starting".into(), None, false)) });
+    let shared = Arc::new(Shared {
+        out: out_tx.clone(),
+        state: Mutex::new(("starting".into(), None, false)),
+    });
     let runner = {
-        let (spec, ing, closed, stop, shared, cfg, tag) = (spec.clone(), ing.clone(), closed.clone(), stop.clone(), shared.clone(), cfg.clone(), tag.clone());
+        let (spec, ing, closed, stop, shared, cfg, tag) = (
+            spec.clone(),
+            ing.clone(),
+            closed.clone(),
+            stop.clone(),
+            shared.clone(),
+            cfg.clone(),
+            tag.clone(),
+        );
         tokio::spawn(async move {
             while !closed.load(Ordering::Relaxed) {
                 let ended = run_once(&spec, &ing, &shared, &cfg, &stop, &tag).await;
@@ -379,16 +508,56 @@ pub async fn control(mut sink: Sink, mut source: Source, cfg: std::sync::Arc<Con
 }
 
 /// เปิด ffmpeg รับสัญญาณหนึ่งรอบ จนกว่าจะหลุด/ถูกปิด — คืนข้อความผิดพลาด (ถ้ามี)
-async fn run_once(spec: &Spec, ing: &Arc<Ingest>, shared: &Arc<Shared>, cfg: &Config, stop: &Notify, tag: &str) -> Option<String> {
+async fn run_once(
+    spec: &Spec,
+    ing: &Arc<Ingest>,
+    shared: &Arc<Shared>,
+    cfg: &Config,
+    stop: &Notify,
+    tag: &str,
+) -> Option<String> {
     if let Some(proto) = netvideo::Proto::parse(&spec.mode) {
         return run_netvideo(proto, spec, ing, shared, cfg, stop, tag).await;
     }
-    let mut args: Vec<String> = ["-hide_banner", "-loglevel", "info", "-nostats", "-progress", "pipe:2"].map(String::from).to_vec();
+    let mut args: Vec<String> = [
+        "-hide_banner",
+        "-loglevel",
+        "info",
+        "-nostats",
+        "-progress",
+        "pipe:2",
+    ]
+    .map(String::from)
+    .to_vec();
     args.extend(spec.input_args());
     args.extend(
-        ["-map", "0:v:0?", "-map", "0:a:0?", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-f", "mpegts", "-mpegts_flags", "+resend_headers", "pipe:1"].map(String::from),
+        [
+            "-map",
+            "0:v:0?",
+            "-map",
+            "0:a:0?",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            "-ar",
+            "48000",
+            "-f",
+            "mpegts",
+            "-mpegts_flags",
+            "+resend_headers",
+            "pipe:1",
+        ]
+        .map(String::from),
     );
-    let mut child = match quiet(Command::new(&cfg.ffmpeg).args(&args)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+    let mut child = match quiet(Command::new(&cfg.ffmpeg).args(&args))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
         Ok(c) => c,
         Err(e) => return Some(format!("เปิด ffmpeg ไม่ได้: {e}")),
     };
@@ -397,7 +566,14 @@ async fn run_once(spec: &Spec, ing: &Arc<Ingest>, shared: &Arc<Shared>, cfg: &Co
         st.1 = None;
         st.2 = false;
     }
-    shared.status(if spec.waits() { "waiting" } else { "connecting" }, "");
+    shared.status(
+        if spec.waits() {
+            "waiting"
+        } else {
+            "connecting"
+        },
+        "",
+    );
 
     // ส่งต่อแบบเดิมถ้าเป็น H.264 · codec อื่นแปลงเป็น H.264 ก่อน (ตัดสินใจเมื่อ ffmpeg เริ่มส่งออก)
     enum Route {
@@ -409,7 +585,9 @@ async fn run_once(spec: &Spec, ing: &Arc<Ingest>, shared: &Arc<Shared>, cfg: &Co
     let mut transcoder: Option<tokio::process::Child> = None;
     let decide = |codec: &str, transcoder: &mut Option<tokio::process::Child>| {
         let mut r = route.lock().unwrap();
-        let Route::Undecided(pending, _) = &mut *r else { return };
+        let Route::Undecided(pending, _) = &mut *r else {
+            return;
+        };
         let pending = std::mem::take(pending);
         if codec == "h264" {
             for c in &pending {
@@ -421,10 +599,45 @@ async fn run_once(spec: &Spec, ing: &Arc<Ingest>, shared: &Arc<Shared>, cfg: &Co
         eprintln!("{tag} input is {codec} → transcoding to H.264");
         shared.state.lock().unwrap().2 = true;
         let args = [
-            "-hide_banner", "-loglevel", "error", "-probesize", "1000000", "-analyzeduration", "1000000", "-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0?", "-map", "0:a:0?", "-c:v", "libx264",
-            "-preset", "veryfast", "-tune", "zerolatency", "-pix_fmt", "yuv420p", "-g", "60", "-c:a", "copy", "-f", "mpegts", "-mpegts_flags", "+resend_headers", "pipe:1",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-probesize",
+            "1000000",
+            "-analyzeduration",
+            "1000000",
+            "-f",
+            "mpegts",
+            "-i",
+            "pipe:0",
+            "-map",
+            "0:v:0?",
+            "-map",
+            "0:a:0?",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-tune",
+            "zerolatency",
+            "-pix_fmt",
+            "yuv420p",
+            "-g",
+            "60",
+            "-c:a",
+            "copy",
+            "-f",
+            "mpegts",
+            "-mpegts_flags",
+            "+resend_headers",
+            "pipe:1",
         ];
-        let Ok(mut t) = quiet(Command::new(&cfg.ffmpeg).args(args)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
+        let Ok(mut t) = quiet(Command::new(&cfg.ffmpeg).args(args))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+        else {
             *r = Route::Direct;
             return;
         };
@@ -531,14 +744,32 @@ async fn run_once(spec: &Spec, ing: &Arc<Ingest>, shared: &Arc<Shared>, cfg: &Co
 }
 
 /* ---- NDI / OMT: เฟรมดิบจากไลบรารี → ffmpeg (H.264 ultrafast + AAC) → MPEG-TS → ตัวเล่นในหน้า WebMix
-   ภาพเข้าทาง stdin · เสียงเข้าทาง TCP ภายในเครื่อง (ffmpeg รับได้ stdin เดียว) · ประทับเวลาตามนาฬิกาจริงทั้งคู่ เสียงจึงตรงกับภาพ */
+ภาพเข้าทาง stdin · เสียงเข้าทาง TCP ภายในเครื่อง (ffmpeg รับได้ stdin เดียว) · ประทับเวลาตามนาฬิกาจริงทั้งคู่ เสียงจึงตรงกับภาพ */
 
-async fn run_netvideo(proto: netvideo::Proto, spec: &Spec, ing: &Arc<Ingest>, shared: &Arc<Shared>, cfg: &Config, stop: &Notify, tag: &str) -> Option<String> {
-    shared.status("connecting", &format!("กำลังเชื่อมต่อ {} “{}”…", proto.label(), spec.target));
+async fn run_netvideo(
+    proto: netvideo::Proto,
+    spec: &Spec,
+    ing: &Arc<Ingest>,
+    shared: &Arc<Shared>,
+    cfg: &Config,
+    stop: &Notify,
+    tag: &str,
+) -> Option<String> {
+    shared.status(
+        "connecting",
+        &format!("กำลังเชื่อมต่อ {} “{}”…", proto.label(), spec.target),
+    );
     let quit = Arc::new(AtomicBool::new(false));
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<Option<String>>();
     let th = {
-        let (source, ing, shared, ffmpeg, quit, tag) = (spec.target.clone(), ing.clone(), shared.clone(), cfg.ffmpeg.clone(), quit.clone(), tag.to_string());
+        let (source, ing, shared, ffmpeg, quit, tag) = (
+            spec.target.clone(),
+            ing.clone(),
+            shared.clone(),
+            cfg.ffmpeg.clone(),
+            quit.clone(),
+            tag.to_string(),
+        );
         std::thread::spawn(move || {
             let r = netvideo_loop(proto, &source, &ing, &shared, &ffmpeg, &quit, &tag);
             let _ = done_tx.send(r);
@@ -553,7 +784,15 @@ async fn run_netvideo(proto: netvideo::Proto, spec: &Spec, ing: &Arc<Ingest>, sh
     r
 }
 
-fn netvideo_loop(proto: netvideo::Proto, source: &str, ing: &Arc<Ingest>, shared: &Arc<Shared>, ffmpeg: &str, quit: &AtomicBool, tag: &str) -> Option<String> {
+fn netvideo_loop(
+    proto: netvideo::Proto,
+    source: &str,
+    ing: &Arc<Ingest>,
+    shared: &Arc<Shared>,
+    ffmpeg: &str,
+    quit: &AtomicBool,
+    tag: &str,
+) -> Option<String> {
     let mut rx = match netvideo::Receiver::new(proto, source) {
         Ok(r) => r,
         Err(e) => return Some(e),
@@ -566,18 +805,38 @@ fn netvideo_loop(proto: netvideo::Proto, source: &str, ing: &Arc<Ingest>, shared
             netvideo::Frame::Video(v) => {
                 last = std::time::Instant::now();
                 let key = (v.pix, v.width, v.height);
-                if enc.as_ref().map(|e| e.key != key || !e.alive()).unwrap_or(true) {
+                if enc
+                    .as_ref()
+                    .map(|e| e.key != key || !e.alive())
+                    .unwrap_or(true)
+                {
                     if let Some(e) = enc.take() {
                         if !e.alive() {
                             let err = e.error();
                             e.stop();
-                            return Some(if err.is_empty() { "ตัวแปลงสัญญาณหยุดทำงาน".into() } else { err });
+                            return Some(if err.is_empty() {
+                                "ตัวแปลงสัญญาณหยุดทำงาน".into()
+                            } else {
+                                err
+                            });
                         }
                         e.stop();
                     }
-                    let fps = if v.fps.0 > 0 { format!("{}/{}", v.fps.0, v.fps.1.max(1)) } else { "30".into() };
-                    eprintln!("{tag} {} {source}: {}x{} {:?} @ {fps}", proto.label(), v.width, v.height, v.pix);
-                    shared.state.lock().unwrap().1 = Some(json!({ "codec": proto.label().to_ascii_lowercase(), "width": v.width, "height": v.height, "fps": v.fps.0 as f64 / v.fps.1.max(1) as f64 }));
+                    let fps = if v.fps.0 > 0 {
+                        format!("{}/{}", v.fps.0, v.fps.1.max(1))
+                    } else {
+                        "30".into()
+                    };
+                    eprintln!(
+                        "{tag} {} {source}: {}x{} {:?} @ {fps}",
+                        proto.label(),
+                        v.width,
+                        v.height,
+                        v.pix
+                    );
+                    shared.state.lock().unwrap().1 = Some(
+                        json!({ "codec": proto.label().to_ascii_lowercase(), "width": v.width, "height": v.height, "fps": v.fps.0 as f64 / v.fps.1.max(1) as f64 }),
+                    );
                     match RawEncoder::start(ffmpeg, key, &fps, ing.clone(), shared.clone()) {
                         Ok(e) => enc = Some(e),
                         Err(e) => return Some(e),
@@ -590,7 +849,11 @@ fn netvideo_loop(proto: netvideo::Proto, source: &str, ing: &Arc<Ingest>, shared
             }
             netvideo::Frame::Audio(a) => {
                 if let Some(e) = &enc {
-                    e.audio(if a.rate == 48000 { a.stereo } else { netvideo::resample_stereo(&a.stereo, a.rate, 48000) });
+                    e.audio(if a.rate == 48000 {
+                        a.stereo
+                    } else {
+                        netvideo::resample_stereo(&a.stereo, a.rate, 48000)
+                    });
                 }
             }
             netvideo::Frame::None => {
@@ -632,19 +895,100 @@ struct RawEncoder {
 }
 
 impl RawEncoder {
-    fn start(ffmpeg: &str, key: (netvideo::Pix, u32, u32), fps: &str, ing: Arc<Ingest>, shared: Arc<Shared>) -> Result<RawEncoder, String> {
+    fn start(
+        ffmpeg: &str,
+        key: (netvideo::Pix, u32, u32),
+        fps: &str,
+        ing: Arc<Ingest>,
+        shared: Arc<Shared>,
+    ) -> Result<RawEncoder, String> {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let (pix, w, h) = key;
-        let gop = fps.split('/').next().and_then(|n| n.parse::<u32>().ok()).map(|n| if fps.contains('/') { n / fps.split('/').nth(1).and_then(|d| d.parse::<u32>().ok()).unwrap_or(1).max(1) } else { n }).unwrap_or(30).clamp(10, 120);
+        let gop = fps
+            .split('/')
+            .next()
+            .and_then(|n| n.parse::<u32>().ok())
+            .map(|n| {
+                if fps.contains('/') {
+                    n / fps
+                        .split('/')
+                        .nth(1)
+                        .and_then(|d| d.parse::<u32>().ok())
+                        .unwrap_or(1)
+                        .max(1)
+                } else {
+                    n
+                }
+            })
+            .unwrap_or(30)
+            .clamp(10, 120);
         let args: Vec<String> = vec![
-            "-hide_banner", "-loglevel", "error",
-            "-f", "rawvideo", "-pix_fmt", pix.ffmpeg(), "-video_size", &format!("{w}x{h}"), "-framerate", fps, "-use_wallclock_as_timestamps", "1", "-thread_queue_size", "64", "-i", "pipe:0",
-            "-f", "f32le", "-ar", "48000", "-ac", "2", "-use_wallclock_as_timestamps", "1", "-thread_queue_size", "1024", "-i", &format!("tcp://127.0.0.1:{port}"),
-            "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-pix_fmt", "yuv420p", "-g", &gop.to_string(), "-bf", "0",
-            "-crf", "20", "-maxrate", "20M", "-bufsize", "10M", "-af", "aresample=async=1000", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-            "-f", "mpegts", "-mpegts_flags", "+resend_headers", "pipe:1",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            pix.ffmpeg(),
+            "-video_size",
+            &format!("{w}x{h}"),
+            "-framerate",
+            fps,
+            "-use_wallclock_as_timestamps",
+            "1",
+            "-thread_queue_size",
+            "64",
+            "-i",
+            "pipe:0",
+            "-f",
+            "f32le",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            "-use_wallclock_as_timestamps",
+            "1",
+            "-thread_queue_size",
+            "1024",
+            "-i",
+            &format!("tcp://127.0.0.1:{port}"),
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-tune",
+            "zerolatency",
+            "-pix_fmt",
+            "yuv420p",
+            "-g",
+            &gop.to_string(),
+            "-bf",
+            "0",
+            "-crf",
+            "20",
+            "-maxrate",
+            "20M",
+            "-bufsize",
+            "10M",
+            "-af",
+            "aresample=async=1000",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            "48000",
+            "-f",
+            "mpegts",
+            "-mpegts_flags",
+            "+resend_headers",
+            "pipe:1",
         ]
         .into_iter()
         .map(String::from)
@@ -681,7 +1025,12 @@ impl RawEncoder {
                 let mut sock = loop {
                     match listener.accept() {
                         Ok((s, _)) => break s,
-                        Err(_) if started.elapsed() < Duration::from_secs(15) && alive.load(Ordering::Relaxed) => std::thread::sleep(Duration::from_millis(20)),
+                        Err(_)
+                            if started.elapsed() < Duration::from_secs(15)
+                                && alive.load(Ordering::Relaxed) =>
+                        {
+                            std::thread::sleep(Duration::from_millis(20))
+                        }
                         Err(_) => return,
                     }
                 };
@@ -696,7 +1045,11 @@ impl RawEncoder {
                             let bytes: Vec<u8> = a.iter().flat_map(|v| v.to_le_bytes()).collect();
                             sock.write_all(&bytes)
                         }
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) if last_real.elapsed() > Duration::from_millis(100) => sock.write_all(&silence),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                            if last_real.elapsed() > Duration::from_millis(100) =>
+                        {
+                            sock.write_all(&silence)
+                        }
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(()),
                         Err(_) => break,
                     };
@@ -723,16 +1076,31 @@ impl RawEncoder {
             }
         });
         {
-            let (mut stderr, err, alive) = (child.stderr.take().unwrap(), err.clone(), alive.clone());
+            let (mut stderr, err, alive) =
+                (child.stderr.take().unwrap(), err.clone(), alive.clone());
             std::thread::spawn(move || {
                 let mut s = String::new();
                 let _ = stderr.read_to_string(&mut s);
-                let last = s.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").chars().take(200).collect::<String>();
+                let last = s
+                    .lines()
+                    .rev()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("")
+                    .chars()
+                    .take(200)
+                    .collect::<String>();
                 *err.lock().unwrap() = last;
                 alive.store(false, Ordering::Relaxed);
             });
         }
-        Ok(RawEncoder { key, child, vtx: Some(vtx), atx: Some(atx), alive, err })
+        Ok(RawEncoder {
+            key,
+            child,
+            vtx: Some(vtx),
+            atx: Some(atx),
+            alive,
+            err,
+        })
     }
 
     fn alive(&self) -> bool {
@@ -766,7 +1134,12 @@ impl RawEncoder {
 pub async fn data(mut sink: Sink, mut source: Source, id: &str) {
     let ing = ingests().lock().unwrap().get(id).cloned();
     let Some(ing) = ing else {
-        let _ = sink.send(Message::Close(Some(CloseFrame { code: CloseCode::Policy, reason: "unknown input".into() }))).await;
+        let _ = sink
+            .send(Message::Close(Some(CloseFrame {
+                code: CloseCode::Policy,
+                reason: "unknown input".into(),
+            })))
+            .await;
         return;
     };
     let (tx, mut rx) = mpsc::channel::<Chunk>(VIEWER_QUEUE);
@@ -795,22 +1168,54 @@ mod tests {
     fn parses_open_messages() {
         let rtsp = Spec::parse(&json!({ "mode": "rtsp", "url": "rtsp://admin:pw@192.168.1.64:554/Streaming/Channels/101" }), false).unwrap();
         let a = rtsp.input_args();
-        assert!(a.windows(2).any(|w| w == ["-rtsp_transport", "tcp"]) && a.last().unwrap().starts_with("rtsp://admin:pw@"));
+        assert!(
+            a.windows(2).any(|w| w == ["-rtsp_transport", "tcp"])
+                && a.last().unwrap().starts_with("rtsp://admin:pw@")
+        );
         assert!(Spec::parse(&json!({ "mode": "rtsp", "url": "http://x" }), true).is_err());
-        let rtmp = Spec::parse(&json!({ "mode": "rtmp", "port": 1936, "key": "cam_1" }), false).unwrap();
-        assert_eq!(rtmp.input_args().last().unwrap(), "rtmp://0.0.0.0:1936/live/cam_1");
-        assert!(Spec::parse(&json!({ "mode": "rtmp", "port": 80, "key": "cam_1" }), false).is_err());
-        assert!(Spec::parse(&json!({ "mode": "rtmp", "port": 1936, "key": "a b" }), false).is_err());
+        let rtmp = Spec::parse(
+            &json!({ "mode": "rtmp", "port": 1936, "key": "cam_1" }),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            rtmp.input_args().last().unwrap(),
+            "rtmp://0.0.0.0:1936/live/cam_1"
+        );
+        assert!(Spec::parse(
+            &json!({ "mode": "rtmp", "port": 80, "key": "cam_1" }),
+            false
+        )
+        .is_err());
+        assert!(Spec::parse(
+            &json!({ "mode": "rtmp", "port": 1936, "key": "a b" }),
+            false
+        )
+        .is_err());
         assert!(Spec::parse(&json!({ "mode": "listener", "port": 9001 }), false).is_err());
-        let srt = Spec::parse(&json!({ "mode": "listener", "port": 9001, "latency": 200 }), true).unwrap();
-        assert!(srt.input_args().last().unwrap().contains("srt://0.0.0.0:9001?mode=listener&latency=200000"));
+        let srt = Spec::parse(
+            &json!({ "mode": "listener", "port": 9001, "latency": 200 }),
+            true,
+        )
+        .unwrap();
+        assert!(srt
+            .input_args()
+            .last()
+            .unwrap()
+            .contains("srt://0.0.0.0:9001?mode=listener&latency=200000"));
     }
 
     #[test]
     fn masks_and_parses() {
-        assert_eq!(mask_creds("rtsp://admin:pw@10.0.0.2:554/a"), "rtsp://***@10.0.0.2:554/a");
+        assert_eq!(
+            mask_creds("rtsp://admin:pw@10.0.0.2:554/a"),
+            "rtsp://***@10.0.0.2:554/a"
+        );
         assert_eq!(mask_creds("rtsp://10.0.0.2/a@b"), "rtsp://10.0.0.2/a@b");
-        let v = parse_video_line("  Stream #0:0: Video: hevc (Main), yuvj420p(pc), 2560x1440, 25 fps, 25 tbr, 90k tbn").unwrap();
+        let v = parse_video_line(
+            "  Stream #0:0: Video: hevc (Main), yuvj420p(pc), 2560x1440, 25 fps, 25 tbr, 90k tbn",
+        )
+        .unwrap();
         assert_eq!(v, ("hevc".into(), 2560, 1440, 25.0));
         assert!(parse_video_line("  Stream #0:1: Audio: aac, 48000 Hz").is_none());
     }
