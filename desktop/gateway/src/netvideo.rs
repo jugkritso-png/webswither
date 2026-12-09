@@ -532,6 +532,8 @@ const OMT_AUDIO: i32 = 4;
 const OMT_UYVY: u32 = 0x5956_5955;
 const OMT_BGRA: u32 = 0x4152_4742;
 const OMT_FPA1: u32 = 0x3141_5046;
+/// OMTVideoFlags.Alpha — BGRA มีช่องโปร่งใส
+const OMT_FLAG_ALPHA: i32 = 2;
 const OMT_PREF_UYVY_OR_BGRA: i32 = 1;
 const OMT_QUALITY_DEFAULT: i32 = 0;
 const OMT_COLOR_BT709: i32 = 709;
@@ -892,6 +894,48 @@ impl Sender {
                     f.color_space = OMT_COLOR_BT709;
                     f.data = uyvy.as_ptr() as *mut c_void;
                     f.data_length = uyvy.len() as i32;
+                    (omt().unwrap().send)(self.inst, &f);
+                }
+            }
+        }
+    }
+
+    /// เฟรม BGRA (เรียงชิด) · alpha = มีพื้นหลังโปร่งใส (alpha ไม่คูณล่วงหน้า) — ใช้ส่งกราฟิกไปซ้อนในระบบอื่น
+    pub fn video_bgra(&self, bgra: &[u8], width: u32, height: u32, fps: (i32, i32), alpha: bool) {
+        unsafe {
+            match self.proto {
+                Proto::Ndi => {
+                    let v = NdiVideo {
+                        xres: width as i32,
+                        yres: height as i32,
+                        fourcc: if alpha { NDI_BGRA } else { NDI_BGRX },
+                        frame_rate_n: fps.0,
+                        frame_rate_d: fps.1,
+                        aspect: 0.0,
+                        format: NDI_PROGRESSIVE,
+                        timecode: NDI_TIMECODE_SYNTH,
+                        data: bgra.as_ptr() as *mut u8,
+                        line_stride: (width * 4) as i32,
+                        metadata: std::ptr::null(),
+                        timestamp: 0,
+                    };
+                    (ndi().unwrap().send_video)(self.inst, &v);
+                }
+                Proto::Omt => {
+                    let mut f: OmtFrame = std::mem::zeroed();
+                    f.kind = OMT_VIDEO;
+                    f.timestamp = -1;
+                    f.codec = OMT_BGRA;
+                    f.width = width as i32;
+                    f.height = height as i32;
+                    f.stride = (width * 4) as i32;
+                    f.flags = if alpha { OMT_FLAG_ALPHA } else { 0 };
+                    f.frame_rate_n = fps.0;
+                    f.frame_rate_d = fps.1;
+                    f.aspect = width as f32 / height.max(1) as f32;
+                    f.color_space = OMT_COLOR_BT709;
+                    f.data = bgra.as_ptr() as *mut c_void;
+                    f.data_length = bgra.len() as i32;
                     (omt().unwrap().send)(self.inst, &f);
                 }
             }

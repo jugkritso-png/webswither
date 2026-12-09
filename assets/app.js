@@ -1166,6 +1166,7 @@
   const thumbs = new Map();
   let lastFrame = 0, lastThumbs = 0, frameCount = 0, fps = 0, fpsSince = performance.now(), renderMs = 0, frameNo = 0;
 
+  let extout = null; // เอาต์พุตภายนอก → assets/js/extout.js
   function frame(now) {
     const dt = lastFrame ? Math.min(100, now - lastFrame) : 16;
     lastFrame = now;
@@ -1244,6 +1245,7 @@
     updateLoad(now);
     window.WebMix.wcrec?.rendered?.();
     pfeedTick();
+    if (extout) extout.tick(now, frameNo);
   }
 
   /* ---- ปรับงานตามกำลังเครื่อง: วาดไม่ทันเฟรมเรตเอาต์พุต → ลดงานที่ผู้ชมไม่เห็นก่อน (จอ Preview, ภาพย่อบนการ์ด)
@@ -8139,10 +8141,11 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
   // opts.clean = ซ่อนแถบควบคุมตั้งแต่เปิด (แชร์หน้าต่างนี้เข้าห้องประชุม — ผู้ชมไม่เห็นแถบ) · กด H เพื่อแสดง
   function openOutputWindow(opts = {}) {
     if (desktop && desktop.mobile) { toast('แอป Android เปิดหน้าต่างแยกไม่ได้ — ต่อจอผ่าน HDMI หรือ Cast แล้วกดปุ่มเต็มจอบนจอ Program แทน', 'warn', 6000); return; }
-    const win = window.open('about:blank', 'webmix-program-output', 'width=1280,height=720');
+    const TITLE = opts.title || 'WebMix — Program Output', MON_KEY = opts.monKey || 'webmix:output-monitor', SRC = opts.canvas || pgmCanvas;
+    const win = window.open('about:blank', opts.winName || 'webmix-program-output', 'width=1280,height=720');
     if (!win) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ — อนุญาต Pop-up สำหรับเว็บนี้ก่อน', 'warn'); return; }
     win.document.open();
-    win.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>WebMix — Program Output</title>
+    win.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>${esc(TITLE)}</title>
       <style>html,body{margin:0;height:100%;background:#000;overflow:hidden;font:13px system-ui,sans-serif;color:#e8ecf1}body.idle{cursor:none}
       video{width:100%;height:100%;object-fit:contain;display:block}
       #bar{position:fixed;left:50%;top:18px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:7px 8px 7px 14px;border-radius:999px;background:rgba(18,22,28,.92);border:1px solid #2a313d;box-shadow:0 10px 30px rgba(0,0,0,.5);transition:opacity .4s;white-space:nowrap}
@@ -8158,7 +8161,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     win.document.close();
     const d = win.document, $w = id => d.getElementById(id);
     const v = d.querySelector('video');
-    v.srcObject = new MediaStream(pgmCanvas.captureStream(settings.fps).getVideoTracks());
+    v.srcObject = new MediaStream(SRC.captureStream(settings.fps).getVideoTracks());
     v.play().catch(() => {});
     let idleT = 0;
     const wake = () => { d.body.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => d.body.classList.add('idle'), 3000); };
@@ -8166,7 +8169,6 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     if (opts.clean) d.body.classList.add('hide');
     // แอปบนคอมพิวเตอร์: WebView เต็มจอระดับ element ไม่ได้ (macOS) → สั่งหน้าต่างเต็มจอจริงผ่านแอป · จำจอที่เลือกไว้ เปิดครั้งหน้าเต็มจอบนจอนั้นเอง
     const native = !!(desktop && desktop.windowFullscreen);
-    const TITLE = 'WebMix — Program Output', MON_KEY = 'webmix:output-monitor';
     const savedMon = () => { try { return JSON.parse(localStorage.getItem(MON_KEY) || 'null'); } catch (e) { return null; } };
     let nativeFs = false, nativeMon = '';
     const nativeSet = async (on, index) => {
@@ -8963,6 +8965,23 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     }).then(r => r?.value === 'hold');
   }
 
+  // เอาต์พุตภายนอกแบบ vMix: 8 ช่อง · จอภายนอก / NDI / OMT (มี alpha) · เสียงแยกตามแหล่ง
+  extout = window.WebMix.createExtOut({
+    desktop, esc, settings, pgmCanvas, state, audio, byId, toast,
+    size: () => ({ W, H }), fps: () => settings.fps, inputs: () => inputs,
+    drawSource, drawOverlayChannels, drawOverlays, drawProgramBase, drawGraphic,
+    save: saveSettings, onChange: () => updateExtStat(),
+    openWindow: o => openOutputWindow(o)
+  });
+  function updateExtStat() {
+    const el = $('#st-ext');
+    if (!el) return;
+    const s = extout.summary();
+    el.hidden = !s.count;
+    if (s.count) setStat('#st-ext', s.text, 'live');
+  }
+  setTimeout(() => extout.init(), 0);
+  $('#st-ext')?.addEventListener('click', () => openSettings('outputs'));
   // ห้องประชุมออนไลน์ Zoom / Meet / Teams → assets/js/meeting.js
   const { vcam, vcamInfo, vcamStart, vcamStop, vcamInstall, VCAM_SIZES } = window.WebMix.createVcam({ pgmCanvas, toast, desktop });
   const { openMeetingDialog } = window.WebMix.createMeeting({ dialog, addScreen, openOutputWindow, openRtmpInputDialog, vcam, vcamInfo, vcamInstall, VCAM_SIZES, toast,
@@ -9221,6 +9240,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         ${row('<span translate="no">ภาษา · Language</span>', `<div class="set-seg" translate="no">${[['th', 'ไทย'], ['en', 'English']].map(([v, n]) => `<button type="button" data-x-seg="lang" data-v="${v}" class="${v === (window.WebMix.i18n?.lang || 'th') ? 'is-active' : ''}">${n}</button>`).join('')}</div>`)}
         <p class="note">ธีม: มืด (ออกแบบมาให้อ่านง่ายในห้องสตูดิโอ)</p>
       </div>
+      ${extout.paneHtml()}
       <div class="modal-pane" data-mpane="audio">
         <h3 class="set-h">เสียง</h3>
         ${row('เป้าหมายความดัง (LUFS)', seg('lufs', lufs.target, Object.keys(LUFS_TARGETS).map(k => [k, `${k} · ${LUFS_TARGETS[k].split(' ')[0]}`])))}
@@ -9313,7 +9333,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       title: 'ตั้งค่า',
       wide: true,
       body: `
-        <div class="modal-tabs set-tabs" role="tablist"><button type="button" data-mtab="general">ทั่วไป</button><button type="button" data-mtab="output">วิดีโอและเอาต์พุต</button><button type="button" data-mtab="stream">สตรีมและปลายทาง</button><button type="button" data-mtab="netvideo">NDI / OMT</button><button type="button" data-mtab="audio">เสียง</button><button type="button" data-mtab="control">ควบคุม MIDI</button><button type="button" data-mtab="system">ระบบและอัปเดต</button></div>
+        <div class="modal-tabs set-tabs" role="tablist"><button type="button" data-mtab="general">ทั่วไป</button><button type="button" data-mtab="output">วิดีโอและเอาต์พุต</button><button type="button" data-mtab="stream">สตรีมและปลายทาง</button><button type="button" data-mtab="netvideo">NDI / OMT</button><button type="button" data-mtab="outputs">เอาต์พุตภายนอก</button><button type="button" data-mtab="audio">เสียง</button><button type="button" data-mtab="control">ควบคุม MIDI</button><button type="button" data-mtab="system">ระบบและอัปเดต</button></div>
         <div class="modal-pane" data-mpane="output">
           ${live ? '<p class="note warn">กำลังบันทึกหรือสตรีมอยู่ — เปลี่ยนความละเอียดและเฟรมเรตได้หลังหยุดก่อน</p>' : ''}
           <div class="field"><span>คุณภาพการไลฟ์และบันทึก</span>${qualityHtml(qualityOf(settings.resolution, settings.fps, settings.videoKbps)?.id)}</div>
@@ -9395,6 +9415,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         };
         $$('[data-mtab]', modal).forEach(b => b.addEventListener('click', () => showTab(b.dataset.mtab)));
         showTab(tab);
+        extout.bindPane(modal);
         const fo = $('form', modal);
         const suggest4k = () => { $('.res-4k-note', modal).hidden = RESOLUTIONS[fo.resolution.value][1] < 1440; };
         const suggest = () => {
@@ -11143,7 +11164,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level }), load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart };
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level }), load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout };
   }
 
   boot();

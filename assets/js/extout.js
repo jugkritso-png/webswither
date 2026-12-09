@@ -1,0 +1,292 @@
+/* WebMix — เอาต์พุตภายนอก (แบบหน้า Outputs ของ vMix)
+   8 ช่อง แต่ละช่อง: แหล่งภาพ (Program / Preview / Clean Feed / กราฟิกอย่างเดียว / แหล่งภาพรายตัว) · ความละเอียด · เฟรมเรต
+   · เสียง (Program / เสียงของแหล่งภาพ / ไม่มี) · พื้นหลังโปร่งใส · ปลายทาง: จอภายนอกเต็มจอ, NDI, OMT (แอปเดสก์ท็อป)
+   ส่ง NDI / OMT ตรงจากแอป ไม่ผ่าน Gateway และไม่ต้องเริ่มไลฟ์ */
+(function (WM) {
+  'use strict';
+
+  const COUNT = 8;
+  const SOURCES = [['program', 'Program'], ['preview', 'Preview'], ['clean', 'Clean Feed — Program ไม่มี Overlay / กราฟิก'], ['gfx', 'กราฟิกอย่างเดียว (Overlay / ตัวอักษร)'], ['input', 'แหล่งภาพ…']];
+  const RES = [['main', 'ตามเอาต์พุตหลัก'], ['1080', '1080p'], ['720', '720p']];
+  const AUDIO = [['program', 'เสียง Program'], ['source', 'เสียงของแหล่งภาพนั้น'], ['none', 'ไม่มีเสียง']];
+  // แหล่งที่มีพื้นหลังโปร่งใสได้
+  const GRAPHIC_TYPES = new Set(['title', 'timer', 'score', 'ticker', 'visualizer', 'chat', 'captions', 'widget', 'transparent']);
+
+  WM.createExtOut = function (S) {
+    const { desktop, esc } = S;
+    const native = !!(desktop && !desktop.mobile && desktop.outStart);
+    const rt = new Map();
+    let statusAt = 0, status = {};
+
+    const defaults = i => ({
+      id: `o${i + 1}`, on: false, auto: false, src: i === 0 ? 'program' : 'clean', input: '', res: 'main', half: false,
+      audio: 'program', alpha: false, display: false, monitor: '', ndi: false, ndiName: `WebMix Output ${i + 1}`, omt: false, omtName: `WebMix Output ${i + 1}`
+    });
+    function list() {
+      const cur = Array.isArray(S.settings.outputs) ? S.settings.outputs : [];
+      S.settings.outputs = Array.from({ length: COUNT }, (_, i) => ({ ...defaults(i), ...(cur[i] && typeof cur[i] === 'object' ? cur[i] : {}), id: `o${i + 1}` }));
+      return S.settings.outputs;
+    }
+    const R = o => { let r = rt.get(o.id); if (!r) { r = { canvas: null, ctx: null, buf: null, busy: false, key: '', win: null, proc: null, sink: null, tapNode: null, err: '', sent: 0, fps: 0, fpsN: 0, fpsAt: 0 }; rt.set(o.id, r); } return r; };
+    const canAlpha = o => o.src === 'gfx' || (o.src === 'input' && GRAPHIC_TYPES.has(S.byId(o.input)?.type));
+    const wantsNet = o => native && (o.ndi || o.omt);
+    const active = o => o.on && (o.display || wantsNet(o));
+    function sizeOf(o) {
+      const { W, H } = S.size();
+      if (o.res === 'main') return { w: W & ~1, h: H & ~1 };
+      const p = o.res === '1080' ? 1080 : 720, land = W >= H;
+      return land ? { w: Math.round(p * 16 / 9) & ~1, h: p } : { w: p, h: Math.round(p * 16 / 9) & ~1 };
+    }
+    const label = o => {
+      const src = o.src === 'input' ? (S.byId(o.input)?.name || 'แหล่งภาพ (ยังไม่เลือก)') : SOURCES.find(s => s[0] === o.src)[1].split(' — ')[0];
+      const t = [o.display && 'จอ', wantsNet(o) && o.ndi && 'NDI', wantsNet(o) && o.omt && 'OMT'].filter(Boolean).join(' + ');
+      return `${src}${t ? ' → ' + t : ''}`;
+    };
+
+    /* ---- แปลงภาพด้วย GPU: UYVY 4:2:2 (BT.709 ช่วงจำกัด) หรือ BGRA (มีช่องโปร่งใส) ---- */
+    const pk = { gl: null, uyvy: null, bgra: null, tex: null };
+    function packer() {
+      if (pk.gl) return pk.gl;
+      const c = document.createElement('canvas');
+      const gl = c.getContext('webgl2', { antialias: false, depth: false, stencil: false, alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: false });
+      if (!gl) return null;
+      const sh = (type, src) => { const x = gl.createShader(type); gl.shaderSource(x, src); gl.compileShader(x); return x; };
+      const VS = '#version 300 es\nvoid main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.0-1.0,0.0,1.0);}';
+      const prog = fs => { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); return gl.getProgramParameter(p, gl.LINK_STATUS) ? p : null; };
+      pk.uyvy = prog(`#version 300 es
+precision highp float;uniform sampler2D s;out vec4 o;
+void main(){ivec2 q=ivec2(gl_FragCoord.xy);vec3 a=texelFetch(s,ivec2(q.x*2,q.y),0).rgb,b=texelFetch(s,ivec2(q.x*2+1,q.y),0).rgb,c=(a+b)*0.5;
+const vec3 Y=vec3(0.1826,0.6142,0.0620);
+o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(c,vec3(0.4392,-0.3989,-0.0403)),0.06275+dot(b,Y));}`);
+      pk.bgra = prog(`#version 300 es
+precision highp float;uniform sampler2D s;out vec4 o;
+void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
+      if (!pk.uyvy || !pk.bgra) return null;
+      pk.tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, pk.tex);
+      for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      pk.gl = gl;
+      return gl;
+    }
+    // คืนจำนวนไบต์ที่เขียนลง buf (หรือ 0 ถ้าแปลงไม่ได้)
+    function pack(src, w, h, bgra, r) {
+      const gl = packer();
+      if (!gl) return 0;
+      const ow = bgra ? w : w >> 1, n = ow * h * 4;
+      if (!r.buf || r.buf.length !== n) r.buf = new Uint8Array(n);
+      if (gl.canvas.width !== ow || gl.canvas.height !== h) { gl.canvas.width = ow; gl.canvas.height = h; }
+      gl.useProgram(bgra ? pk.bgra : pk.uyvy);
+      gl.bindTexture(gl.TEXTURE_2D, pk.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+      gl.viewport(0, 0, ow, h);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.readPixels(0, 0, ow, h, gl.RGBA, gl.UNSIGNED_BYTE, r.buf);
+      return n;
+    }
+
+    /* ---- วาดภาพของเอาต์พุต ---- */
+    function draw(o, r, w, h) {
+      if (!r.canvas) { r.canvas = document.createElement('canvas'); r.ctx = r.canvas.getContext('2d', { alpha: true }); }
+      const c = r.canvas, ctx = r.ctx;
+      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      const alpha = o.alpha && canAlpha(o);
+      ctx.save();
+      try {
+        switch (o.src) {
+          case 'program': ctx.drawImage(S.pgmCanvas, 0, 0, w, h); break;
+          case 'preview': S.drawSource(ctx, S.byId(S.state.previewId), w, h); S.drawOverlayChannels(ctx, w, h, true); S.drawOverlays(ctx, w, h); break;
+          case 'clean': S.drawProgramBase(ctx, w, h); break;
+          case 'gfx':
+            ctx.clearRect(0, 0, w, h);
+            if (!alpha) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h); }
+            S.drawOverlayChannels(ctx, w, h, false); S.drawOverlays(ctx, w, h);
+            break;
+          case 'input': {
+            const inp = S.byId(o.input);
+            if (alpha && inp && GRAPHIC_TYPES.has(inp.type)) { ctx.clearRect(0, 0, w, h); if (inp.type !== 'transparent') S.drawGraphic(ctx, inp, w, h); }
+            else S.drawSource(ctx, inp || null, w, h);
+            break;
+          }
+        }
+      } catch (e) { /* แหล่งภาพยังไม่พร้อม — ใช้ภาพเดิม */ }
+      ctx.restore();
+      return c;
+    }
+
+    /* ---- เสียง ---- */
+    function audioNode(o) {
+      if (o.audio === 'none') return null;
+      if (o.audio === 'source' && o.src === 'input') { const ch = S.audio.channels.find(c => c.inputId === o.input); return ch ? ch.fader : null; }
+      return S.audio.post || null;
+    }
+    function tap(o, r) {
+      const want = o.on && wantsNet(o) ? (S.audio.ensure(), audioNode(o)) : null;
+      if (r.tapNode === want) return;
+      if (r.proc) { try { r.tapNode.disconnect(r.proc); } catch (e) { /* ถูกตัดแล้ว */ } r.proc.disconnect(); r.sink.disconnect(); r.proc.onaudioprocess = null; r.proc = r.sink = null; }
+      r.tapNode = want;
+      if (!want || !S.audio.ctx) return;
+      const ctx = S.audio.ctx;
+      r.proc = ctx.createScriptProcessor(1024, 2, 2);
+      r.sink = ctx.createGain(); r.sink.gain.value = 0;
+      want.connect(r.proc); r.proc.connect(r.sink); r.sink.connect(ctx.destination);
+      r.proc.onaudioprocess = e => {
+        if (!r.key) return;
+        const ib = e.inputBuffer, n = ib.length, L = ib.getChannelData(0), Rr = ib.numberOfChannels > 1 ? ib.getChannelData(1) : L;
+        const out = new Float32Array(n * 2);
+        for (let i = 0; i < n; i++) { out[2 * i] = L[i]; out[2 * i + 1] = Rr[i]; }
+        desktop.outAudio(o.id, out, ctx.sampleRate).catch(() => {});
+      };
+    }
+
+    /* ---- เริ่ม / หยุด ปลายทาง ---- */
+    async function apply(o) {
+      const r = R(o);
+      // NDI / OMT
+      const key = o.on && wantsNet(o) ? `${o.ndi ? o.ndiName : ''}|${o.omt ? o.omtName : ''}|${S.fps()}` : '';
+      if (key !== r.key) {
+        r.key = '';
+        r.err = '';
+        try {
+          if (key) { await desktop.outStart(o.id, o.ndi ? o.ndiName.trim() || `WebMix ${o.id}` : null, o.omt ? o.omtName.trim() || `WebMix ${o.id}` : null, S.fps()); r.key = key; }
+          else if (native) await desktop.outStop(o.id);
+        } catch (e) { r.err = String(e && e.message || e); S.toast(`Output ${o.id.slice(1)}: ${r.err}`, 'error', 7000); }
+      }
+      tap(o, r);
+      // จอภายนอก
+      const wantWin = o.on && o.display;
+      if (wantWin && !(r.win && !r.win.closed)) {
+        if (o.monitor) { try { localStorage.setItem(`webmix:output-monitor:${o.id}`, JSON.stringify({ name: o.monitor })); } catch (e) { /* ไม่มีที่เก็บ */ } }
+        const { w, h } = sizeOf(o);
+        draw(o, r, w, h);
+        r.win = S.openWindow({ canvas: r.canvas, title: `WebMix — Output ${o.id.slice(1)}`, winName: `webmix-output-${o.id}`, monKey: `webmix:output-monitor:${o.id}` }) || null;
+      } else if (!wantWin && r.win) { try { r.win.close(); } catch (e) { /* ปิดไปแล้ว */ } r.win = null; }
+      S.save();
+      S.onChange();
+    }
+    function applyAll() { for (const o of list()) apply(o); }
+
+    /* ---- ทุกเฟรมที่วาด ---- */
+    function tick(now, frameNo) {
+      for (const o of S.settings.outputs || []) {
+        if (!active(o)) continue;
+        const r = R(o);
+        if (o.display && r.win && r.win.closed) { r.win = null; o.display = false; S.save(); apply(o); continue; }
+        if (o.half && frameNo % 2) continue;
+        const { w, h } = sizeOf(o);
+        const c = draw(o, r, w, h);
+        if (!r.fpsAt) r.fpsAt = now;
+        r.fpsN++;
+        if (now - r.fpsAt >= 1000) { r.fps = r.fpsN * 1000 / (now - r.fpsAt || 1000); r.fpsN = 0; r.fpsAt = now; }
+        if (!r.key || r.busy) continue;
+        const bgra = o.alpha && canAlpha(o);
+        let n;
+        try { n = pack(c, w, h, bgra, r); } catch (e) { n = 0; }
+        if (!n) continue;
+        r.busy = true;
+        desktop.outFrame(o.id, r.buf, w, h, bgra ? 'bgra-alpha' : 'uyvy').then(() => { r.sent++; }, () => {}).finally(() => { r.busy = false; });
+      }
+      if (native && now - statusAt > 2000 && (S.settings.outputs || []).some(o => o.on && wantsNet(o))) {
+        statusAt = now;
+        desktop.outStatus().then(s => { status = s || {}; S.onChange(); }, () => {});
+      }
+    }
+
+    function statusText(o) {
+      if (!o.on) return 'ปิดอยู่';
+      if (!active(o)) return 'ยังไม่ได้เลือกปลายทาง';
+      const r = R(o), st = status[o.id] || {}, parts = [];
+      if (r.err) return `⚠ ${r.err}`;
+      if (wantsNet(o) && o.ndi) parts.push(`NDI ${st.ndi > 0 ? `ผู้รับ ${st.ndi} เครื่อง` : 'ยังไม่มีเครื่องรับ'}`);
+      if (wantsNet(o) && o.omt) parts.push(`OMT ${st.omt > 0 ? `ผู้รับ ${st.omt} เครื่อง` : 'ยังไม่มีเครื่องรับ'}`);
+      if (o.display) parts.push(r.win && !r.win.closed ? 'จอเปิดอยู่' : 'จอ: รอเปิดหน้าต่าง');
+      const { w, h } = sizeOf(o);
+      parts.push(`${w}×${h} · ${Math.round(r.fps || 0)} fps`);
+      return parts.join(' · ');
+    }
+    const summary = () => {
+      const on = (S.settings.outputs || []).filter(active);
+      const rx = on.reduce((a, o) => a + Math.max(0, (status[o.id] || {}).ndi || 0) + Math.max(0, (status[o.id] || {}).omt || 0), 0);
+      return { count: on.length, text: on.length ? `${on.length} ช่องทำงาน${rx ? ` · ผู้รับ ${rx}` : ''}` : '' };
+    };
+
+    /* ---- หน้าตั้งค่า ---- */
+    function paneHtml() {
+      const outs = list();
+      const opts = (arr, v) => arr.map(([k, n]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${esc(n)}</option>`).join('');
+      const inputs = S.inputs();
+      return `<div class="modal-pane" data-mpane="outputs">
+        <p class="modal-text">ส่งภาพแต่ละแบบออกไปจอภายนอก, NDI หรือ OMT ได้พร้อมกันสูงสุด ${COUNT} ช่อง — ทำงานทันทีโดยไม่ต้องเริ่มไลฟ์${native ? '' : ' · <b>NDI / OMT ใช้ได้ในแอปเดสก์ท็อป</b>'}</p>
+        <p class="note">ทุกช่องที่เปิดใช้กำลังเครื่องเพิ่ม (ดูช่อง “เครื่อง” ในแถบสถานะ) · ช่องที่เลือกแหล่งเดียวกันหลายปลายทางคิดแรงเครื่องครั้งเดียว</p>
+        ${outs.map((o, i) => `<details class="eo-card" data-o="${i}" ${o.on ? 'open' : ''}>
+          <summary><label class="eo-on" title="เปิด / ปิด"><input type="checkbox" data-f="on" ${o.on ? 'checked' : ''}></label><b>Output ${i + 1}</b> <span class="eo-label">${esc(label(o))}</span> <span class="eo-st">${esc(statusText(o))}</span></summary>
+          <div class="field-row">
+            <label class="field"><span>แหล่งภาพ</span><select class="select" data-f="src">${opts(SOURCES, o.src)}</select></label>
+            <label class="field" ${o.src === 'input' ? '' : 'hidden'} data-show="input"><span>แหล่ง</span><select class="select" data-f="input"><option value="">— เลือก —</option>${inputs.map(x => `<option value="${esc(x.id)}" ${o.input === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+          </div>
+          <div class="field-row">
+            <label class="field"><span>ความละเอียด</span><select class="select" data-f="res">${opts(RES, o.res)}</select></label>
+            <label class="field"><span>เฟรมเรต</span><select class="select" data-f="half"><option value="0" ${o.half ? '' : 'selected'}>ตามเอาต์พุตหลัก</option><option value="1" ${o.half ? 'selected' : ''}>ครึ่งหนึ่ง (จอมอนิเตอร์)</option></select></label>
+            <label class="field"><span>เสียง (NDI / OMT)</span><select class="select" data-f="audio">${opts(AUDIO, o.audio)}</select></label>
+          </div>
+          <label class="check" ${canAlpha(o) ? '' : 'hidden'} data-show="alpha"><input type="checkbox" data-f="alpha" ${o.alpha ? 'checked' : ''}> พื้นหลังโปร่งใส (alpha) — ส่ง NDI / OMT แบบ BGRA ให้ระบบอื่นนำไปซ้อนได้</label>
+          <div class="eo-targets">
+            <label class="check"><input type="checkbox" data-f="display" ${o.display ? 'checked' : ''} ${desktop && desktop.mobile ? 'disabled' : ''}> จอภายนอก (เต็มจอ)</label>
+            ${native ? `<select class="select eo-mon" data-f="monitor"><option value="">เลือกจอในหน้าต่าง</option>${o.monitor ? `<option value="${esc(o.monitor)}" selected>${esc(o.monitor)}</option>` : ''}</select>` : '<span></span>'}
+            <label class="check"><input type="checkbox" data-f="ndi" ${o.ndi ? 'checked' : ''} ${native ? '' : 'disabled'}> NDI</label><input class="input eo-name" data-f="ndiName" value="${esc(o.ndiName)}" ${native ? '' : 'disabled'} aria-label="ชื่อ NDI">
+            <label class="check"><input type="checkbox" data-f="omt" ${o.omt ? 'checked' : ''} ${native ? '' : 'disabled'}> OMT</label><input class="input eo-name" data-f="omtName" value="${esc(o.omtName)}" ${native ? '' : 'disabled'} aria-label="ชื่อ OMT">
+          </div>
+          <label class="check"><input type="checkbox" data-f="auto" ${o.auto ? 'checked' : ''}> เริ่มเองเมื่อเปิดแอป</label>
+        </details>`).join('')}
+      </div>`;
+    }
+    function bindPane(modal) {
+      const pane = modal.querySelector('[data-mpane=outputs]');
+      if (!pane) return;
+      const outs = list();
+      const refresh = () => {
+        for (const card of pane.querySelectorAll('.eo-card')) {
+          const o = outs[+card.dataset.o];
+          card.querySelector('.eo-label').textContent = label(o);
+          card.querySelector('.eo-st').textContent = statusText(o);
+          card.querySelector('[data-show=input]').hidden = o.src !== 'input';
+          card.querySelector('[data-show=alpha]').hidden = !canAlpha(o);
+        }
+      };
+      pane.addEventListener('click', e => { if (e.target.closest('.eo-on')) e.stopPropagation(); });
+      const onField = e => {
+        const el = e.target.closest('[data-f]'), card = e.target.closest('.eo-card');
+        if (!el || !card) return;
+        const o = outs[+card.dataset.o], f = el.dataset.f;
+        o[f] = el.type === 'checkbox' ? el.checked : f === 'half' ? el.value === '1' : el.value;
+        if ((f === 'display' || f === 'ndi' || f === 'omt') && o[f] && !o.on) { o.on = true; card.querySelector('[data-f=on]').checked = true; }
+        if (f === 'monitor') { try { localStorage.setItem(`webmix:output-monitor:${o.id}`, JSON.stringify({ name: o.monitor })); } catch (x) { /* ไม่มีที่เก็บ */ } }
+        S.save();
+        if (e.type === 'change') apply(o);
+        refresh();
+      };
+      pane.addEventListener('change', onField);
+      pane.addEventListener('input', e => { if (e.target.matches('.eo-name')) { const o = outs[+e.target.closest('.eo-card').dataset.o]; o[e.target.dataset.f] = e.target.value; S.save(); } });
+      if (native && desktop.monitors) {
+        desktop.monitors().then(ms => {
+          for (const sel of pane.querySelectorAll('.eo-mon')) {
+            const v = sel.value;
+            sel.innerHTML = '<option value="">เลือกจอในหน้าต่าง</option>' + ms.map(m => `<option value="${esc(m.name)}" ${m.name === v ? 'selected' : ''}>จอ ${m.index + 1}${m.primary ? ' (หลัก)' : ''} · ${Math.round(m.width / (m.scale || 1))}×${Math.round(m.height / (m.scale || 1))}${m.name ? ' · ' + esc(m.name) : ''}</option>`).join('');
+          }
+        }, () => {});
+      }
+      const t = setInterval(() => { if (!document.body.contains(pane)) { clearInterval(t); return; } refresh(); }, 1000);
+    }
+
+    // เปิดแอป: ช่องที่ตั้ง “เริ่มเอง” ทำงานต่อ · ช่องอื่นปิด
+    function init() {
+      for (const o of list()) if (!o.auto) o.on = false;
+      S.save();
+      applyAll();
+    }
+
+    return { list, init, apply, applyAll, tick, paneHtml, bindPane, summary, statusText, sizeOf, rt, COUNT };
+  };
+})(window.WebMix = window.WebMix || {});

@@ -8,6 +8,7 @@
 //! - Android: ffmpeg ที่คอมไพล์มากับแอป (libffmpeg.so) + ตัวเข้ารหัสฮาร์ดแวร์ของเครื่อง, บันทึกลง Movies/WebMix
 
 mod convert;
+mod outputs;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -421,13 +422,15 @@ fn disk_free(app: AppHandle, dir: Option<String>) -> Option<serde_json::Value> {
 }
 
 /// ส่งภาพ Program ตรงเข้า NDI / OMT (ไม่ผ่าน H.264) — เปิดก่อนเริ่มปลายทาง ปิดเมื่อหยุดไลฟ์
-#[tauri::command]
+// async = ไม่ทำบนเธรดหลักของหน้าต่าง
+#[tauri::command(async)]
 fn program_feed(on: bool) {
     webmix_gateway::feed::set_enabled(on);
 }
 
 /// ภาพ Program หนึ่งเฟรม: UYVY ดิบ · ส่วนหัว x-w / x-h
-#[tauri::command]
+// async = ไม่ทำบนเธรดหลักของหน้าต่าง
+#[tauri::command(async)]
 fn program_frame(request: Request<'_>) -> Result<bool, String> {
     let w: u32 = header(&request, "x-w")?.parse().map_err(|_| "bad width")?;
     let h: u32 = header(&request, "x-h")?.parse().map_err(|_| "bad height")?;
@@ -436,18 +439,27 @@ fn program_frame(request: Request<'_>) -> Result<bool, String> {
 }
 
 /// เสียง Program: f32 สเตอริโอสลับช่อง (little-endian) · ส่วนหัว x-rate
-#[tauri::command]
+// async = ไม่ทำบนเธรดหลักของหน้าต่าง
+#[tauri::command(async)]
 fn program_audio(request: Request<'_>) -> Result<(), String> {
-    let rate: u32 = header(&request, "x-rate")?.parse().map_err(|_| "bad rate")?;
+    let rate: u32 = header(&request, "x-rate")?
+        .parse()
+        .map_err(|_| "bad rate")?;
     let data = body_bytes(&request)?;
-    let samples: Vec<f32> = data.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    let samples: Vec<f32> = data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
     webmix_gateway::feed::push_audio(samples, rate);
     Ok(())
 }
 
 /// การใช้เครื่อง: CPU ทั้งเครื่อง (%), CPU ของแอป+ลูก (ffmpeg, WebView ที่เป็นลูก) เทียบทั้งเครื่อง (%), หน่วยความจำ
 /// เรียกซ้ำทุก ~2 วินาที — ค่า CPU คิดจากช่วงระหว่างสองครั้ง (ครั้งแรกเป็น 0)
-#[tauri::command]
+// async = ไม่ทำบนเธรดหลักของหน้าต่าง
+#[tauri::command(async)]
 fn sys_usage() -> serde_json::Value {
     use sysinfo::{Pid, ProcessesToUpdate, System};
     static SYS: std::sync::Mutex<Option<System>> = std::sync::Mutex::new(None);
@@ -601,7 +613,7 @@ fn header<'a>(req: &'a Request<'_>, key: &str) -> Result<&'a str, String> {
 }
 
 /// ข้อมูลไฟล์จากหน้าเว็บ: เดสก์ท็อปส่งเป็น binary ตรง ๆ · Android ส่งผ่าน JSON (อาร์เรย์ตัวเลข หรือ {"0":..,"1":..})
-fn body_bytes<'a>(req: &'a Request<'_>) -> Result<std::borrow::Cow<'a, [u8]>, String> {
+pub(crate) fn body_bytes<'a>(req: &'a Request<'_>) -> Result<std::borrow::Cow<'a, [u8]>, String> {
     use serde_json::Value;
     let byte = |v: &Value| {
         v.as_u64()
@@ -1117,7 +1129,7 @@ fn monitors(app: AppHandle) -> Vec<MonitorInfo> {
                 x: m.position().x,
                 y: m.position().y,
                 scale: m.scale_factor(),
-                primary: primary.map_or(false, |(p, sz)| p == *m.position() && sz == *m.size()),
+                primary: primary.is_some_and(|(p, sz)| p == *m.position() && sz == *m.size()),
             })
             .collect()
     }
@@ -1135,7 +1147,7 @@ fn popup_by_title(app: &AppHandle, title: &str) -> Option<tauri::WebviewWindow> 
         .into_iter()
         .filter(|(label, _)| label.starts_with("popup-"))
         .map(|(_, w)| w)
-        .find(|w| w.title().map_or(false, |t| t == title))
+        .find(|w| w.title().is_ok_and(|t| t == title))
 }
 
 /// เต็มจอ / ออกจากเต็มจอ ให้หน้าต่างที่ชื่อ `title` (เช่น Program Output) — ระบุจอ = ย้ายไปจอนั้นก่อนแล้วเต็มจอ
@@ -1219,6 +1231,11 @@ pub fn run() {
             disk_free,
             sys_usage,
             program_feed,
+            outputs::out_start,
+            outputs::out_stop,
+            outputs::out_frame,
+            outputs::out_audio,
+            outputs::out_status,
             program_frame,
             program_audio,
             convert::media_convert,

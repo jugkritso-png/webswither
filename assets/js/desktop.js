@@ -67,6 +67,13 @@
     programFrame: (uyvy, w, h) => invoke('program_frame', uyvy, { headers: { 'x-w': String(w), 'x-h': String(h) } }),
     programAudio: (f32, rate) => invoke('program_audio', new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength), { headers: { 'x-rate': String(rate) } }),
 
+    // เอาต์พุตภายนอก (หลายช่อง): เปิดผู้ส่ง NDI / OMT ต่อช่อง · ภาพ uyvy | bgra | bgra-alpha · เสียง f32 สเตอริโอสลับช่อง
+    outStart: (id, ndi, omt, fps) => invoke('out_start', { id, ndi: ndi || null, omt: omt || null, fps: +fps || 30 }),
+    outStop: id => invoke('out_stop', { id }),
+    outFrame: (id, buf, w, h, fmt) => invoke('out_frame', buf, { headers: { 'x-id': id, 'x-w': String(w), 'x-h': String(h), 'x-fmt': fmt } }),
+    outAudio: (id, f32, rate) => invoke('out_audio', new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength), { headers: { 'x-id': id, 'x-rate': String(rate) } }),
+    outStatus: () => invoke('out_status').catch(() => ({})),
+
     // แปลงวิดีโอให้เล็กลง (เช่น 4K → 1080p) ด้วย ffmpeg ของแอป + ชิปของเครื่อง → { done: Promise<File>, cancel() }
     // onProgress({ stage: 'copy' | 'convert' | 'read', pct }) · ไฟล์ชั่วคราวถูกลบเมื่อเสร็จ/ล้มเหลว
     convertVideo(file, height, onProgress = () => {}) {
