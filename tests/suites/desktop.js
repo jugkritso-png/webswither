@@ -248,12 +248,12 @@ const MOCK = () => {
   ok('feed stops when no NDI / OMT output is running', feed.stopped && feed.on === false, JSON.stringify(feed));
 
   // ---- แปลงวิดีโอที่ใหญ่กว่าเอาต์พุต ----
-  const mk = (name, size) => { spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=s=${size}:r=30`, '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', S + '/' + name]); return fs.readFileSync(S + '/' + name).toString('base64'); };
-  const big = mk('conv-big.mp4', '1920x1080'), small = mk('conv-small.mp4', '1280x720');
+  const mk = (name, size) => { spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=s=${size}:r=30`, '-t', '1', '-c:v', 'libvpx', '-b:v', '1M', S + '/' + name]); return fs.readFileSync(S + '/' + name).toString('base64'); };
+  const big = mk('conv-big.webm', '1920x1080'), small = mk('conv-small.webm', '1280x720');
   await p.evaluate(([bg, sm]) => {
     const bin = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
     window.__convOut = bin(sm);
-    window.webmix.addVideoFiles([new File([bin(bg)], 'Concert 4K.mp4', { type: 'video/mp4' })]);
+    window.webmix.addVideoFiles([new File([bin(bg)], 'Concert 4K.webm', { type: 'video/webm' })]);
   }, [big, small]);
   await p.waitForTimeout(1500);
   ok('adding a video bigger than the output offers conversion', /แปลงเป็น 720p/.test(await p.textContent('#toasts')), await p.textContent('#toasts'));
@@ -261,7 +261,7 @@ const MOCK = () => {
   await p.waitForTimeout(1500);
   const conv = await p.evaluate(() => { const i = window.webmix.inputs.find(x => x.name === 'Concert 4K'); return { h: window.__conv && window.__conv.height, srcBytes: window.__conv && window.__conv.src && window.__conv.src.data.length, w: i.el.videoWidth, vh: i.el.videoHeight, file: i.fileName, removed: window.__removed || [], status: i.status, convert: !!i.convert }; });
   ok('source copied to the app temp folder, converted to 720p and swapped in', conv.h === 720 && conv.srcBytes > 1000 && conv.w === 1280 && conv.vh === 720 && conv.file === 'Concert 4K-720p.mp4' && conv.status === 'live' && !conv.convert, JSON.stringify(conv));
-  ok('temp files removed', conv.removed.includes('/tmp/webmix-conv.mp4') && conv.removed.some(x => /webmix-src-.*\.mp4$/.test(x)), JSON.stringify(conv.removed));
+  ok('temp files removed', conv.removed.includes('/tmp/webmix-conv.mp4') && conv.removed.some(x => /webmix-src-.*\.webm$/.test(x)), JSON.stringify(conv.removed));
   ok('no page errors', errs.length === 0, JSON.stringify(errs));
   console.log(results.join('\n')); await b.close();
 })().catch(e => { console.log(results.join('\n')); console.error('CRASH', e.message); process.exit(1); });
