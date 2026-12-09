@@ -7,6 +7,7 @@
 //! - หน้าต่าง Program Output / Multiview เปิดเป็นหน้าต่างจริงของแอป (window.open) — เฉพาะเดสก์ท็อป
 //! - Android: ffmpeg ที่คอมไพล์มากับแอป (libffmpeg.so) + ตัวเข้ารหัสฮาร์ดแวร์ของเครื่อง, บันทึกลง Movies/WebMix
 
+mod convert;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -18,7 +19,7 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{Mutex, OnceCell};
 
 #[derive(Default)]
-struct AppState {
+pub(crate) struct AppState {
     gateway: OnceCell<Result<webmix_gateway::Handle, String>>,
     ffmpeg: OnceCell<Result<(String, String), String>>,
     recordings: Mutex<HashMap<u32, Recording>>,
@@ -88,14 +89,18 @@ fn selftest_value() -> Option<String> {
     }
     #[cfg(not(target_os = "android"))]
     {
-        std::env::var("WEBMIX_SELFTEST").ok().filter(|v| !v.is_empty())
+        std::env::var("WEBMIX_SELFTEST")
+            .ok()
+            .filter(|v| !v.is_empty())
     }
 }
 
 /// โฟลเดอร์ชั่วคราวที่แอปเขียนได้ (Android: cache ของแอป — /data/local/tmp เขียนไม่ได้)
-fn scratch_dir(app: &AppHandle) -> PathBuf {
+pub(crate) fn scratch_dir(app: &AppHandle) -> PathBuf {
     if cfg!(target_os = "android") {
-        app.path().app_cache_dir().unwrap_or_else(|_| std::env::temp_dir())
+        app.path()
+            .app_cache_dir()
+            .unwrap_or_else(|_| std::env::temp_dir())
     } else {
         std::env::temp_dir()
     }
@@ -110,7 +115,11 @@ fn random_token() -> String {
 /// หา ffmpeg: ตัวแปร WEBMIX_FFMPEG → ไฟล์ที่วางคู่กับแอป → ตำแหน่งที่ติดตั้งบ่อย → PATH
 /// (แอปที่เปิดจาก Finder บน macOS ไม่ได้ PATH ของ shell มา จึงต้องหาเองใน /opt/homebrew และ /usr/local)
 fn ffmpeg_candidates(app: &AppHandle) -> Vec<String> {
-    let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
+    let exe = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
     let mut list = Vec::new();
     // Android: ffmpeg มากับแอปในชื่อ libffmpeg.so (โฟลเดอร์ native library เป็นที่เดียวที่แอปรันโปรแกรมได้)
     #[cfg(target_os = "android")]
@@ -124,18 +133,42 @@ fn ffmpeg_candidates(app: &AppHandle) -> Vec<String> {
         list.push(dir.join(exe).to_string_lossy().into());
         list.push(dir.join("ffmpeg").join(exe).to_string_lossy().into());
     }
-    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+    {
         list.push(dir.join(exe).to_string_lossy().into());
     }
     if cfg!(target_os = "macos") {
-        list.extend(["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/opt/local/bin/ffmpeg"].map(String::from));
+        list.extend(
+            [
+                "/opt/homebrew/bin/ffmpeg",
+                "/usr/local/bin/ffmpeg",
+                "/opt/local/bin/ffmpeg",
+            ]
+            .map(String::from),
+        );
     } else if cfg!(windows) {
         if let Ok(local) = std::env::var("LOCALAPPDATA") {
             list.push(format!("{local}\\Microsoft\\WinGet\\Links\\ffmpeg.exe"));
         }
-        list.extend([r"C:\ffmpeg\bin\ffmpeg.exe", r"C:\Program Files\ffmpeg\bin\ffmpeg.exe", r"C:\ProgramData\chocolatey\bin\ffmpeg.exe"].map(String::from));
+        list.extend(
+            [
+                r"C:\ffmpeg\bin\ffmpeg.exe",
+                r"C:\Program Files\ffmpeg\bin\ffmpeg.exe",
+                r"C:\ProgramData\chocolatey\bin\ffmpeg.exe",
+            ]
+            .map(String::from),
+        );
     } else {
-        list.extend(["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/snap/bin/ffmpeg"].map(String::from));
+        list.extend(
+            [
+                "/usr/bin/ffmpeg",
+                "/usr/local/bin/ffmpeg",
+                "/snap/bin/ffmpeg",
+            ]
+            .map(String::from),
+        );
     }
     list.push("ffmpeg".into());
     list
@@ -151,11 +184,25 @@ async fn find_ffmpeg(app: &AppHandle) -> Result<(String, String), String> {
         if let Some((version, _)) = webmix_gateway::probe_ffmpeg(&cand).await {
             return Ok((cand, version));
         }
-        let reason = match tokio::process::Command::new(&cand).arg("-version").output().await {
+        let reason = match tokio::process::Command::new(&cand)
+            .arg("-version")
+            .output()
+            .await
+        {
             Err(e) => format!("เรียกไม่ได้: {e}"),
             Ok(o) => {
                 let err = String::from_utf8_lossy(&o.stderr);
-                format!("exit {:?}: {}", o.status.code(), err.chars().rev().take(200).collect::<String>().chars().rev().collect::<String>())
+                format!(
+                    "exit {:?}: {}",
+                    o.status.code(),
+                    err.chars()
+                        .rev()
+                        .take(200)
+                        .collect::<String>()
+                        .chars()
+                        .rev()
+                        .collect::<String>()
+                )
             }
         };
         why.push(format!("{cand} — {reason}"));
@@ -164,13 +211,25 @@ async fn find_ffmpeg(app: &AppHandle) -> Result<(String, String), String> {
     match android::native_lib_dir() {
         Some(dir) => {
             let files: Vec<String> = std::fs::read_dir(&dir)
-                .map(|r| r.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+                .map(|r| {
+                    r.filter_map(|e| e.ok())
+                        .map(|e| e.file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
                 .unwrap_or_default();
-            why.push(format!("native lib dir {}: {}", dir.display(), files.join(", ")));
+            why.push(format!(
+                "native lib dir {}: {}",
+                dir.display(),
+                files.join(", ")
+            ));
         }
         None => why.push("ไม่พบโฟลเดอร์ native library ใน /proc/self/maps".into()),
     }
-    Err(if why.is_empty() { "ไม่พบ ffmpeg".into() } else { why.join(" | ") })
+    Err(if why.is_empty() {
+        "ไม่พบ ffmpeg".into()
+    } else {
+        why.join(" | ")
+    })
 }
 
 fn default_rec_dir(app: &AppHandle) -> PathBuf {
@@ -194,18 +253,30 @@ async fn desktop_info(app: AppHandle, state: State<'_, AppState>) -> Result<Desk
     let gw = state
         .gateway
         .get_or_init(|| async {
-            let ffmpeg_path = ffmpeg.as_ref().map(|f| f.0.clone()).unwrap_or_else(|| "ffmpeg".into());
+            let ffmpeg_path = ffmpeg
+                .as_ref()
+                .map(|f| f.0.clone())
+                .unwrap_or_else(|| "ffmpeg".into());
             // ตัวเข้ารหัส: กำหนดเองด้วย WEBMIX_VIDEO_ENCODER หรือลองการ์ดจอ/ฮาร์ดแวร์ของเครื่อง (ไม่ได้ใช้ libx264)
             let video_encoder = match std::env::var("WEBMIX_VIDEO_ENCODER") {
                 Ok(v) if v != "auto" => v,
                 _ if ffmpeg.is_some() => {
-                    let (enc, note) = webmix_gateway::pick_encoder_report(&ffmpeg_path, webmix_gateway::hardware_encoders()).await;
+                    let (enc, note) = webmix_gateway::pick_encoder_report(
+                        &ffmpeg_path,
+                        webmix_gateway::hardware_encoders(),
+                    )
+                    .await;
                     let _ = ENCODER_NOTE.set(note);
                     enc
                 }
                 _ => "libx264".into(),
             };
-            let cfg = webmix_gateway::Config { token: random_token(), ffmpeg: ffmpeg_path, video_encoder, ..Default::default() };
+            let cfg = webmix_gateway::Config {
+                token: random_token(),
+                ffmpeg: ffmpeg_path,
+                video_encoder,
+                ..Default::default()
+            };
             webmix_gateway::start(cfg).await.map_err(|e| e.to_string())
         })
         .await;
@@ -213,7 +284,10 @@ async fn desktop_info(app: AppHandle, state: State<'_, AppState>) -> Result<Desk
         version: app.package_info().version.to_string(),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
-        gateway: gw.as_ref().ok().map(|h| GatewayInfo { url: h.url(), srt: h.srt_supported }),
+        gateway: gw.as_ref().ok().map(|h| GatewayInfo {
+            url: h.url(),
+            srt: h.srt_supported,
+        }),
         encoder: gw.as_ref().map(|h| h.encoder.clone()).unwrap_or_default(),
         encoder_note: ENCODER_NOTE.get().cloned().flatten(),
         gateway_error: gw.as_ref().err().cloned(),
@@ -222,7 +296,8 @@ async fn desktop_info(app: AppHandle, state: State<'_, AppState>) -> Result<Desk
         rec_dir: default_rec_dir(&app).to_string_lossy().into(),
         temp_dir: scratch_dir(&app).to_string_lossy().into(),
         selftest: selftest_value().is_some(),
-        selftest_stream: selftest_value().filter(|v| v.starts_with("rtmp://") || v.starts_with("srt://")),
+        selftest_stream: selftest_value()
+            .filter(|v| v.starts_with("rtmp://") || v.starts_with("srt://")),
         selftest_hold: selftest_hold(),
     })
 }
@@ -269,12 +344,23 @@ fn uri_decode(s: &str) -> String {
 /// ข้อมูลไฟล์มาเป็น binary · ส่วนหัว x-name = ชื่อที่เสนอ · x-dir = โฟลเดอร์ที่บันทึกครั้งก่อน (ถ้ามี)
 #[cfg(desktop)]
 #[tauri::command]
-async fn save_as(app: AppHandle, request: Request<'_>) -> Result<Option<serde_json::Value>, String> {
+async fn save_as(
+    app: AppHandle,
+    request: Request<'_>,
+) -> Result<Option<serde_json::Value>, String> {
     use tauri_plugin_dialog::DialogExt;
     let name = safe_name(&uri_decode(header(&request, "x-name")?))?;
-    let dir = request.headers().get("x-dir").and_then(|v| v.to_str().ok()).map(uri_decode).map(PathBuf::from).filter(|d| d.is_dir());
+    let dir = request
+        .headers()
+        .get("x-dir")
+        .and_then(|v| v.to_str().ok())
+        .map(uri_decode)
+        .map(PathBuf::from)
+        .filter(|d| d.is_dir());
     let data = body_bytes(&request)?.into_owned();
-    let start = dir.or_else(|| app.path().download_dir().ok()).filter(|d| d.is_dir());
+    let start = dir
+        .or_else(|| app.path().download_dir().ok())
+        .filter(|d| d.is_dir());
     let mut dlg = app.dialog().file().set_file_name(name);
     if let Some(d) = start {
         dlg = dlg.set_directory(d);
@@ -283,11 +369,20 @@ async fn save_as(app: AppHandle, request: Request<'_>) -> Result<Option<serde_js
     dlg.save_file(move |p| {
         let _ = tx.send(p);
     });
-    let Some(picked) = rx.await.ok().flatten() else { return Ok(None) };
+    let Some(picked) = rx.await.ok().flatten() else {
+        return Ok(None);
+    };
     let path = picked.into_path().map_err(|e| e.to_string())?;
-    tokio::fs::write(&path, &data).await.map_err(|e| format!("บันทึกไฟล์ไม่สำเร็จ: {e}"))?;
-    let parent = path.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(Some(serde_json::json!({ "path": path.to_string_lossy(), "dir": parent })))
+    tokio::fs::write(&path, &data)
+        .await
+        .map_err(|e| format!("บันทึกไฟล์ไม่สำเร็จ: {e}"))?;
+    let parent = path
+        .parent()
+        .map(|d| d.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(Some(
+        serde_json::json!({ "path": path.to_string_lossy(), "dir": parent }),
+    ))
 }
 
 #[cfg(mobile)]
@@ -301,13 +396,20 @@ fn safe_name(name: &str) -> Result<String, String> {
         && name.len() <= 200
         && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
         && !name.starts_with('.');
-    if ok { Ok(name.to_string()) } else { Err("ชื่อไฟล์ไม่ถูกต้อง".into()) }
+    if ok {
+        Ok(name.to_string())
+    } else {
+        Err("ชื่อไฟล์ไม่ถูกต้อง".into())
+    }
 }
 
 /// พื้นที่ว่างของดิสก์ที่บันทึก (ไบต์) — เตือนก่อนดิสก์เต็มระหว่างบันทึก
 #[tauri::command]
 fn disk_free(app: AppHandle, dir: Option<String>) -> Option<serde_json::Value> {
-    let mut path = dir.filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| default_rec_dir(&app));
+    let mut path = dir
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default_rec_dir(&app));
     // โฟลเดอร์ยังไม่ถูกสร้าง → ใช้โฟลเดอร์แม่ที่มีอยู่จริง (อยู่บนดิสก์เดียวกัน)
     while !path.exists() {
         if !path.pop() {
@@ -356,7 +458,11 @@ fn sys_usage() -> serde_json::Value {
         }
         app_cpu += p.cpu_usage();
         app_mem += p.memory();
-        if p.name().to_string_lossy().to_lowercase().starts_with("ffmpeg") {
+        if p.name()
+            .to_string_lossy()
+            .to_lowercase()
+            .starts_with("ffmpeg")
+        {
             ff_cpu += p.cpu_usage();
             ff_n += 1;
         }
@@ -390,9 +496,18 @@ fn space_of(path: &std::path::Path) -> Option<(u64, u64)> {
     use std::os::windows::ffi::OsStrExt;
     #[link(name = "kernel32")]
     extern "system" {
-        fn GetDiskFreeSpaceExW(dir: *const u16, avail: *mut u64, total: *mut u64, free: *mut u64) -> i32;
+        fn GetDiskFreeSpaceExW(
+            dir: *const u16,
+            avail: *mut u64,
+            total: *mut u64,
+            free: *mut u64,
+        ) -> i32;
     }
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
     let (mut avail, mut total, mut free) = (0u64, 0u64, 0u64);
     if unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) } == 0 {
         return None;
@@ -402,11 +517,21 @@ fn space_of(path: &std::path::Path) -> Option<(u64, u64)> {
 
 /// เริ่มไฟล์บันทึกใหม่ในโฟลเดอร์ (ค่าเริ่มต้น: วิดีโอ/WebMix) — คืนเลขอ้างอิงของไฟล์
 #[tauri::command]
-async fn rec_open(app: AppHandle, state: State<'_, AppState>, name: String, dir: Option<String>) -> Result<serde_json::Value, String> {
+async fn rec_open(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    dir: Option<String>,
+) -> Result<serde_json::Value, String> {
     let name = safe_name(&name)?;
-    let dir = dir.filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| default_rec_dir(&app));
+    let dir = dir
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| default_rec_dir(&app));
     let opened = match tokio::fs::create_dir_all(&dir).await {
-        Ok(()) => tokio::fs::File::create(dir.join(&name)).await.map(|f| (f, dir.clone())),
+        Ok(()) => tokio::fs::File::create(dir.join(&name))
+            .await
+            .map(|f| (f, dir.clone())),
         Err(e) => Err(e),
     };
     // Android รุ่นที่ไม่ให้เขียนโฟลเดอร์ Movies ตรง ๆ → ใช้ Movies ของแอปเอง (Android/data/<แอป>/files/Movies)
@@ -414,29 +539,58 @@ async fn rec_open(app: AppHandle, state: State<'_, AppState>, name: String, dir:
     let opened = match opened {
         Ok(v) => Ok(v),
         Err(_) => {
-            let alt = app.path().video_dir().map_err(|e| e.to_string())?.join("WebMix");
-            tokio::fs::create_dir_all(&alt).await.map_err(|e| format!("สร้างโฟลเดอร์ {} ไม่ได้: {e}", alt.display()))?;
-            tokio::fs::File::create(alt.join(&name)).await.map(|f| (f, alt))
+            let alt = app
+                .path()
+                .video_dir()
+                .map_err(|e| e.to_string())?
+                .join("WebMix");
+            tokio::fs::create_dir_all(&alt)
+                .await
+                .map_err(|e| format!("สร้างโฟลเดอร์ {} ไม่ได้: {e}", alt.display()))?;
+            tokio::fs::File::create(alt.join(&name))
+                .await
+                .map(|f| (f, alt))
         }
     };
     let (file, dir) = opened.map_err(|e| format!("สร้างไฟล์ใน {} ไม่ได้: {e}", dir.display()))?;
     let path = dir.join(&name);
     let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-    state.recordings.lock().await.insert(id, Recording { file, path: path.clone(), len: 0 });
-    Ok(serde_json::json!({ "id": id, "path": path.to_string_lossy(), "dir": dir.to_string_lossy() }))
+    state.recordings.lock().await.insert(
+        id,
+        Recording {
+            file,
+            path: path.clone(),
+            len: 0,
+        },
+    );
+    Ok(
+        serde_json::json!({ "id": id, "path": path.to_string_lossy(), "dir": dir.to_string_lossy() }),
+    )
 }
 
 fn header<'a>(req: &'a Request<'_>, key: &str) -> Result<&'a str, String> {
-    req.headers().get(key).and_then(|v| v.to_str().ok()).ok_or_else(|| format!("missing {key}"))
+    req.headers()
+        .get(key)
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| format!("missing {key}"))
 }
 
 /// ข้อมูลไฟล์จากหน้าเว็บ: เดสก์ท็อปส่งเป็น binary ตรง ๆ · Android ส่งผ่าน JSON (อาร์เรย์ตัวเลข หรือ {"0":..,"1":..})
 fn body_bytes<'a>(req: &'a Request<'_>) -> Result<std::borrow::Cow<'a, [u8]>, String> {
     use serde_json::Value;
-    let byte = |v: &Value| v.as_u64().filter(|n| *n < 256).map(|n| n as u8).ok_or_else(|| "bad byte".to_string());
+    let byte = |v: &Value| {
+        v.as_u64()
+            .filter(|n| *n < 256)
+            .map(|n| n as u8)
+            .ok_or_else(|| "bad byte".to_string())
+    };
     match req.body() {
         InvokeBody::Raw(b) => Ok(std::borrow::Cow::Borrowed(b)),
-        InvokeBody::Json(Value::Array(a)) => a.iter().map(byte).collect::<Result<Vec<u8>, _>>().map(std::borrow::Cow::Owned),
+        InvokeBody::Json(Value::Array(a)) => a
+            .iter()
+            .map(byte)
+            .collect::<Result<Vec<u8>, _>>()
+            .map(std::borrow::Cow::Owned),
         InvokeBody::Json(Value::Object(o)) => {
             let mut out = vec![0u8; o.len()];
             for (k, v) in o {
@@ -452,11 +606,16 @@ fn body_bytes<'a>(req: &'a Request<'_>) -> Result<std::borrow::Cow<'a, [u8]>, St
 /// ต่อท้ายไฟล์ (ข้อมูลวิดีโอแบบ binary — ไม่แปลงเป็น JSON)
 #[tauri::command]
 async fn rec_write(state: State<'_, AppState>, request: Request<'_>) -> Result<u64, String> {
-    let id: u32 = header(&request, "x-rec-id")?.parse().map_err(|_| "bad id")?;
+    let id: u32 = header(&request, "x-rec-id")?
+        .parse()
+        .map_err(|_| "bad id")?;
     let data = body_bytes(&request)?;
     let mut recs = state.recordings.lock().await;
     let rec = recs.get_mut(&id).ok_or("ไม่พบไฟล์บันทึก")?;
-    rec.file.write_all(&data).await.map_err(|e| format!("เขียนไฟล์ไม่สำเร็จ: {e}"))?;
+    rec.file
+        .write_all(&data)
+        .await
+        .map_err(|e| format!("เขียนไฟล์ไม่สำเร็จ: {e}"))?;
     rec.len += data.len() as u64;
     Ok(rec.len)
 }
@@ -464,23 +623,38 @@ async fn rec_write(state: State<'_, AppState>, request: Request<'_>) -> Result<u
 /// เขียนทับตามตำแหน่ง (แก้ส่วนหัว WebM: ความยาว + ดัชนีเลื่อนหาตำแหน่ง) แล้วกลับไปท้ายไฟล์
 #[tauri::command]
 async fn rec_patch(state: State<'_, AppState>, request: Request<'_>) -> Result<(), String> {
-    let id: u32 = header(&request, "x-rec-id")?.parse().map_err(|_| "bad id")?;
-    let pos: u64 = header(&request, "x-position")?.parse().map_err(|_| "bad position")?;
+    let id: u32 = header(&request, "x-rec-id")?
+        .parse()
+        .map_err(|_| "bad id")?;
+    let pos: u64 = header(&request, "x-position")?
+        .parse()
+        .map_err(|_| "bad position")?;
     let data = body_bytes(&request)?;
     let mut recs = state.recordings.lock().await;
     let rec = recs.get_mut(&id).ok_or("ไม่พบไฟล์บันทึก")?;
     if pos + data.len() as u64 > rec.len {
         return Err("ตำแหน่งเกินขนาดไฟล์".into());
     }
-    rec.file.seek(std::io::SeekFrom::Start(pos)).await.map_err(|e| e.to_string())?;
+    rec.file
+        .seek(std::io::SeekFrom::Start(pos))
+        .await
+        .map_err(|e| e.to_string())?;
     rec.file.write_all(&data).await.map_err(|e| e.to_string())?;
-    rec.file.seek(std::io::SeekFrom::End(0)).await.map_err(|e| e.to_string())?;
+    rec.file
+        .seek(std::io::SeekFrom::End(0))
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
 async fn rec_close(state: State<'_, AppState>, id: u32) -> Result<serde_json::Value, String> {
-    let mut rec = state.recordings.lock().await.remove(&id).ok_or("ไม่พบไฟล์บันทึก")?;
+    let mut rec = state
+        .recordings
+        .lock()
+        .await
+        .remove(&id)
+        .ok_or("ไม่พบไฟล์บันทึก")?;
     rec.file.flush().await.map_err(|e| e.to_string())?;
     rec.file.sync_all().await.map_err(|e| e.to_string())?;
     Ok(serde_json::json!({ "path": rec.path.to_string_lossy(), "bytes": rec.len }))
@@ -500,7 +674,10 @@ fn selftest_report(app: AppHandle, report: serde_json::Value) {
             let _ = std::fs::rename(&tmp, &out);
         }
     }
-    let ok = report.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let ok = report
+        .get("ok")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
     app.exit(if ok { 0 } else { 1 });
 }
 
@@ -511,7 +688,9 @@ fn selftest_report(app: AppHandle, report: serde_json::Value) {
 fn enable_linux_media(window: &tauri::WebviewWindow) {
     let _ = window.with_webview(|pv| {
         use webkit2gtk::glib::prelude::{Cast, ObjectExt};
-        use webkit2gtk::{PermissionRequestExt, SettingsExt, UserMediaPermissionRequest, WebViewExt};
+        use webkit2gtk::{
+            PermissionRequestExt, SettingsExt, UserMediaPermissionRequest, WebViewExt,
+        };
         let view = pv.inner();
         if let Some(settings) = WebViewExt::settings(&view) {
             settings.set_enable_media_stream(true);
@@ -524,7 +703,15 @@ fn enable_linux_media(window: &tauri::WebviewWindow) {
                     settings.set_property(prop, true);
                 }
             }
-            webkit_features::enable(&settings, &["MediaRecorder", "MediaDevices", "ScreenCapture", "PeerConnection"]);
+            webkit_features::enable(
+                &settings,
+                &[
+                    "MediaRecorder",
+                    "MediaDevices",
+                    "ScreenCapture",
+                    "PeerConnection",
+                ],
+            );
         }
         view.connect_permission_request(|_, req| {
             if req.downcast_ref::<UserMediaPermissionRequest>().is_some() {
@@ -582,7 +769,11 @@ mod webkit_features {
             for i in 0..len(list) {
                 let f = get(list, i);
                 let id = ident(f);
-                if !id.is_null() && wanted.iter().any(|w| CStr::from_ptr(id).to_bytes() == w.as_bytes()) {
+                if !id.is_null()
+                    && wanted
+                        .iter()
+                        .any(|w| CStr::from_ptr(id).to_bytes() == w.as_bytes())
+                {
                     set(raw.cast(), f, 1);
                 }
             }
@@ -596,7 +787,10 @@ mod webkit_features {
 async fn selftest_cleanup(app: AppHandle, path: String) -> Result<(), String> {
     let p = PathBuf::from(&path);
     let in_temp = p.parent() == Some(scratch_dir(&app).as_path());
-    let named = p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("webmix-selftest-"));
+    let named = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("webmix-selftest-"));
     if !in_temp || !named {
         return Err("ไม่ใช่ไฟล์ทดสอบ".into());
     }
@@ -621,7 +815,11 @@ mod android {
         let name = CString::new(name).ok()?;
         let mut buf = [0 as c_char; 92]; // PROP_VALUE_MAX
         let n = unsafe { __system_property_get(name.as_ptr(), buf.as_mut_ptr()) };
-        (n > 0).then(|| unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned())
+        (n > 0).then(|| {
+            unsafe { CStr::from_ptr(buf.as_ptr()) }
+                .to_string_lossy()
+                .into_owned()
+        })
     }
 
     /// เขียนลง logcat — CI อ่านผลทดสอบตัวเองด้วย `adb logcat -s WebMix`
@@ -667,8 +865,16 @@ mod android {
     pub fn keep_screen_on(window: &tauri::WebviewWindow) {
         let _ = window.with_webview(|pv| {
             pv.jni_handle().exec(|env, activity, _webview| {
-                if let Ok(win) = env.call_method(activity, "getWindow", "()Landroid/view/Window;", &[]).and_then(|w| w.l()) {
-                    let _ = env.call_method(&win, "addFlags", "(I)V", &[jni::objects::JValue::Int(128)]);
+                if let Ok(win) = env
+                    .call_method(activity, "getWindow", "()Landroid/view/Window;", &[])
+                    .and_then(|w| w.l())
+                {
+                    let _ = env.call_method(
+                        &win,
+                        "addFlags",
+                        "(I)V",
+                        &[jni::objects::JValue::Int(128)],
+                    );
                 }
             });
         });
@@ -681,16 +887,39 @@ mod android {
                 use jni::objects::{JClass, JString, JValue};
                 let r = (|| -> jni::errors::Result<()> {
                     // หาคลาสผ่าน ClassLoader ของแอป (FindClass จากเธรด native ไม่เห็นคลาสของแอป)
-                    let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
-                    let pkg = JString::from(env.call_method(activity, "getPackageName", "()Ljava/lang/String;", &[])?.l()?);
+                    let loader = env
+                        .call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+                        .l()?;
+                    let pkg = JString::from(
+                        env.call_method(activity, "getPackageName", "()Ljava/lang/String;", &[])?
+                            .l()?,
+                    );
                     let pkg: String = env.get_string(&pkg)?.into();
                     let name = env.new_string(format!("{pkg}.LiveService"))?;
-                    let cls = JClass::from(env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?);
+                    let cls = JClass::from(
+                        env.call_method(
+                            &loader,
+                            "loadClass",
+                            "(Ljava/lang/String;)Ljava/lang/Class;",
+                            &[JValue::Object(&name)],
+                        )?
+                        .l()?,
+                    );
                     if active {
                         let t = env.new_string(&text)?;
-                        env.call_static_method(&cls, "start", "(Landroid/app/Activity;Ljava/lang/String;)V", &[JValue::Object(activity), JValue::Object(&t)])?;
+                        env.call_static_method(
+                            &cls,
+                            "start",
+                            "(Landroid/app/Activity;Ljava/lang/String;)V",
+                            &[JValue::Object(activity), JValue::Object(&t)],
+                        )?;
                     } else {
-                        env.call_static_method(&cls, "stop", "(Landroid/app/Activity;)V", &[JValue::Object(activity)])?;
+                        env.call_static_method(
+                            &cls,
+                            "stop",
+                            "(Landroid/app/Activity;)V",
+                            &[JValue::Object(activity)],
+                        )?;
                     }
                     Ok(())
                 })();
@@ -720,7 +949,12 @@ async fn update_check(app: tauri::AppHandle) -> Result<Option<serde_json::Value>
     #[cfg(desktop)]
     {
         use tauri_plugin_updater::UpdaterExt;
-        let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+        let update = app
+            .updater()
+            .map_err(|e| e.to_string())?
+            .check()
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(update.map(|u| serde_json::json!({ "version": u.version, "current": u.current_version, "notes": u.body, "date": u.date.map(|d| d.to_string()) })))
     }
     #[cfg(not(desktop))]
@@ -736,9 +970,19 @@ async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(desktop)]
     {
         use tauri_plugin_updater::UpdaterExt;
-        let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
-        let Some(update) = update else { return Err("เป็นเวอร์ชันล่าสุดแล้ว".into()) };
-        update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+        let update = app
+            .updater()
+            .map_err(|e| e.to_string())?
+            .check()
+            .await
+            .map_err(|e| e.to_string())?;
+        let Some(update) = update else {
+            return Err("เป็นเวอร์ชันล่าสุดแล้ว".into());
+        };
+        update
+            .download_and_install(|_, _| {}, || {})
+            .await
+            .map_err(|e| e.to_string())?;
         app.restart();
     }
     #[cfg(not(desktop))]
@@ -750,13 +994,23 @@ async fn update_install(app: tauri::AppHandle) -> Result<(), String> {
 
 /// ดาวน์โหลดอัปเดตเก็บไว้ก่อน (ไลฟ์ต่อได้) — ส่งความคืบหน้า { done, total } กลับทาง channel
 #[tauri::command]
-async fn update_download(app: tauri::AppHandle, on_progress: tauri::ipc::Channel<serde_json::Value>) -> Result<serde_json::Value, String> {
+async fn update_download(
+    app: tauri::AppHandle,
+    on_progress: tauri::ipc::Channel<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
     #[cfg(desktop)]
     {
         use tauri::Manager;
         use tauri_plugin_updater::UpdaterExt;
-        let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
-        let Some(update) = update else { return Err("เป็นเวอร์ชันล่าสุดแล้ว".into()) };
+        let update = app
+            .updater()
+            .map_err(|e| e.to_string())?
+            .check()
+            .await
+            .map_err(|e| e.to_string())?;
+        let Some(update) = update else {
+            return Err("เป็นเวอร์ชันล่าสุดแล้ว".into());
+        };
         let mut done: u64 = 0;
         let bytes = update
             .download(
@@ -785,8 +1039,15 @@ fn update_apply(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(desktop)]
     {
         use tauri::Manager;
-        let pending = app.state::<AppState>().pending_update.lock().unwrap().take();
-        let Some((update, bytes)) = pending else { return Err("ยังไม่ได้ดาวน์โหลดอัปเดต".into()) };
+        let pending = app
+            .state::<AppState>()
+            .pending_update
+            .lock()
+            .unwrap()
+            .take();
+        let Some((update, bytes)) = pending else {
+            return Err("ยังไม่ได้ดาวน์โหลดอัปเดต".into());
+        };
         update.install(bytes).map_err(|e| e.to_string())?;
         app.restart();
     }
@@ -814,7 +1075,11 @@ struct MonitorInfo {
 fn monitors(app: AppHandle) -> Vec<MonitorInfo> {
     #[cfg(desktop)]
     {
-        let primary = app.primary_monitor().ok().flatten().map(|m| (*m.position(), *m.size()));
+        let primary = app
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .map(|m| (*m.position(), *m.size()));
         app.available_monitors()
             .unwrap_or_default()
             .iter()
@@ -851,7 +1116,12 @@ fn popup_by_title(app: &AppHandle, title: &str) -> Option<tauri::WebviewWindow> 
 /// เต็มจอ / ออกจากเต็มจอ ให้หน้าต่างที่ชื่อ `title` (เช่น Program Output) — ระบุจอ = ย้ายไปจอนั้นก่อนแล้วเต็มจอ
 /// คืนสถานะหลังเปลี่ยน (true = เต็มจออยู่) · ไม่พบหน้าต่าง = Err
 #[tauri::command]
-fn window_fullscreen(app: AppHandle, title: String, on: bool, monitor: Option<usize>) -> Result<bool, String> {
+fn window_fullscreen(
+    app: AppHandle,
+    title: String,
+    on: bool,
+    monitor: Option<usize>,
+) -> Result<bool, String> {
     #[cfg(desktop)]
     {
         let w = popup_by_title(&app, &title).ok_or("ไม่พบหน้าต่าง")?;
@@ -886,7 +1156,11 @@ fn window_state(app: AppHandle, title: String) -> Option<(bool, Option<String>)>
     #[cfg(desktop)]
     {
         let w = popup_by_title(&app, &title)?;
-        let mon = w.current_monitor().ok().flatten().and_then(|m| m.name().cloned());
+        let mon = w
+            .current_monitor()
+            .ok()
+            .flatten()
+            .and_then(|m| m.name().cloned());
         Some((w.is_fullscreen().unwrap_or(false), mon))
     }
     #[cfg(not(desktop))]
@@ -919,6 +1193,10 @@ pub fn run() {
             rec_open,
             disk_free,
             sys_usage,
+            convert::media_convert,
+            convert::media_convert_cancel,
+            convert::media_read,
+            convert::media_remove,
             rec_write,
             rec_patch,
             rec_close,
@@ -942,7 +1220,8 @@ pub fn run() {
         .setup(|app| {
             #[cfg(mobile)]
             {
-                let _main = WebviewWindowBuilder::new(app, "main", WebviewUrl::default()).build()?;
+                let _main =
+                    WebviewWindowBuilder::new(app, "main", WebviewUrl::default()).build()?;
                 #[cfg(target_os = "android")]
                 {
                     android::stderr_to_logcat();
@@ -960,7 +1239,13 @@ pub fn run() {
             #[cfg(desktop)]
             if let tauri::RunEvent::Exit = _event {
                 use tauri::Manager;
-                if let Some((update, bytes)) = _app.state::<AppState>().pending_update.lock().unwrap().take() {
+                if let Some((update, bytes)) = _app
+                    .state::<AppState>()
+                    .pending_update
+                    .lock()
+                    .unwrap()
+                    .take()
+                {
                     let _ = update.install(bytes);
                 }
             }
@@ -969,34 +1254,38 @@ pub fn run() {
 
 #[cfg(desktop)]
 fn create_desktop_window(app: &mut tauri::App) -> tauri::Result<()> {
-        // หน้าต่างหลักสร้างที่นี่ (ไม่ใช่ใน tauri.conf.json) เพื่อรับ window.open ของหน้า WebMix
-        // (หน้าต่าง Program Output / Multiview) แล้วเปิดเป็นหน้าต่างจริงที่ผูกกับหน้าหลัก —
-        // หน้าหลักเขียนเนื้อหาและส่งภาพ (srcObject) เข้าไปได้เหมือนในเบราว์เซอร์
-        let handle = app.handle().clone();
-        let popups = AtomicU32::new(0);
-        let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+    // หน้าต่างหลักสร้างที่นี่ (ไม่ใช่ใน tauri.conf.json) เพื่อรับ window.open ของหน้า WebMix
+    // (หน้าต่าง Program Output / Multiview) แล้วเปิดเป็นหน้าต่างจริงที่ผูกกับหน้าหลัก —
+    // หน้าหลักเขียนเนื้อหาและส่งภาพ (srcObject) เข้าไปได้เหมือนในเบราว์เซอร์
+    let handle = app.handle().clone();
+    let popups = AtomicU32::new(0);
+    let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+        .title("WebMix Pro")
+        .inner_size(1440.0, 900.0)
+        .min_inner_size(1024.0, 640.0)
+        .center()
+        .on_new_window(move |url, features| {
+            let n = popups.fetch_add(1, Ordering::Relaxed);
+            let builder = WebviewWindowBuilder::new(
+                &handle,
+                format!("popup-{n}"),
+                WebviewUrl::External(url.clone()),
+            )
             .title("WebMix Pro")
-            .inner_size(1440.0, 900.0)
-            .min_inner_size(1024.0, 640.0)
-            .center()
-            .on_new_window(move |url, features| {
-                let n = popups.fetch_add(1, Ordering::Relaxed);
-                let builder = WebviewWindowBuilder::new(&handle, format!("popup-{n}"), WebviewUrl::External(url.clone()))
-                    .title("WebMix Pro")
-                    .window_features(features)
-                    .on_document_title_changed(|w, title| {
-                        let _ = w.set_title(&title);
-                    });
-                match builder.build() {
-                    Ok(window) => tauri::webview::NewWindowResponse::Create { window },
-                    Err(_) => tauri::webview::NewWindowResponse::Deny,
-                }
-            })
-            .build()?;
-        #[cfg(target_os = "linux")]
-        enable_linux_media(&main);
-        let _ = main;
-        Ok(())
+            .window_features(features)
+            .on_document_title_changed(|w, title| {
+                let _ = w.set_title(&title);
+            });
+            match builder.build() {
+                Ok(window) => tauri::webview::NewWindowResponse::Create { window },
+                Err(_) => tauri::webview::NewWindowResponse::Deny,
+            }
+        })
+        .build()?;
+    #[cfg(target_os = "linux")]
+    enable_linux_media(&main);
+    let _ = main;
+    Ok(())
 }
 
 #[cfg(test)]

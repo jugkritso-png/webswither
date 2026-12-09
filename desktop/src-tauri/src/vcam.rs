@@ -22,9 +22,16 @@ struct Sink {
 }
 
 enum Out {
-    Ffmpeg { child: tokio::process::Child, stdin: tokio::process::ChildStdin },
+    Ffmpeg {
+        child: tokio::process::Child,
+        stdin: tokio::process::ChildStdin,
+    },
     #[cfg(windows)]
-    Softcam { lib: &'static win::Softcam, cam: usize, bgr: Vec<u8> },
+    Softcam {
+        lib: &'static win::Softcam,
+        cam: usize,
+        bgr: Vec<u8>,
+    },
 }
 
 #[derive(serde::Serialize)]
@@ -67,16 +74,23 @@ fn find_device() -> Result<String, String> {
 
 #[cfg(windows)]
 fn find_device_for(app: &AppHandle) -> Result<String, String> {
-    let dll = win::dll_path(app).ok_or("ไม่พบไฟล์กล้องเสมือน (webmix-vcam.dll) ในแอปนี้ — ติดตั้งแอปเวอร์ชันล่าสุด")?;
+    let dll = win::dll_path(app)
+        .ok_or("ไม่พบไฟล์กล้องเสมือน (webmix-vcam.dll) ในแอปนี้ — ติดตั้งแอปเวอร์ชันล่าสุด")?;
     if !win::registered() {
-        return Err(format!("ติดตั้งกล้องเสมือนครั้งแรก: กด “ติดตั้งกล้องเสมือน” แล้วกดอนุญาต (ต้องใช้สิทธิ์ผู้ดูแลเครื่อง) · {}", dll.display()));
+        return Err(format!(
+            "ติดตั้งกล้องเสมือนครั้งแรก: กด “ติดตั้งกล้องเสมือน” แล้วกดอนุญาต (ต้องใช้สิทธิ์ผู้ดูแลเครื่อง) · {}",
+            dll.display()
+        ));
     }
     Ok("WebMix Camera".into())
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
 fn find_device() -> Result<String, String> {
-    Err("Mac: กล้องเสมือนต้องเซ็นแอปด้วยบัญชี Apple Developer — ระหว่างนี้ใช้ “ห้องประชุม → เปิดหน้าต่างสำหรับแชร์”".into())
+    Err(
+        "Mac: กล้องเสมือนต้องเซ็นแอปด้วยบัญชี Apple Developer — ระหว่างนี้ใช้ “ห้องประชุม → เปิดหน้าต่างสำหรับแชร์”"
+            .into(),
+    )
 }
 
 #[cfg(not(windows))]
@@ -92,8 +106,20 @@ pub async fn vcam_info(app: AppHandle, vcam: State<'_, Vcam>) -> Result<VcamInfo
     #[cfg(not(windows))]
     let needs_install = false;
     Ok(match find_device_for(&app) {
-        Ok(device) => VcamInfo { supported: true, device, reason: String::new(), running, needs_install },
-        Err(reason) => VcamInfo { supported: cfg!(any(target_os = "linux", windows)), device: String::new(), reason, running, needs_install },
+        Ok(device) => VcamInfo {
+            supported: true,
+            device,
+            reason: String::new(),
+            running,
+            needs_install,
+        },
+        Err(reason) => VcamInfo {
+            supported: cfg!(any(target_os = "linux", windows)),
+            device: String::new(),
+            reason,
+            running,
+            needs_install,
+        },
     })
 }
 
@@ -110,7 +136,11 @@ pub async fn vcam_install(app: AppHandle) -> Result<bool, String> {
             .await
             .map_err(|e| format!("เปิดตัวติดตั้งไม่ได้: {e}"))?;
         if !win::registered() {
-            return Err(if st.success() { "ยังไม่ได้ลงทะเบียน (อาจกดไม่อนุญาตในหน้าต่างขอสิทธิ์)".into() } else { "ยกเลิกหรือไม่ได้รับอนุญาต".into() });
+            return Err(if st.success() {
+                "ยังไม่ได้ลงทะเบียน (อาจกดไม่อนุญาตในหน้าต่างขอสิทธิ์)".into()
+            } else {
+                "ยกเลิกหรือไม่ได้รับอนุญาต".into()
+            });
         }
         Ok(true)
     }
@@ -123,8 +153,20 @@ pub async fn vcam_install(app: AppHandle) -> Result<bool, String> {
 
 /// เริ่มส่งภาพ: ขนาดเฟรม (คู่) และเฟรมเรต · เริ่มซ้ำ = ปิดตัวเดิมก่อน → ชื่ออุปกรณ์ที่ใช้
 #[tauri::command]
-pub async fn vcam_start(app: AppHandle, state: State<'_, AppState>, vcam: State<'_, Vcam>, width: u32, height: u32, fps: u32) -> Result<String, String> {
-    if !(160..=3840).contains(&width) || !(90..=2160).contains(&height) || !width.is_multiple_of(4) || !height.is_multiple_of(2) || !(1..=60).contains(&fps) {
+pub async fn vcam_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    vcam: State<'_, Vcam>,
+    width: u32,
+    height: u32,
+    fps: u32,
+) -> Result<String, String> {
+    if !(160..=3840).contains(&width)
+        || !(90..=2160).contains(&height)
+        || !width.is_multiple_of(4)
+        || !height.is_multiple_of(2)
+        || !(1..=60).contains(&fps)
+    {
         return Err("ขนาดภาพหรือเฟรมเรตไม่ถูกต้อง".into());
     }
     let device = find_device_for(&app)?;
@@ -138,16 +180,44 @@ pub async fn vcam_start(app: AppHandle, state: State<'_, AppState>, vcam: State<
         if cam == 0 {
             return Err("เปิดกล้องเสมือนไม่ได้ — มีโปรแกรมอื่นใช้ WebMix Camera อยู่?".into());
         }
-        let out = Out::Softcam { lib, cam, bgr: vec![0; (width * height * 3) as usize] };
-        *vcam.sink.lock().await = Some(Sink { out, frame_len: (width * height * 4) as usize, width: width as usize, device: device.clone() });
+        let out = Out::Softcam {
+            lib,
+            cam,
+            bgr: vec![0; (width * height * 3) as usize],
+        };
+        *vcam.sink.lock().await = Some(Sink {
+            out,
+            frame_len: (width * height * 4) as usize,
+            width: width as usize,
+            device: device.clone(),
+        });
         let _ = fps;
         return Ok(device);
     }
     #[allow(unreachable_code)]
-    let (ffmpeg, _) = state.ffmpeg.get_or_init(|| find_ffmpeg(&app)).await.clone()?;
+    let (ffmpeg, _) = state
+        .ffmpeg
+        .get_or_init(|| find_ffmpeg(&app))
+        .await
+        .clone()?;
     let mut child = tokio::process::Command::new(&ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba"])
-        .args(["-s", &format!("{width}x{height}"), "-r", &fps.to_string(), "-i", "-"])
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+        ])
+        .args([
+            "-s",
+            &format!("{width}x{height}"),
+            "-r",
+            &fps.to_string(),
+            "-i",
+            "-",
+        ])
         .args(["-f", "v4l2", "-pix_fmt", "yuyv422", &device])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
@@ -156,7 +226,12 @@ pub async fn vcam_start(app: AppHandle, state: State<'_, AppState>, vcam: State<
         .spawn()
         .map_err(|e| format!("เปิดตัวส่งกล้องเสมือนไม่ได้: {e}"))?;
     let stdin = child.stdin.take().ok_or("no stdin")?;
-    *vcam.sink.lock().await = Some(Sink { out: Out::Ffmpeg { child, stdin }, frame_len: (width * height * 4) as usize, width: width as usize, device: device.clone() });
+    *vcam.sink.lock().await = Some(Sink {
+        out: Out::Ffmpeg { child, stdin },
+        frame_len: (width * height * 4) as usize,
+        width: width as usize,
+        device: device.clone(),
+    });
     Ok(device)
 }
 
@@ -165,7 +240,9 @@ pub async fn vcam_start(app: AppHandle, state: State<'_, AppState>, vcam: State<
 pub async fn vcam_frame(vcam: State<'_, Vcam>, request: Request<'_>) -> Result<bool, String> {
     let data = body_bytes(&request)?;
     let mut guard = vcam.sink.lock().await;
-    let Some(sink) = guard.as_mut() else { return Ok(false) };
+    let Some(sink) = guard.as_mut() else {
+        return Ok(false);
+    };
     if data.len() != sink.frame_len {
         return Ok(true);
     }
@@ -181,7 +258,12 @@ pub async fn vcam_frame(vcam: State<'_, Vcam>, request: Request<'_>) -> Result<b
         #[cfg(windows)]
         Out::Softcam { lib, cam, bgr } => {
             rgba_to_bgr_bottom_up(&data, width, bgr);
-            unsafe { (lib.send)(*cam as *mut std::ffi::c_void, bgr.as_ptr() as *const std::ffi::c_void) };
+            unsafe {
+                (lib.send)(
+                    *cam as *mut std::ffi::c_void,
+                    bgr.as_ptr() as *const std::ffi::c_void,
+                )
+            };
         }
     }
     let _ = width;
@@ -195,12 +277,20 @@ pub async fn vcam_stop(vcam: State<'_, Vcam>) -> Result<(), String> {
 }
 
 async fn stop(vcam: &Vcam) {
-    let Some(s) = vcam.sink.lock().await.take() else { return };
+    let Some(s) = vcam.sink.lock().await.take() else {
+        return;
+    };
     match s.out {
-        Out::Ffmpeg { mut child, mut stdin } => {
+        Out::Ffmpeg {
+            mut child,
+            mut stdin,
+        } => {
             let _ = stdin.shutdown().await;
             drop(stdin);
-            if tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await.is_err() {
+            if tokio::time::timeout(std::time::Duration::from_secs(2), child.wait())
+                .await
+                .is_err()
+            {
                 let _ = child.kill().await;
             }
         }
@@ -246,7 +336,10 @@ mod win {
         if let Ok(r) = app.path().resource_dir() {
             c.push(r.join("vcam").join("webmix-vcam.dll"));
         }
-        if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())) {
+        if let Some(d) = std::env::current_exe()
+            .ok()
+            .and_then(|e| e.parent().map(|p| p.to_path_buf()))
+        {
             c.push(d.join("vcam").join("webmix-vcam.dll"));
         }
         c.into_iter().find(|p| p.exists())
@@ -267,11 +360,17 @@ mod win {
         static LIB: OnceLock<Result<Softcam, String>> = OnceLock::new();
         let path = dll_path(app).ok_or("ไม่พบไฟล์กล้องเสมือนในแอปนี้")?;
         LIB.get_or_init(|| unsafe {
-            let lib = libloading::Library::new(&path).map_err(|e| format!("โหลดกล้องเสมือนไม่ได้: {e}"))?;
+            let lib =
+                libloading::Library::new(&path).map_err(|e| format!("โหลดกล้องเสมือนไม่ได้: {e}"))?;
             let create = *lib.get(b"scCreateCamera\0").map_err(|e| e.to_string())?;
             let delete = *lib.get(b"scDeleteCamera\0").map_err(|e| e.to_string())?;
             let send = *lib.get(b"scSendFrame\0").map_err(|e| e.to_string())?;
-            Ok(Softcam { _lib: lib, create, delete, send })
+            Ok(Softcam {
+                _lib: lib,
+                create,
+                delete,
+                send,
+            })
         })
         .as_ref()
         .map_err(|e| e.clone())
@@ -284,8 +383,12 @@ mod tests {
     fn rgba_to_bgr_flips_rows_and_swaps_channels() {
         // 4×2: แถวบนแดง แถวล่างน้ำเงิน
         let mut rgba = Vec::new();
-        for _ in 0..4 { rgba.extend_from_slice(&[255, 0, 0, 255]); }
-        for _ in 0..4 { rgba.extend_from_slice(&[0, 0, 255, 255]); }
+        for _ in 0..4 {
+            rgba.extend_from_slice(&[255, 0, 0, 255]);
+        }
+        for _ in 0..4 {
+            rgba.extend_from_slice(&[0, 0, 255, 255]);
+        }
         let mut out = vec![0u8; 4 * 2 * 3];
         super::rgba_to_bgr_bottom_up(&rgba, 4, &mut out);
         assert_eq!(&out[0..3], &[255, 0, 0]); // แถวแรกในหน่วยความจำ = แถวล่าง (น้ำเงิน) ในรูปแบบ BGR

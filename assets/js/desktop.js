@@ -62,6 +62,58 @@
     // [เต็มจออยู่ไหม, ชื่อจอที่หน้าต่างอยู่] หรือ null ถ้ายังไม่พบหน้าต่าง
     windowState: title => invoke('window_state', { title }).catch(() => null),
 
+    // แปลงวิดีโอให้เล็กลง (เช่น 4K → 1080p) ด้วย ffmpeg ของแอป + ชิปของเครื่อง → { done: Promise<File>, cancel() }
+    // onProgress({ stage: 'copy' | 'convert' | 'read', pct }) · ไฟล์ชั่วคราวถูกลบเมื่อเสร็จ/ล้มเหลว
+    convertVideo(file, height, onProgress = () => {}) {
+      const id = Math.floor(Math.random() * 2e9);
+      let cancelled = false, unlisten = null;
+      const done = (async () => {
+        const dir = desktop.info && desktop.info.tempDir;
+        if (!dir) throw new Error('แอปยังไม่พร้อม');
+        const ext = (/\.[a-z0-9]{1,5}$/i.exec(file.name || '') || ['.mp4'])[0];
+        const temps = [];
+        try {
+          const w = await desktop.createFile(`webmix-src-${id}${ext}`, dir);
+          temps.push(w.path);
+          const CH = 8 << 20;
+          for (let o = 0; o < file.size; o += CH) {
+            if (cancelled) throw new Error('ยกเลิกแล้ว');
+            await w.write(file.slice(o, o + CH));
+            onProgress({ stage: 'copy', pct: Math.min(1, (o + CH) / file.size) });
+          }
+          await w.close();
+          const dur = await new Promise(res => {
+            const v = document.createElement('video');
+            v.preload = 'metadata';
+            const url = URL.createObjectURL(file);
+            v.onloadedmetadata = () => { res(v.duration); URL.revokeObjectURL(url); };
+            v.onerror = () => { res(0); URL.revokeObjectURL(url); };
+            v.src = url;
+          });
+          if (T.event && T.event.listen) {
+            unlisten = await T.event.listen('media-convert', e => {
+              if (e.payload && e.payload.id === id && dur > 0) onProgress({ stage: 'convert', pct: Math.min(1, e.payload.sec / dur) });
+            });
+          }
+          if (cancelled) throw new Error('ยกเลิกแล้ว');
+          const out = await invoke('media_convert', { id, input: w.path, height });
+          temps.push(out.path);
+          const parts = [], RD = 16 << 20;
+          for (let o = 0; o < out.bytes; o += RD) {
+            if (cancelled) throw new Error('ยกเลิกแล้ว');
+            parts.push(await invoke('media_read', { path: out.path, offset: o, len: RD }));
+            onProgress({ stage: 'read', pct: Math.min(1, (o + RD) / out.bytes) });
+          }
+          const name = (file.name || 'video').replace(/\.[^.]+$/, '') + `-${height}p.mp4`;
+          return new File(parts, name, { type: 'video/mp4' });
+        } finally {
+          if (unlisten) unlisten();
+          for (const p of temps) invoke('media_remove', { path: p }).catch(() => {});
+        }
+      })();
+      return { done, cancel: () => { cancelled = true; invoke('media_convert_cancel', { id }).catch(() => {}); } };
+    },
+
     // เปิดไฟล์ใหม่ในโฟลเดอร์ แล้วคืนตัวเขียนแบบเดียวกับ FileSystemWritableFileStream
     // write(ข้อมูล) ต่อท้ายไฟล์ · write({ type: 'write', position, data }) เขียนทับตามตำแหน่ง · close()
     async createFile(name, dir) {

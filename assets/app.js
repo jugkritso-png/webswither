@@ -1273,11 +1273,17 @@
         ${rows ? `<p class="modal-text">แหล่งภาพที่ใช้เวลามากที่สุด:</p><ul class="modal-text">${rows}</ul>` : ''}
         <p class="modal-text"><b>วิธีแก้ (ได้ผลมากไปน้อย)</b></p>
         <ol class="modal-text">
-          ${v && Math.min(v.videoWidth, v.videoHeight) > Math.min(W, H) ? `<li>แปลงวิดีโอ “${esc(h.name)}” เป็น 1080p ก่อนใช้ (เช่นโปรแกรม HandBrake แบบ “Fast 1080p30”) — วิดีโอ 4K หนักกว่า 1080p ราว 4 เท่า</li>` : ''}
+          ${v && Math.min(v.videoWidth, v.videoHeight) > Math.min(W, H) ? (canConvert(h)
+            ? `<li>แปลงวิดีโอ “${esc(h.name)}” เป็น ${convTarget()}p — วิดีโอ 4K หนักกว่า 1080p ราว 4 เท่า <button type="button" class="btn btn-sm" data-conv="${esc(h.id)}">แปลงเป็น ${convTarget()}p</button></li>`
+            : `<li>แปลงวิดีโอ “${esc(h.name)}” เป็น 1080p ก่อนใช้ (เช่นโปรแกรม HandBrake แบบ “Fast 1080p30”) — วิดีโอ 4K หนักกว่า 1080p ราว 4 เท่า</li>`) : ''}
           <li>ลดคุณภาพเอาต์พุตเป็น 720p30 (แผงไลฟ์ → คุณภาพ → เปลี่ยน)</li>
           <li>ปิด / ลบแหล่งภาพวิดีโอที่ไม่ได้ใช้ และเลือกการ์ดแหล่งภาพขนาด “เล็ก”</li>
           <li>ปิดโปรแกรมอื่นที่เปิดค้าง โดยเฉพาะเบราว์เซอร์หลายแท็บ</li>
-        </ol>`
+        </ol>`,
+      onOpen: (modal, close) => {
+        const b = modal.querySelector('[data-conv]');
+        if (b) b.addEventListener('click', () => { close(); convertInput(byId(b.dataset.conv)); });
+      }
     });
   }
 
@@ -2614,9 +2620,57 @@
     });
   }
 
+  // แปลงวิดีโอที่ใหญ่กว่าเอาต์พุต (เช่น 4K) เป็นขนาดเอาต์พุตด้วย ffmpeg ของแอป — ถอดรหัส/วาดเบาลงหลายเท่า (เฉพาะแอปเดสก์ท็อป)
+  const convTarget = () => Math.min(2160, Math.max(720, Math.min(W, H)));
+  const canConvert = inp => !!(desktop && desktop.convertVideo && !desktop.mobile && inp && inp.type === 'media' && !inp.convert &&
+    inp.el && inp.el.videoWidth && Math.min(inp.el.videoWidth, inp.el.videoHeight) > convTarget());
+  async function convertInput(inp) {
+    if (!canConvert(inp)) return;
+    const h = convTarget(), v = inp.el;
+    const portrait = v.videoHeight > v.videoWidth;
+    let file = await mediaStore.get(inp.id).catch(() => null);
+    if (!file && inp.url) file = await fetch(inp.url).then(r => r.blob()).catch(() => null);
+    if (!file) { toast(`อ่านไฟล์ “${inp.name}” ไม่ได้ — เพิ่มไฟล์ใหม่แล้วลองอีกครั้ง`, 'error'); return; }
+    // ไฟล์ที่เก็บในเครื่องอาจตั้งชื่อตาม id → ใช้ชื่อไฟล์จริงของแหล่งภาพ
+    const fname = inp.fileName || file.name || `${inp.name}.mp4`;
+    if (file.name !== fname) file = new File([file], fname, { type: file.type });
+    // แนวตั้ง: ffmpeg ย่อตามความสูง → ให้ด้านสั้น (กว้าง) เท่าเอาต์พุต
+    const outH = portrait ? Math.round(h * v.videoHeight / v.videoWidth / 2) * 2 : h;
+    let last = 0;
+    const job = desktop.convertVideo(file, outH, p => {
+      inp.convert.pct = p.stage === 'copy' ? p.pct * 0.1 : p.stage === 'convert' ? 0.1 + p.pct * 0.85 : 0.95 + p.pct * 0.05;
+      if (performance.now() - last > 700) { last = performance.now(); renderInputs(); }
+    });
+    inp.convert = { pct: 0, h, job };
+    renderInputs();
+    toast(`กำลังแปลง “${inp.name}” เป็น ${h}p — ใช้แหล่งภาพนี้ต่อได้ระหว่างแปลง`, 'info', 6000, { label: 'ยกเลิก', run: () => job.cancel() });
+    try {
+      const out = await job.done;
+      if (inp.removed) return;
+      const t = v.currentTime, paused = v.paused, before = file.size;
+      setInputFile(inp, out, true);
+      v.addEventListener('loadedmetadata', () => { try { v.currentTime = Math.min(t, v.duration || t); } catch (e) {} if (paused) v.pause(); }, { once: true });
+      toast(`แปลง “${inp.name}” เป็น ${h}p แล้ว · ${fmtBytes(before)} → ${fmtBytes(out.size)}`, 'success', 6000);
+    } catch (e) {
+      if (!inp.removed) toast(`แปลง “${inp.name}” ไม่สำเร็จ: ${String(e && e.message || e)}`, /ยกเลิก/.test(String(e)) ? 'info' : 'error', 7000);
+    } finally {
+      inp.convert = null;
+      if (!inp.removed) renderInputs();
+    }
+  }
+  // เพิ่มวิดีโอใหม่ที่ใหญ่กว่าเอาต์พุต → เสนอให้แปลง
+  function offerConvert(inp) {
+    if (!desktop || !desktop.convertVideo || desktop.mobile) return;
+    inp.el.addEventListener('loadedmetadata', () => {
+      if (!canConvert(inp)) return;
+      toast(`“${inp.name}” เป็นวิดีโอ ${inp.el.videoWidth}×${inp.el.videoHeight} ใหญ่กว่าเอาต์พุต — แปลงเป็น ${convTarget()}p จะเบาเครื่องลงมาก`, 'warn', 12000,
+        { label: `แปลงเป็น ${convTarget()}p`, run: () => convertInput(inp) });
+    }, { once: true });
+  }
+
   function addVideoFiles(files) {
     audio.ensure();
-    for (const file of files) setInputFile(createMediaInput({ name: baseName(file.name) }), file, true, true);
+    for (const file of files) { const inp = createMediaInput({ name: baseName(file.name) }); offerConvert(inp); setInputFile(inp, file, true, true); }
   }
 
   function addImageFiles(files) {
@@ -10134,6 +10188,7 @@ onmessage = async e => {
   }
   // ข้อความเล็กใต้ชื่อบนการ์ด: สถานะสัญญาณ, ข้อมูลจากชีต, หรือชนิด + ความละเอียดจริง
   function cardSub(inp) {
+    if (inp.convert) return `กำลังแปลงเป็น ${inp.convert.h}p · ${Math.round(inp.convert.pct * 100)}%`;
     if (inp.type === 'replay' && inp.status !== 'live') return inp.rbError ? 'REPLAY · ใช้ไม่ได้' : `REPLAY · พร้อม (${inp.replay.source === 'program' ? 'Program' : byId(inp.replay.source)?.name || '—'})`;
     if (inp.type === 'srt' && inp.status !== 'live') return `${netLabel(inp)} · ${SRT_IN_STATES[inp.srtState] || 'ไม่มีสัญญาณ'}`;
     if (inp.type === 'web' && inp.status !== 'live') return 'WEB · กด 🔗 เพื่อเปิดเว็บและเลือกแท็บ';
@@ -10973,7 +11028,7 @@ onmessage = async e => {
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level }), load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient };
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level }), load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput };
   }
 
   boot();

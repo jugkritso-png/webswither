@@ -1919,7 +1919,7 @@ fn field(line: &str, key: &str) -> Option<f64> {
 }
 
 /// ตัวถอดรหัสฮาร์ดแวร์ที่ ffmpeg ตัวนี้มี (ถามครั้งเดียวต่อโปรแกรม) — ใส่ `-hwaccel` ที่ไม่มีจะทำให้ ffmpeg ไม่ยอมเริ่ม
-fn hw_decoder(ffmpeg: &str) -> Option<&'static str> {
+pub fn hw_decoder(ffmpeg: &str) -> Option<&'static str> {
     static HW: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
     *HW.get_or_init(|| {
         let want: &[&'static str] = if cfg!(target_os = "macos") {

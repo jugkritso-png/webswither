@@ -30,6 +30,11 @@ const MOCK = () => {
     monitors: () => [{ index: 0, name: 'Built-in Retina Display', width: 3024, height: 1964, x: 0, y: 0, scale: 2, primary: true },
       { index: 1, name: 'HDMI TV', width: 1920, height: 1080, x: 1512, y: 0, scale: 1, primary: false }],
     window_fullscreen: ({ title, on, monitor }) => { (window.__fs = window.__fs || []).push({ title, on, monitor }); window.__fsOn = on; window.__fsMon = monitor == null ? window.__fsMon : monitor; return on; },
+    media_convert: ({ id, input, height }) => { window.__conv = { id, input, height, src: files[Object.keys(files).find(k => `${files[k].dir}/${files[k].name}` === input)] }; return { path: '/tmp/webmix-conv.mp4', bytes: window.__convOut.length, encoder: 'libx264' }; },
+    media_read: ({ offset, len }) => window.__convOut.slice(offset, offset + len).buffer,
+    media_remove: ({ path }) => { (window.__removed = window.__removed || []).push(path); return null; },
+    media_convert_cancel: () => null,
+    sys_usage: () => ({ cpu: 42.4, app: 18.2, ffmpeg: 6.1, ffmpegCount: 1, appMem: 5e8, memUsed: 9.2 * 1073741824, memTotal: 16 * 1073741824, cores: 8 }),
     window_state: ({ title }) => title === 'WebMix — Program Output' ? [!!window.__fsOn, window.__fsMon === 1 ? 'HDMI TV' : 'Built-in Retina Display'] : null
   };
   window.__TAURI__ = { core: { invoke: async (cmd, args, opts) => {
@@ -208,6 +213,25 @@ const MOCK = () => {
     ok('reopened window goes fullscreen on the remembered monitor', await (async () => { for (let i = 0; i < 20; i++) { if (await p.evaluate(() => (window.__fs || []).some(f => f.on && f.monitor === 1))) return true; await win2.waitForTimeout(200); } return false; })());
     await win2.close();
   }
+  // ---- การใช้เครื่องในแถบสถานะ ----
+  await p.waitForTimeout(2200);
+  ok('status bar shows machine CPU / WebMix / RAM', /CPU 42% · WebMix 18% \(ffmpeg 6%\) · RAM 9\.2\/16\.0 GB/.test(await p.textContent('#st-sys')), await p.textContent('#st-sys'));
+
+  // ---- แปลงวิดีโอที่ใหญ่กว่าเอาต์พุต ----
+  const mk = (name, size) => { spawnSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc2=s=${size}:r=30`, '-t', '1', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', S + '/' + name]); return fs.readFileSync(S + '/' + name).toString('base64'); };
+  const big = mk('conv-big.mp4', '1920x1080'), small = mk('conv-small.mp4', '1280x720');
+  await p.evaluate(([bg, sm]) => {
+    const bin = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+    window.__convOut = bin(sm);
+    window.webmix.addVideoFiles([new File([bin(bg)], 'Concert 4K.mp4', { type: 'video/mp4' })]);
+  }, [big, small]);
+  await p.waitForTimeout(1500);
+  ok('adding a video bigger than the output offers conversion', /แปลงเป็น 720p/.test(await p.textContent('#toasts')), await p.textContent('#toasts'));
+  await p.evaluate(() => { const i = window.webmix.inputs.find(x => x.name === 'Concert 4K'); return window.webmix.convertInput(i); });
+  await p.waitForTimeout(1500);
+  const conv = await p.evaluate(() => { const i = window.webmix.inputs.find(x => x.name === 'Concert 4K'); return { h: window.__conv && window.__conv.height, srcBytes: window.__conv && window.__conv.src && window.__conv.src.data.length, w: i.el.videoWidth, vh: i.el.videoHeight, file: i.fileName, removed: window.__removed || [], status: i.status, convert: !!i.convert }; });
+  ok('source copied to the app temp folder, converted to 720p and swapped in', conv.h === 720 && conv.srcBytes > 1000 && conv.w === 1280 && conv.vh === 720 && conv.file === 'Concert 4K-720p.mp4' && conv.status === 'live' && !conv.convert, JSON.stringify(conv));
+  ok('temp files removed', conv.removed.includes('/tmp/webmix-conv.mp4') && conv.removed.some(x => /webmix-src-.*\.mp4$/.test(x)), JSON.stringify(conv.removed));
   ok('no page errors', errs.length === 0, JSON.stringify(errs));
   console.log(results.join('\n')); await b.close();
 })().catch(e => { console.log(results.join('\n')); console.error('CRASH', e.message); process.exit(1); });
