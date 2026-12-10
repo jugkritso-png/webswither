@@ -7,7 +7,20 @@
   const withTimeout = (p, ms, what) => Promise.race([p, wait(ms).then(() => { throw new Error(`${what} did not answer within ${ms / 1000} s`); })]);
 
   // Worker: รับ OffscreenCanvas → วาดสีด้วย WebGL2 ทุก 33 ms · รับ VideoFrame → อัปโหลดเป็นเท็กซ์เจอร์ แล้วตอบขนาดกลับ
-  const WORKER_SRC = `
+  // ฉากทดสอบเดียวกันทั้งหน้าเว็บและ Worker: ภาพ + ครอป + คีย์เขียว + ปรับสี + สีทึบครึ่งหนึ่ง → อ่านสี 4 จุด
+  function scene(core, gl, bitmap) {
+    if (!core) return null;
+    core.hq = true;
+    core.begin(64, 36);
+    const e = core.entry('t:probe');
+    if (!core.upload(e, bitmap, bitmap.width, bitmap.height)) return null;
+    core.quad(e, { x: 0, y: 0, w: 64, h: 36 }, [0, 0, 1, 1], 1, { color: 'green', tolerance: 60 }, { b: 1.1, c: 1.05, s: 0.9, t: 0.2 });
+    core.solid({ x: 32, y: 0, w: 32, h: 18 }, [0, 0, 1, 1], 0.5);
+    const px = new Uint8Array(4), out = [];
+    for (const [x, y] of [[8, 9], [40, 9], [8, 27], [56, 27]]) { gl.readPixels(x, 35 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); out.push(px[0], px[1], px[2]); }
+    return out;
+  }
+  const WORKER_SRC = scene.toString() + `
     let gl = null, timer = 0, n = 0, ms = 0;
     onmessage = e => {
       const m = e.data;
@@ -29,6 +42,18 @@
         } catch (x) { err = String(x && x.message || x); }
         const w = m.frame.displayWidth; m.frame.close();
         postMessage({ type: 'frame', ok, w, err });
+      } else if (m.core) {
+        // same gpu-core.js as the page, run inside the worker
+        let out = null, err = '';
+        try {
+          importScripts(m.core);
+          const c = new OffscreenCanvas(64, 36);
+          const g = c.getContext('webgl', { alpha: false, antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
+          out = self.WebMixGpuCore && g ? scene(self.WebMixGpuCore(g, c), g, m.bitmap) : null;
+          if (!out) err = 'no core';
+        } catch (x) { err = String(x && x.message || x); }
+        m.bitmap.close && m.bitmap.close();
+        postMessage({ type: 'core', out, err });
       } else if (m.stats) {
         postMessage({ type: 'stats', n, ms: n ? ms / n : 0 });
       } else if (m.stop) { clearInterval(timer); }
@@ -80,6 +105,35 @@
           v.srcObject = null;
           stream.getTracks().forEach(t => t.stop());
         } else add('capture-from-worker', false, stream ? 'skipped (no WebGL2 in worker)' : 'no captureStream');
+        // ส่วนอื่นของแอป (NDI, รีเพลย์, มัลติวิว) อ่านภาพจาก canvas ที่โอนให้ Worker แล้วได้ไหม
+        if (g.ok) {
+          let px = null;
+          try {
+            const t = document.createElement('canvas'); t.width = 16; t.height = 16;
+            const x = t.getContext('2d'); x.drawImage(canvas, 0, 0, 16, 16);
+            const d = x.getImageData(8, 8, 1, 1).data; px = [d[0], d[1], d[2]];
+          } catch (e) { px = String(e.message || e); }
+          const good = Array.isArray(px) && Math.abs(px[1] - 204) < 40;
+          add('placeholder-read', good, Array.isArray(px) ? `page reads rgb(${px.join(',')})` : px);
+        }
+        // แกนวาดภาพ gpu-core.js ใน Worker ให้ภาพเหมือนในหน้าเว็บ
+        if (g.ok && window.WebMixGpuCore && typeof createImageBitmap === 'function') {
+          try {
+            const src = document.createElement('canvas'); src.width = 32; src.height = 18;
+            const x = src.getContext('2d');
+            x.fillStyle = '#d02020'; x.fillRect(0, 0, 16, 18); x.fillStyle = '#20e020'; x.fillRect(16, 0, 8, 18); x.fillStyle = '#2040d0'; x.fillRect(24, 0, 8, 18);
+            const mc = document.createElement('canvas'); mc.width = 64; mc.height = 36;
+            const mg = mc.getContext('webgl', { alpha: false, antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
+            const mine = mg ? scene(window.WebMixGpuCore(mg, mc), mg, await createImageBitmap(src)) : null;
+            const coreUrl = new URL('assets/js/gpu-core.js', document.baseURI).href;
+            const bm = await createImageBitmap(src);
+            const cr = reply('core');
+            worker.postMessage({ core: coreUrl, bitmap: bm }, [bm]);
+            const r = await withTimeout(cr, 5000, 'Worker');
+            const diff = mine && r.out ? Math.max(...mine.map((v, i) => Math.abs(v - r.out[i]))) : -1;
+            add('core-in-worker', diff >= 0 && diff <= 3, r.out ? `max difference from page ${diff} levels` : (r.err || 'no result'));
+          } catch (e) { add('core-in-worker', false, e.message || e); }
+        }
         // VideoFrame จากแคนวาสต้นทาง → โอนเข้า Worker → อัปโหลดเป็นเท็กซ์เจอร์ได้ (แทนกล้อง / วิดีโอ)
         if (g.ok && typeof VideoFrame === 'function') {
           try {

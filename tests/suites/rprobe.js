@@ -16,6 +16,8 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   ok('Chromium: worker WebGL2 on OffscreenCanvas', by('worker-webgl2').ok, by('worker-webgl2').detail);
   ok('Chromium: captureStream carries worker frames', by('capture-from-worker').ok, by('capture-from-worker').detail);
   ok('Chromium: VideoFrame transfers into worker', by('frame-transfer').ok, by('frame-transfer').detail);
+  ok('Chromium: page reads the worker-owned canvas', by('placeholder-read').ok, by('placeholder-read').detail);
+  ok('Chromium: gpu-core gives the same picture in a worker', by('core-in-worker').ok, by('core-in-worker').detail);
   ok('overall: worker rendering usable', r.ok);
   ok('probe leaves no canvas behind', await p.evaluate(() => [...document.querySelectorAll('canvas')].every(c => c.style.left !== '-9999px')));
   await p.waitForTimeout(1500);
