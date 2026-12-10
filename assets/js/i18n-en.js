@@ -1,6 +1,8 @@
 /* WebMix — พจนานุกรมภาษาอังกฤษ (สร้างจากข้อความไทยในโค้ด: ข้อความไทย → English · {} = ค่าที่แทรก, {1} {2} = ลำดับในคำแปล) */
 (function (WM) {
   WM.I18N_EN = {
+"พักคลิปนอกจออัตโนมัติ": "Auto-pause off-air clips",
+"วิดีโอ / Playlist ที่ไม่ได้อยู่บน Program / Preview / Overlay เล่นค้างไว้ได้ไม่เกิน {} คลิป (เครื่องเริ่มไม่ทันเหลือ 1) ตัวอื่นพักไว้ — ลดการใช้เครื่องเมื่อเปิดคลิปเยอะ · ขึ้นจอแล้วเล่นต่อเอง": "Videos / playlists not on Program / Preview / an Overlay: at most {1} keep playing (1 when the machine falls behind), the rest pause — less load with many clips · they resume when taken on air",
 "กราฟิกและซ้อนภาพ": "Graphics & overlays",
 "ปิด (Esc)": "Close (Esc)",
 "กราฟิก / ซ้อนภาพ": "Graphics / overlays",

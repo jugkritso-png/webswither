@@ -24,10 +24,18 @@
         return inp;
       },
       current: inp => inp.list.items[inp.list.index] || null,
+      // เก็บ URL ไฟล์ไว้เฉพาะรายการปัจจุบันกับถัดไป — Playlist ยาว ๆ ไม่ถือไฟล์ทุกไฟล์ไว้ในหน่วยความจำ
+      // (ไฟล์ยังอยู่ในที่เก็บของเบราว์เซอร์ เปิดใหม่เมื่อถึงคิว)
+      trim(inp) {
+        const L = inp.list, n = L.items.length, keep = new Set();
+        if (n) { keep.add(L.items[L.index]?.key); keep.add(L.items[(L.index + 1) % n]?.key); }
+        for (const [k, u] of inp.urls) if (!keep.has(k) && inp.stored?.has(k)) { URL.revokeObjectURL(u); inp.urls.delete(k); }
+      },
       async url(inp, item) {
         if (inp.urls.has(item.key)) return inp.urls.get(item.key);
         const file = await mediaStore.get(item.key);
         if (!file) return null;
+        (inp.stored = inp.stored || new Set()).add(item.key);
         const u = URL.createObjectURL(file);
         inp.urls.set(item.key, u);
         return u;
@@ -57,11 +65,13 @@
         } else {
           inp.showImg = null;
           inp.el.src = src;
+          inp._autoPaused = false;
           inp.el.currentTime = 0;
           if (L.playing) inp.el.play().catch(() => {});
         }
         const sub = $(`#inputs-grid .card[data-id="${inp.id}"] .card-sub`);
         if (sub) sub.textContent = cardSub(inp);
+        this.trim(inp);
       },
       armImage(inp) {
         clearTimeout(inp.imgTimer);
@@ -81,7 +91,15 @@
           if (it.kind === 'image' || it.dur) continue;
           const u = await this.url(inp, it);
           if (!u) continue;
-          it.dur = await new Promise(res => { const v = document.createElement('video'); v.preload = 'metadata'; v.onloadedmetadata = () => res(isFinite(v.duration) ? v.duration : 0); v.onerror = () => res(0); v.src = u; setTimeout(() => res(0), 5000); });
+          // อ่านความยาวแล้วปล่อยตัวถอดรหัสทันที (ไม่ค้าง <video> ไว้ทีละหลายตัวเมื่อ Playlist ยาว)
+          it.dur = await new Promise(res => {
+            const v = document.createElement('video'), done = d => { clearTimeout(t); v.onloadedmetadata = v.onerror = null; v.removeAttribute('src'); v.load(); res(d); };
+            const t = setTimeout(() => done(0), 5000);
+            v.preload = 'metadata'; v.muted = true;
+            v.onloadedmetadata = () => done(isFinite(v.duration) ? v.duration : 0); v.onerror = () => done(0);
+            v.src = u;
+          });
+          this.trim(inp);
           onDone && onDone();
         }
       },
@@ -105,7 +123,7 @@
           const item = { key: `${inp.id}-${uid()}`, name: file.name, kind };
           inp.urls.set(item.key, URL.createObjectURL(file));
           inp.list.items.push(item);
-          mediaStore.put(item.key, file).then(ok => { if (!ok && !inp.removed) toast(`พื้นที่ในเบราว์เซอร์ไม่พอเก็บ “${file.name}” — เปิดหน้าใหม่แล้วต้องเพิ่มไฟล์นี้อีกครั้ง`, 'warn', 7000); });
+          mediaStore.put(item.key, file).then(ok => { if (ok) (inp.stored = inp.stored || new Set()).add(item.key); if (!ok && !inp.removed) toast(`พื้นที่ในเบราว์เซอร์ไม่พอเก็บ “${file.name}” — เปิดหน้าใหม่แล้วต้องเพิ่มไฟล์นี้อีกครั้ง`, 'warn', 7000); });
         }
         if (inp.list.items.length && inp.status !== 'live') this.go(inp, inp.list.index);
         renderInputs();

@@ -622,6 +622,7 @@
      รวมแหล่งที่อยู่ข้างในของที่กำลังใช้ (ช่องในซีน · กล้องและจอของฉากเสมือน · ต้นทางของภาพหน่วง) · เปิด Multiview = ใช้ทุกแหล่ง
      แหล่งที่ไม่ได้ใช้: แอนิเมชันเดินช้าลง ไม่ถอดรหัสเฟรมล่วงหน้า ภาพย่อบนการ์ดอัปเดต 2 ครั้งต่อวินาที */
   let usedSet = new Set(), usedAt = -1;
+  let extout = null; // เอาต์พุตภายนอก → assets/js/extout.js
   function liveSet() {
     if (usedAt === frameNo) return usedSet;
     const s = new Set();
@@ -638,6 +639,7 @@
     if (overlays.pip.on) add(overlays.pip.sourceId);
     if (overlays.key.on) add(overlays.key.sourceId);
     try { if (multiview.win && !multiview.win.closed) inputs.forEach(i => s.add(i.id)); } catch (e) { /* ยังไม่สร้าง multiview */ }
+    if (extout) for (const o of settings.outputs || []) if (o.on && o.src === 'input') add(o.input);
     usedSet = s; usedAt = frameNo;
     return s;
   }
@@ -645,16 +647,25 @@
   // ภาพย่อบนการ์ดที่อยู่นอกจอ → ข้ามการวาด
   const thumbVis = typeof IntersectionObserver === 'function'
     ? new IntersectionObserver(es => { for (const e of es) e.target._hidden = !e.isIntersecting; }) : null;
-  // ตั้งค่า "พักวิดีโอที่ไม่ได้ออกอากาศ": คลิปที่ออกจาก Program / Preview / Overlay เกิน 1 วินาทีหยุดเล่น (ไม่ต้องถอดรหัสต่อ)
-  // ขึ้น Program อีกครั้ง → “เล่นวิดีโอเองเมื่อขึ้น Program” เล่นต่อจากเฟรมเดิม
+  // พักวิดีโอที่ไม่ได้ออกอากาศ (ไม่ต้องถอดรหัสต่อ) — วิดีโอ / Playlist / ลิงก์วิดีโอ ที่ออกจาก Program / Preview / Overlay เกิน 1 วินาที
+  //   ตั้งค่า “พักทุกคลิป”  → พักทุกตัว
+  //   อัตโนมัติ (ค่าเริ่มต้น) → ให้เล่นอยู่นอกจอได้ไม่เกิน OFFAIR_KEEP คลิป (เครื่องเริ่มไม่ทัน = 1) · พักตัวที่ออกจากจอนานที่สุดก่อน
+  // ขึ้น Program อีกครั้ง → เล่นต่อจากเฟรมเดิมเอง
+  const OFFAIR_KEEP = 3;
+  const pausable = inp => (inp.type === 'media' || inp.type === 'url' || (inp.type === 'playlist' && !inp.showImg)) && inp.el && inp.el.tagName === 'VIDEO' && !inp.el.paused;
   function pauseOffAir(now) {
-    if (!settings.pauseOffAir) return;
+    if (settings.pauseAuto === false && !settings.pauseOffAir) return;
+    const off = [];
     for (const inp of inputs) {
-      if ((inp.type !== 'media' && inp.type !== 'url') || !inp.el || inp.el.tagName !== 'VIDEO' || inp.el.paused) continue;
+      if (!pausable(inp)) { if (!inp._autoPaused) inp._offSince = 0; continue; }
       if (inUse(inp)) { inp._offSince = 0; continue; }
       if (!inp._offSince) { inp._offSince = now; continue; }
-      if (now - inp._offSince > 1000) { inp.el.pause(); inp._offSince = 0; inp._autoPaused = true; }
+      if (now - inp._offSince > 1000) off.push(inp);
     }
+    const keep = settings.pauseOffAir ? 0 : load.level ? 1 : OFFAIR_KEEP;
+    if (off.length <= keep) return;
+    off.sort((a, b) => a._offSince - b._offSince);
+    for (const inp of off.slice(0, off.length - keep)) { inp.el.pause(); inp._offSince = 0; inp._autoPaused = true; }
   }
   const HEAVY_THUMBS = new Set(['vset', 'lottie', 'imgseq', 'photos', 'delay', 'mixsrc', 'scene']);
 
@@ -1166,7 +1177,6 @@
   const thumbs = new Map();
   let lastFrame = 0, lastThumbs = 0, frameCount = 0, fps = 0, fpsSince = performance.now(), renderMs = 0, frameNo = 0;
 
-  let extout = null; // เอาต์พุตภายนอก → assets/js/extout.js
   function frame(now) {
     const dt = lastFrame ? Math.min(100, now - lastFrame) : 16;
     lastFrame = now;
@@ -9290,6 +9300,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         ${row('ขนาดการ์ดแหล่งภาพ', seg('cardSize', cardSize(), [['s', 'เล็ก'], ['m', 'กลาง'], ['l', 'ใหญ่']]))}
         ${sw('keepAwake', settings.keepAwake !== false, 'ป้องกันจอดับระหว่างไลฟ์ / บันทึก')}
         ${desktop && !desktop.mobile ? sw('ndiDirect', settings.ndiDirect !== false, 'ส่ง NDI / OMT ตรงจาก Program', 'ไม่ผ่านการเข้ารหัส H.264 — เบาเครื่องและดีเลย์ต่ำมาก · ปิดเพื่อกลับไปใช้แบบเดิม (มีผลกับปลายทางที่เริ่มใหม่)') : ''}
+        ${sw('pauseAuto', settings.pauseAuto !== false, 'พักคลิปนอกจออัตโนมัติ', `วิดีโอ / Playlist ที่ไม่ได้อยู่บน Program / Preview / Overlay เล่นค้างไว้ได้ไม่เกิน ${OFFAIR_KEEP} คลิป (เครื่องเริ่มไม่ทันเหลือ 1) ตัวอื่นพักไว้ — ลดการใช้เครื่องเมื่อเปิดคลิปเยอะ · ขึ้นจอแล้วเล่นต่อเอง`)}
         ${sw('pauseOffAir', !!settings.pauseOffAir, 'พักวิดีโอที่ไม่ได้ออกอากาศ', 'คลิปที่ไม่ได้อยู่ใน Program / Preview / Overlay หยุดเล่นเอง (ลดภาระเครื่อง) · ขึ้น Program แล้วเล่นต่อจากเฟรมเดิม')}
         ${sw('playOnCut', settings.playOnCut !== false, 'เล่นวิดีโอเองเมื่อขึ้น Program', 'CUT / AUTO แล้วคลิปที่หยุดอยู่เริ่มเล่นจากเฟรมที่เห็นใน Preview')}
         ${row('ขนาดแผงต่าง ๆ', '<button type="button" class="btn btn-sm" data-x-act="layout">คืนขนาดเริ่มต้น</button>')}
@@ -9359,6 +9370,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       if (k === 'keepAwake') { settings.keepAwake = e.target.checked; saveSettings(); updateOnAir(); }
       else if (k === 'playOnCut') { settings.playOnCut = e.target.checked; saveSettings(); }
       else if (k === 'pauseOffAir') { settings.pauseOffAir = e.target.checked; saveSettings(); }
+      else if (k === 'pauseAuto') { settings.pauseAuto = e.target.checked; saveSettings(); }
       else if (k === 'ndiDirect') { settings.ndiDirect = e.target.checked; saveSettings(); }
       else if (k === 'vcam' || k === 'vcamSize') {
         const on = k === 'vcam' ? e.target.checked : vcam.running, size = $('[data-x=vcamSize]', modal).value;
