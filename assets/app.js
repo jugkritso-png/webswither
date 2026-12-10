@@ -623,6 +623,28 @@
      แหล่งที่ไม่ได้ใช้: แอนิเมชันเดินช้าลง ไม่ถอดรหัสเฟรมล่วงหน้า ภาพย่อบนการ์ดอัปเดต 2 ครั้งต่อวินาที */
   let usedSet = new Set(), usedAt = -1;
   let extout = null; // เอาต์พุตภายนอก → assets/js/extout.js
+  // สถิติประสิทธิภาพ (แถบสถานะ “ประมวลผล” + ชุดทดสอบ perfbench): เวลาต่อเฟรมแยกส่วน · เฟรมตก · เธรดหลักไม่ว่าง (long task)
+  //   seg: pgm = วาด Program/Preview · thumbs = ภาพย่อบนการ์ด · out = ส่งออก NDI / OMT / เอาต์พุตภายนอก · total = ทั้งเฟรม
+  const pstat = {
+    acc: { n: 0, pgm: 0, thumbs: 0, out: 0, total: 0, max: 0 }, last: { n: 0, pgm: 0, thumbs: 0, out: 0, total: 0, max: 0 }, since: 0,
+    dropped: 0, drops: [], busy: 0, busyAcc: 0,
+    add(seg) { const a = this.acc; a.n++; for (const k in seg) a[k] += seg[k]; if (seg.total > a.max) a.max = seg.total; },
+    roll(now) {
+      if (now - this.since < 1000) return;
+      const a = this.acc, n = a.n || 1;
+      this.last = { n: a.n, pgm: a.pgm / n, thumbs: a.thumbs / n, out: a.out / n, total: a.total / n, max: a.max };
+      this.acc = { n: 0, pgm: 0, thumbs: 0, out: 0, total: 0, max: 0 };
+      this.busy = this.busyAcc; this.busyAcc = 0; this.since = now;
+      while (this.drops.length && now - this.drops[0] > 60000) this.drops.shift();
+    },
+    // เฟรมที่ควรวาดแต่ไม่ได้วาด (ช่วงห่างเกิน 1.5 เท่าของเฟรมเรตเอาต์พุต) — ไม่นับตอนแท็บถูกซ่อน
+    gap(dt, iv, now) { if (document.hidden || dt < iv * 1.5 || dt > 2000) return; const k = Math.round(dt / iv) - 1; this.dropped += k; for (let i = 0; i < k; i++) this.drops.push(now); },
+    snap() { return { ...this.last, dropped: this.dropped, dropped60: this.drops.length, busy: this.busy }; },
+    reset() { this.dropped = 0; this.drops = []; }
+  };
+  try {
+    new PerformanceObserver(l => { for (const e of l.getEntries()) pstat.busyAcc += e.duration; }).observe({ type: 'longtask', buffered: false });
+  } catch (e) { /* เบราว์เซอร์นี้ไม่มี long task */ }
   function liveSet() {
     if (usedAt === frameNo) return usedSet;
     const s = new Set();
@@ -1178,6 +1200,7 @@
   let lastFrame = 0, lastThumbs = 0, frameCount = 0, fps = 0, fpsSince = performance.now(), renderMs = 0, frameNo = 0;
 
   function frame(now) {
+    if (lastFrame) pstat.gap(now - lastFrame, 1000 / Math.min(60, +settings.fps || 30), now);
     const dt = lastFrame ? Math.min(100, now - lastFrame) : 16;
     lastFrame = now;
     const t0 = performance.now();
@@ -1228,6 +1251,7 @@
     }
 
     enforceMarks();
+    const tThumbs = performance.now();
     const thumbsDue = now - lastThumbs > THUMB_MS[load.level];
     if (thumbsDue) { lastThumbs = now; transport.update(); lufs.render(); pauseOffAir(now); }
     for (const inp of inputs) {
@@ -1246,6 +1270,7 @@
       drawThumb(ctx, inp, ctx.canvas.width, ctx.canvas.height);
       inp._thumbN = (inp._thumbN || 0) + 1;
     }
+    const tAudio = performance.now();
     audio.tick(now);
 
     if (load.extraMs) { const until = performance.now() + load.extraMs; while (performance.now() < until) { /* ชุดทดสอบ: จำลองเครื่องช้า */ } }
@@ -1254,8 +1279,12 @@
     if (now - fpsSince >= 1000) { fps = frameCount * 1000 / (now - fpsSince); frameCount = 0; fpsSince = now; }
     updateLoad(now);
     window.WebMix.wcrec?.rendered?.();
+    const tOut = performance.now();
     pfeedTick();
     if (extout) extout.tick(now, frameNo);
+    const tEnd = performance.now();
+    pstat.add({ pgm: tThumbs - t0, thumbs: tAudio - tThumbs, out: tEnd - tOut, total: tEnd - t0 });
+    pstat.roll(now);
   }
 
   /* ---- ปรับงานตามกำลังเครื่อง: วาดไม่ทันเฟรมเรตเอาต์พุต → ลดงานที่ผู้ชมไม่เห็นก่อน (จอ Preview, ภาพย่อบนการ์ด)
@@ -10361,7 +10390,10 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
   }
 
   function updateStatus() {
-    setStat('#st-engine', `${renderer.label()} · ${fps ? fps.toFixed(0) : '--'} fps · ${renderMs.toFixed(1)} ms${load.level ? ' · ลดงาน Preview' : ''}`, fps && fps < settings.fps * 0.8 ? 'warn' : 'ok');
+    const ps = pstat.snap();
+    setStat('#st-engine', `${renderer.label()} · ${fps ? fps.toFixed(0) : '--'} fps · ${renderMs.toFixed(1)} ms${ps.max ? ` (สูงสุด ${ps.max.toFixed(0)})` : ''} · ตกเฟรม ${ps.dropped60}/นาที${load.level ? ' · ลดงาน Preview' : ''}`,
+      (fps && fps < settings.fps * 0.8) || ps.dropped60 > settings.fps ? 'warn' : 'ok');
+    $('#st-engine').title = `วาดต่อเฟรม: Program/Preview ${ps.pgm.toFixed(1)} · การ์ด ${ps.thumbs.toFixed(1)} · ส่งออก ${ps.out.toFixed(1)} ms · เฟรมตกทั้งหมด ${ps.dropped} · เธรดหลักไม่ว่าง ${Math.round(ps.busy)} ms/วินาที`;
     setStat('#st-output', `${W}×${H} ${formatTag(Math.min(W, H), settings.fps)} · ${settings.videoKbps} kbps`, 'ok');
     if (streamer.state === 'live') {
       const slow = streamer.ws && streamer.ws.bufferedAmount > 2e6;
@@ -11237,7 +11269,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level }), load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop };
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop };
   }
 
   boot();
