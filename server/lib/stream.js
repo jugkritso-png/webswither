@@ -223,7 +223,7 @@ function handleStream(ws, req, auth, reqUrl) {
     const url = String(raw.url || '');
     if (!id) return;
     if (!OUTPUT_RE(url)) {
-      send({ type: 'status', destinations: [{ id, name: String(raw.name || ''), state: 'error', message: /^(ndi|omt):\/\//i.test(String(raw.url || '')) ? NET_ONLY_DESKTOP : 'URL ต้องเป็น rtmp://, rtmps:// หรือ srt://host:port', kbps: 0 }] });
+      send({ type: 'status', destinations: [{ id, name: String(raw.name || ''), state: 'error', message: /^(ndi|omt|lan):\/\//i.test(String(raw.url || '')) ? NET_ONLY_DESKTOP : 'URL ต้องเป็น rtmp://, rtmps:// หรือ srt://host:port', kbps: 0 }] });
       return;
     }
     if (SRT_RE.test(url) && !SRT_SUPPORTED) {
@@ -294,7 +294,7 @@ function handleStream(ws, req, auth, reqUrl) {
         stopDest(msg.id);
       } else if (msg.type === 'probe' && msg.destination && typeof msg.destination === 'object') {
         const id = String(msg.destination.id || '').slice(0, 40), url = String(msg.destination.url || '');
-        if (!OUTPUT_RE(url)) send({ type: 'probe', id, ok: false, message: /^(ndi|omt):\/\//i.test(url) ? 'ส่งออกในวง LAN — ไม่ต้องตรวจรหัส' : 'URL ต้องเป็น rtmp://, rtmps:// หรือ srt://host:port' });
+        if (!OUTPUT_RE(url)) send({ type: 'probe', id, ok: false, message: /^(ndi|omt|lan):\/\//i.test(url) ? 'ส่งออกในวง LAN — ไม่ต้องตรวจรหัส' : 'URL ต้องเป็น rtmp://, rtmps:// หรือ srt://host:port' });
         else probeDest(url).then(r => send({ type: 'probe', id, ...r }));
       }
       return;

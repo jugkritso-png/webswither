@@ -21,6 +21,7 @@
 
 pub mod feed;
 mod ingest;
+pub mod lanview;
 pub mod netvideo;
 
 use std::collections::HashMap;
@@ -626,7 +627,7 @@ async fn handle_conn(
 async fn probe_dest(ffmpeg: &str, url: &str) -> (bool, String) {
     if !is_rtmp(url) && !is_srt(url) {
         let l = url.to_ascii_lowercase();
-        let msg = if l.starts_with("ndi://") || l.starts_with("omt://") {
+        let msg = if l.starts_with("ndi://") || l.starts_with("omt://") || l.starts_with("lan://") {
             "ส่งออกในวง LAN — ไม่ต้องตรวจรหัส"
         } else {
             "URL ต้องเป็น rtmp://, rtmps:// หรือ srt://host:port"
@@ -1455,7 +1456,11 @@ impl Session {
             return;
         }
         let net = netvideo::parse_url(&url);
-        if !is_rtmp(&url) && !is_srt(&url) && net.is_none() {
+        let lan = lanview::is_lan(&url);
+        if lan && lanview::parse_url(&url).is_none() {
+            return self.dest_error(&id, &name, "ลิงก์ดูในวง LAN ไม่ถูกต้อง");
+        }
+        if !is_rtmp(&url) && !is_srt(&url) && net.is_none() && !lan {
             return self.dest_error(
                 &id,
                 &name,
@@ -1494,7 +1499,7 @@ impl Session {
             }
             let d = st.dests.iter_mut().find(|d| d.id == id).unwrap();
             d.url = url;
-            d.vertical = if net.is_some() {
+            d.vertical = if net.is_some() || lan {
                 String::new()
             } else {
                 vertical.clone()
@@ -1505,7 +1510,7 @@ impl Session {
                 return self.report();
             }
         }
-        if !vertical.is_empty() && net.is_none() {
+        if !vertical.is_empty() && net.is_none() && !lan {
             self.start_vertical(&vertical);
         }
         self.spawn_dest(&id);
@@ -1560,6 +1565,8 @@ impl Session {
             None => None,
         };
         let (nw, nh) = (((self.height * 16 / 9) + 1) & !1, self.height & !1);
+        let mut lan_key: Option<String> = None;
+        let mut lan_view = String::new();
         let mut args: Vec<String> = if net.is_some() {
             vec!["-hide_banner", "-loglevel", "error", "-nostats"]
         } else {
@@ -1619,6 +1626,32 @@ impl Session {
                 "f32le".into(),
                 format!("tcp://127.0.0.1:{port}"),
             ]);
+        } else if let Some((key, title)) = lanview::parse_url(&url) {
+            // LiveLan: ตัดเป็น HLS ช่วงละ 1 คีย์เฟรม (2 วินาที) ลงโฟลเดอร์ชั่วคราว ให้เบราว์เซอร์ในวง LAN ดึงไปเล่น
+            let (dir, view) = match lanview::register(&key, &title) {
+                Ok(v) => v,
+                Err(e) => return self.dest_failed(id, &e),
+            };
+            lan_key = Some(key);
+            lan_view = view;
+            args.extend(
+                [
+                    "-c",
+                    "copy",
+                    "-f",
+                    "hls",
+                    "-hls_time",
+                    "2",
+                    "-hls_list_size",
+                    "6",
+                    "-hls_flags",
+                    "delete_segments+independent_segments+omit_endlist+temp_file",
+                    "-hls_segment_filename",
+                ]
+                .map(String::from),
+            );
+            args.push(dir.join("seg_%05d.ts").to_string_lossy().into_owned());
+            args.push(dir.join("index.m3u8").to_string_lossy().into_owned());
         } else {
             args.push("-c".into());
             args.push("copy".into());
@@ -1633,6 +1666,9 @@ impl Session {
         let mut child: Child = match child {
             Ok(c) => c,
             Err(e) => {
+                if let Some(k) = &lan_key {
+                    lanview::unregister(k);
+                }
                 let mut st = self.st.lock().unwrap();
                 if let Some(d) = st.dests.iter_mut().find(|d| d.id == id) {
                     d.state = "error";
@@ -1648,6 +1684,9 @@ impl Session {
             if let Some(d) = st.dests.iter_mut().find(|d| d.id == id) {
                 d.tx = Some(tx);
                 d.queued = queued.clone();
+                if !lan_view.is_empty() {
+                    d.message = format!("ดูในเบราว์เซอร์: {lan_view}");
+                }
             }
         }
         let mut stdin = child.stdin.take().unwrap();
@@ -1732,6 +1771,18 @@ impl Session {
                     }
                 }
             };
+            // รุ่นใหม่เริ่มไปแล้ว (หยุดแล้วเริ่มใหม่เร็ว ๆ) = โฟลเดอร์เป็นของรุ่นใหม่ ไม่ลบ
+            if let Some(k) = &lan_key {
+                let current =
+                    s.st.lock()
+                        .unwrap()
+                        .dests
+                        .iter()
+                        .any(|d| d.id == id && d.generation == generation);
+                if current {
+                    lanview::unregister(k);
+                }
+            }
             let was_live;
             let retry = {
                 let mut st = s.st.lock().unwrap();

@@ -2820,6 +2820,22 @@
     "ติดตั้งกล้องเสมือน (ครั้งแรก)": "Install virtual camera (first time)",
     "ติดตั้งกล้องเสมือนแล้ว — กดเปิดกล้องเสมือนได้เลย": "Virtual camera installed — you can turn it on now",
     "ติดตั้งกล้องเสมือนไม่สำเร็จ: {}": "Installing the virtual camera failed: {}",
-    "ทีวี": "TV", "หน้า": "Page", "รายการ": "Item", "ความยาว": "Length", "เหลือ": "Remain", "สไลด์": "Slides"
+    "ทีวี": "TV", "หน้า": "Page", "รายการ": "Item", "ความยาว": "Length", "เหลือ": "Remain", "สไลด์": "Slides",
+    "LiveLan (ดูในเบราว์เซอร์ วง LAN)": "LiveLan (watch in a browser on the LAN)",
+    "มือถือ / แท็บเล็ต / คอมในวงเดียวกันเปิดดู Program ในเบราว์เซอร์ได้ ไม่ต้องติดตั้งอะไร · ใช้ได้ในแอปเดสก์ท็อป · เมื่อเริ่มแล้วกด “ลิงก์ดู” ในหน้าต่างไลฟ์เพื่อรับลิงก์ / QR": "Phones, tablets and computers on the same network can watch Program in a browser, nothing to install · desktop app only · once started, press “Viewer link” in the Live window for the link / QR",
+    "ชื่อที่แสดง เช่น WebMix Program": "Display name, e.g. WebMix Program",
+    "ลิงก์ดู": "Viewer link",
+    "ลิงก์ + QR สำหรับเปิดดูในเบราว์เซอร์": "Link + QR to watch in a browser",
+    "ดูในเบราว์เซอร์ — {}": "Watch in a browser — {}",
+    "ดูในเบราว์เซอร์: {}": "Watch in a browser: {}",
+    "LiveLan “{}” — ดูในเบราว์เซอร์ในวง LAN": "LiveLan “{}” — watch in a browser on the LAN",
+    "เครื่องที่ต่อ Wi-Fi / LAN วงเดียวกับเครื่องนี้ สแกน QR หรือเปิดลิงก์นี้ในเบราว์เซอร์ (Safari, Chrome, Edge) · ภาพช้ากว่าจริงราว 4–8 วินาที · ส่งให้เฉพาะคนที่ควรดู": "Devices on the same Wi-Fi / LAN as this computer can scan the QR or open this link in a browser (Safari, Chrome, Edge) · the picture runs about 4–8 seconds behind · share it only with people who should watch",
+    "เปิดไม่ขึ้น? อนุญาตแอป WebMix ในไฟร์วอลล์ (Windows: เครือข่ายส่วนตัว · Mac: “อนุญาตการเชื่อมต่อขาเข้า”) และตรวจว่าไม่ได้ต่อ Wi-Fi แขกที่แยกเครื่องออกจากกัน": "Won’t open? Allow WebMix through the firewall (Windows: private networks · Mac: “Allow incoming connections”) and make sure you aren’t on a guest Wi-Fi that isolates devices",
+    "ลิงก์ดูในวง LAN ไม่ถูกต้อง": "Invalid LAN viewer link",
+    "เปิดพอร์ตสำหรับดูในวง LAN ไม่ได้": "Couldn’t open a port for LAN viewing",
+    "สร้างโฟลเดอร์ชั่วคราวไม่ได้: {}": "Couldn’t create a temporary folder: {}",
+    "NDI / OMT / LiveLan ใช้ได้กับ Gateway ในแอปเดสก์ท็อป WebMix Pro (ต้องอยู่ในวง LAN เดียวกับแหล่งสัญญาณ) — Gateway บนเซิร์ฟเวอร์ใช้ไม่ได้": "NDI / OMT / LiveLan work with the Gateway in the WebMix Pro desktop app (on the same LAN as the source) — not with a server Gateway",
+    "{}ลิงก์ดู": "{1}Viewer link",
+    "{}คัดลอก": "{1}Copy",
   });
 })(window.WebMix = window.WebMix || {});

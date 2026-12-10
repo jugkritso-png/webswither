@@ -1723,6 +1723,9 @@ html[data-cards=l] .card-num, html[data-cards=l] .card-tally { font-size: 14px; 
 /* NDI / OMT: ปลายทางในวง LAN ไม่มี Stream Key / ปุ่มทดสอบ / แนวตั้ง */
 .dest-net-note { display: none; grid-column: 2 / -1; margin: 0; font-size: 12px; color: var(--muted); }
 .dest-row.is-net .dest-net-note { display: block; }
+.dest-lan-note { display: none; grid-column: 2 / -1; margin: 0; font-size: 12px; color: var(--muted); }
+.dest-row.is-lan .dest-net-note { display: none; }
+.dest-row.is-lan .dest-lan-note { display: block; }
 .dest-row:not(.is-ndi) .dest-ndi-only { display: none; }
 .dest-row.is-net [data-f=key], .dest-row.is-net .dest-paste, .dest-row.is-net .dest-test { display: none; }
 .dest-row.is-net [data-f=server] { grid-column: span 2; }

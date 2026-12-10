@@ -37,7 +37,7 @@ const usedPorts = new Set();
 
 const MAX_SRT_INPUTS = Number(process.env.MAX_SRT_INPUTS) || 0;
 
-const NET_ONLY_DESKTOP = 'NDI / OMT ใช้ได้กับ Gateway ในแอปเดสก์ท็อป WebMix Pro (ต้องอยู่ในวง LAN เดียวกับแหล่งสัญญาณ) — Gateway บนเซิร์ฟเวอร์ใช้ไม่ได้';
+const NET_ONLY_DESKTOP = 'NDI / OMT / LiveLan ใช้ได้กับ Gateway ในแอปเดสก์ท็อป WebMix Pro (ต้องอยู่ในวง LAN เดียวกับแหล่งสัญญาณ) — Gateway บนเซิร์ฟเวอร์ใช้ไม่ได้';
 
 function ingestControl(ws, req, auth) {
   const tag = `[${auth.ip} ${auth.user.name} srt-in]`;

@@ -44,7 +44,9 @@
     custom: { label: 'RTMP อื่น ๆ (กำหนดเอง)', server: '' },
     // ส่ง Program ออกในวง LAN ให้ vMix / OBS / เครื่องอื่นรับ (แอปเดสก์ท็อป) — ช่อง server = ชื่อแหล่ง
     ndi: { label: 'NDI® (ส่งออกในวง LAN)', server: '', net: true },
-    omt: { label: 'OMT (ส่งออกในวง LAN)', server: '', net: true }
+    omt: { label: 'OMT (ส่งออกในวง LAN)', server: '', net: true },
+    // LiveLan: มือถือ / แท็บเล็ต / คอมในวงเดียวกันเปิดดู Program ในเบราว์เซอร์ (แอปเดสก์ท็อป) — ช่อง server = ชื่อที่แสดง
+    lan: { label: 'LiveLan (ดูในเบราว์เซอร์ วง LAN)', server: '', net: true, lan: true }
   };
   const RESOLUTIONS = { '720p': [1280, 720], '1080p': [1920, 1080], '1440p': [2560, 1440], '2160p': [3840, 2160] };
   const RES_LABEL = { '720p': '1280 × 720 (HD 720p)', '1080p': '1920 × 1080 (Full HD 1080p)', '1440p': '2560 × 1440 (QHD 1440p)', '2160p': '3840 × 2160 (4K UHD)' };
@@ -159,8 +161,15 @@
   const isSrt = d => d.platform === 'srt';
   const isNet = d => !!PLATFORMS[d.platform]?.net;
   const netName = d => d.server.trim().replace(/[\x00-\x1f]/g, '').slice(0, 60) || 'WebMix Program';
+  const isLan = d => d.platform === 'lan';
+  // NDI / OMT (ส่งภาพดิบ) — LiveLan ใช้สตรีม H.264 ที่เข้ารหัสแล้ว ไม่ต้องเปิดการส่งภาพตรง
+  const isNdiOmt = d => isNet(d) && !isLan(d);
+  // ลิงก์ดูของ LiveLan จากสถานะปลายทาง (Gateway ส่งมาเป็น "ดูในเบราว์เซอร์: http://…")
+  const lanLink = st => (/https?:\/\/\S+/.exec(st?.message || '') || [])[0] || '';
   // SRT: ส่ง MPEG-TS แบบ caller ไปที่ srt://host:port พร้อม Stream ID, รหัสเข้ารหัส (AES) และค่า latency
   function destUrl(d) {
+    // LiveLan: id ของปลายทาง (สุ่ม) เป็นกุญแจในลิงก์ดู — คนในวงที่ไม่มีลิงก์ดูไม่ได้
+    if (isLan(d)) return `lan://${String(d.id).toLowerCase().replace(/[^a-z0-9]/g, '').padEnd(6, '0')}?name=${encodeURIComponent(netName(d))}`;
     if (isNet(d)) return `${d.platform}://${netName(d)}`;
     const server = d.server.trim().replace(/\/+$/, '');
     if (isSrt(d)) {
@@ -174,6 +183,7 @@
     return d.key.trim() ? `${server}/${d.key.trim()}` : server;
   }
   function destMasked(d) {
+    if (isLan(d)) return `LiveLan “${netName(d)}” — ดูในเบราว์เซอร์ในวง LAN`;
     if (isNet(d)) return `${d.platform.toUpperCase()} “${netName(d)}” ในวง LAN`;
     const server = d.server.trim().replace(/\/+$/, '');
     if (isSrt(d)) return `${server.replace(/\?.*$/, '')} · ${d.latency} ms${d.key.trim() ? ' · ID ••••' + d.key.trim().slice(-4) : ''}${d.passphrase ? ' · 🔒' : ''}`;
@@ -181,7 +191,7 @@
   }
   const hostOf = d => (/^(?:rtmps?|srt):\/\/([^/:?]+)/i.exec(d.server) || [])[1];
   const baseLabel = d => d.platform === 'custom' ? (hostOf(d) || 'RTMP')
-    : isSrt(d) ? `SRT ${hostOf(d) || ''}`.trim() : isNet(d) ? `${d.platform.toUpperCase()} ${netName(d)}` : PLATFORMS[d.platform].label;
+    : isSrt(d) ? `SRT ${hostOf(d) || ''}`.trim() : isLan(d) ? `LiveLan ${netName(d)}` : isNet(d) ? `${d.platform.toUpperCase()} ${netName(d)}` : PLATFORMS[d.platform].label;
   function destLabel(d) {
     if (!d) return '';
     const base = baseLabel(d);
@@ -7709,7 +7719,7 @@ onmessage = async e => {
      ไม่ต้องเข้ารหัส H.264 แล้วถอดกลับ: เบาเครื่องกว่ามาก ดีเลย์ ~1 เฟรม · ปิดได้ในตั้งค่า (สตรีม) */
   const pfeed = { on: false, gl: null, prog: null, tex: null, buf: null, busy: false, sent: 0, drops: 0, proc: null, sink: null, checkAt: 0 };
   const pfeedWanted = () => !!(desktop && !desktop.mobile && desktop.programFeed && usingLocalGateway() && settings.ndiDirect !== false);
-  const netRunning = () => settings.destinations.some(d => isNet(d) && isRunning(d.id));
+  const netRunning = () => settings.destinations.some(d => isNdiOmt(d) && isRunning(d.id));
   function pfeedStart() {
     if (pfeed.on || !pfeedWanted()) return Promise.resolve();
     pfeed.on = true;
@@ -7877,7 +7887,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
 
     for (const d of list) streamer.dests.set(d.id, { state: 'connecting', message: '', kbps: 0 });
     // NDI / OMT: เปิดการส่งภาพตรงก่อน Gateway เริ่มปลายทาง (ปลายทางเลือกเส้นทางตอนเริ่ม)
-    const feedReady = list.some(isNet) ? pfeedStart() : Promise.resolve();
+    const feedReady = list.some(isNdiOmt) ? pfeedStart() : Promise.resolve();
     if (streamer.reconnecting && !streamer.ws) {
       // กำลังรอเชื่อมต่อใหม่ — ปลายทางนี้จะเริ่มพร้อมกันเมื่อเชื่อมต่อได้
     } else if (streamer.ws) {
@@ -8349,6 +8359,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
           <span class="dest-dot"></span><span class="lv-abbr lv-${esc(d.platform)}" aria-hidden="true">${esc((pf.label || '?').slice(0, 2).toUpperCase())}</span>
           <div class="dest-info"><b>${esc(destLabel(d))}</b><small>${esc((state === 'error' || (isNet(d) && state === 'live')) && st.message ? st.message : destMasked(d))}</small></div>
           <span class="dest-state">${text[state]}${state === 'live' && st.kbps && !isNet(d) ? ` · ${st.kbps} kbps` : ''}</span>
+          ${isLan(d) && running && lanLink(st) ? `<button type="button" class="btn btn-sm" data-lan-show="${esc(d.id)}" title="ลิงก์ + QR สำหรับเปิดดูในเบราว์เซอร์">${icon('phone')}ลิงก์ดู</button>` : ''}
           <button type="button" class="btn btn-sm ${running ? 'btn-danger' : 'btn-green'}" data-dest-toggle="${esc(d.id)}" data-on="${running ? 0 : 1}">${running ? 'หยุด' : 'เริ่ม'}</button>
         </div>`;
     }).join('') || '<p class="note">ยังไม่มีปลายทาง — กด “แก้ไขปลายทาง” เพื่อเพิ่ม</p>';
@@ -9464,6 +9475,30 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     });
   }
 
+  // LiveLan: ลิงก์ + QR ให้มือถือ / แท็บเล็ต / คอมในวงเดียวกันเปิดดู Program ในเบราว์เซอร์
+  function showLanLink(id) {
+    const d = settings.destinations.find(x => x.id === id), link = lanLink(streamer.dests.get(id));
+    if (!d || !link) return;
+    dialog({
+      title: `ดูในเบราว์เซอร์ — ${netName(d)}`,
+      body: `<p class="note">เครื่องที่ต่อ Wi-Fi / LAN วงเดียวกับเครื่องนี้ สแกน QR หรือเปิดลิงก์นี้ในเบราว์เซอร์ (Safari, Chrome, Edge) · ภาพช้ากว่าจริงราว 4–8 วินาที · ส่งให้เฉพาะคนที่ควรดู</p>
+        <div class="link-row"><input class="input mono lan-link" readonly value="${esc(link)}"><button type="button" class="btn lan-copy">${icon('copy')}คัดลอก</button></div>
+        <div class="qr-box lan-qr" style="margin:14px auto 0;width:max-content"></div>
+        <p class="note">เปิดไม่ขึ้น? อนุญาตแอป WebMix ในไฟร์วอลล์ (Windows: เครือข่ายส่วนตัว · Mac: “อนุญาตการเชื่อมต่อขาเข้า”) และตรวจว่าไม่ได้ต่อ Wi-Fi แขกที่แยกเครื่องออกจากกัน</p>`,
+      actions: [{ label: 'ปิด', primary: true }],
+      onOpen(modal) {
+        const q = $('.lan-qr', modal);
+        if (typeof QRCode !== 'undefined') new QRCode(q, { text: link, width: 200, height: 200, correctLevel: QRCode.CorrectLevel.M });
+        else q.remove();
+        $('.lan-copy', modal).addEventListener('click', () => (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject())
+          .then(() => toast('คัดลอกลิงก์แล้ว', 'success', 2000)).catch(() => { $('.lan-link', modal).select(); }));
+      }
+    });
+  }
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-lan-show]');
+    if (b) showLanLink(b.dataset.lanShow);
+  });
   function copyText(text) {
     (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
       .then(() => toast('คัดลอกลิงก์แล้ว — เปิดในเบราว์เซอร์เพื่อดาวน์โหลด', 'success'))
@@ -9738,7 +9773,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         const addBtn = $('.dest-add', modal);
         const showKeys = $('.dest-showkeys', modal);
         const rowHtml = d => `
-          <div class="dest-row ${d.enabled ? '' : 'is-disabled'} ${isNet(d) ? 'is-net' : ''} ${d.platform === 'ndi' ? 'is-ndi' : ''}" data-id="${esc(d.id)}">
+          <div class="dest-row ${d.enabled ? '' : 'is-disabled'} ${isNet(d) ? 'is-net' : ''} ${d.platform === 'ndi' ? 'is-ndi' : ''} ${isLan(d) ? 'is-lan' : ''}" data-id="${esc(d.id)}">
             <label class="dest-enable" title="สตรีมไปปลายทางนี้"><input type="checkbox" data-f="enabled" ${d.enabled ? 'checked' : ''}></label>
             <select class="select" data-f="platform" aria-label="แพลตฟอร์ม">
               ${Object.entries(PLATFORMS).map(([k, p]) => `<option value="${k}" ${d.platform === k ? 'selected' : ''}>${p.label}</option>`).join('')}
@@ -9756,6 +9791,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
               </select>
             </div>
             <p class="dest-net-note">เครื่องอื่นในวง LAN (vMix, OBS + DistroAV, NDI Studio Monitor) จะเห็น Program ในชื่อนี้ · ใช้ได้ในแอปเดสก์ท็อป${'' /* NDI ต้องติดตั้ง NDI Tools */}<span class="dest-ndi-only"> · ต้องติดตั้ง NDI Tools (ฟรี) จาก ndi.video ก่อน</span></p>
+            <p class="dest-lan-note">มือถือ / แท็บเล็ต / คอมในวงเดียวกันเปิดดู Program ในเบราว์เซอร์ได้ ไม่ต้องติดตั้งอะไร · ใช้ได้ในแอปเดสก์ท็อป · เมื่อเริ่มแล้วกด “ลิงก์ดู” ในหน้าต่างไลฟ์เพื่อรับลิงก์ / QR</p>
           </div>`;
         const syncAdd = () => { addBtn.disabled = $$('.dest-row', list).length >= MAX_DESTINATIONS; };
         list.innerHTML = settings.destinations.map(rowHtml).join('');
@@ -9809,7 +9845,8 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
             row.querySelector('[data-f=orient]').value = p.vertical ? 'vcrop' : 'h';
             row.classList.toggle('is-net', !!p.net);
             row.classList.toggle('is-ndi', e.target.value === 'ndi');
-            server.placeholder = p.net ? 'ชื่อแหล่ง เช่น WebMix Program' : srt ? 'srt://host:9000' : 'rtmp://...';
+            row.classList.toggle('is-lan', e.target.value === 'lan');
+            server.placeholder = p.lan ? 'ชื่อที่แสดง เช่น WebMix Program' : p.net ? 'ชื่อแหล่ง เช่น WebMix Program' : srt ? 'srt://host:9000' : 'rtmp://...';
             row.querySelector('[data-f=key]').placeholder = srt ? 'Stream ID (ถ้ามี)' : 'Stream Key';
             row.querySelector('.dest-srt').hidden = !srt;
           }
@@ -11462,7 +11499,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop };
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop };
   }
 
   boot();
