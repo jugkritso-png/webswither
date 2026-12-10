@@ -1905,6 +1905,60 @@
     if (btn) btn.innerHTML = icon(inp.el.paused ? 'play' : 'pause');
   }
 
+  /* ------------------------------------------------------ กราฟิก / ซ้อนภาพ แบบหน้าต่างลอย (คอมพิวเตอร์) */
+  // จอกว้าง + เมาส์: แผงซ้อนภาพ / ป้ายชื่อ / ภาพซ้อนมุม / ฉากเขียว / คอมเมนต์ / Macro ไม่กินคอลัมน์ —
+  // เลือกจากเมนูมุมล่างขวา แล้วเปิดเป็นหน้าต่างลอย (ปิดด้วย Esc / คลิกนอกหน้าต่าง) · มือถือ / แท็บเล็ตใช้เลย์เอาต์เดิม
+  const gfxPop = {
+    get panel() { return $('.overlays-panel'); },
+    floating() { const p = this.panel; if (!p) return false; const cs = getComputedStyle(p); return cs.position === 'fixed' || cs.display === 'none'; },
+    isOpen() { return !!this.panel?.classList.contains('is-pop'); },
+    items() { return $$('.overlays-panel .tab').map(t => ({ tab: t.dataset.tab, name: t.firstChild.textContent.trim(), live: t.classList.contains('is-live') })); },
+    open(tab) {
+      this.menu(false);
+      const t = tab && $(`.overlays-panel .tab[data-tab="${tab}"]`);
+      if (t) t.click();
+      this.panel.classList.add('is-pop');
+      $('#gfx-pop-bd').hidden = false;
+      const f = $('.overlays-panel .pane.is-active input, .overlays-panel .pane.is-active select, .overlays-panel .pane.is-active button');
+      if (f) f.focus({ preventScroll: true });
+    },
+    close() { this.panel?.classList.remove('is-pop'); const bd = $('#gfx-pop-bd'); if (bd) bd.hidden = true; },
+    menu(on) {
+      const m = $('#gfx-dd-menu'), b = $('#gfx-dd-btn');
+      if (!m) return;
+      if (on == null) on = m.hidden;
+      if (on) m.innerHTML = this.items().map(i => `<button type="button" role="menuitem" data-gfx="${i.tab}"><span>${esc(i.name)}</span>${i.live ? '<span class="gfx-live">LIVE</span>' : ''}</button>`).join('');
+      m.hidden = !on;
+      b.setAttribute('aria-expanded', String(on));
+      if (on) m.querySelector('button')?.focus();
+    },
+    sync() { $('#gfx-dd-btn')?.classList.toggle('is-live', $$('.overlays-panel .tab').some(t => t.classList.contains('is-live'))); },
+    init() {
+      const b = $('#gfx-dd-btn'), m = $('#gfx-dd-menu');
+      if (!b || !m) return;
+      b.addEventListener('click', e => { e.stopPropagation(); this.menu(); });
+      m.addEventListener('click', e => { const it = e.target.closest('[data-gfx]'); if (it) this.open(it.dataset.gfx); });
+      m.addEventListener('keydown', e => {
+        const all = $$('button', m), i = all.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus(); }
+      });
+      document.addEventListener('click', e => { if (!m.hidden && !e.target.closest('.gfx-dd')) this.menu(false); });
+      $('#gfx-pop-bd').addEventListener('click', () => this.close());
+      $('[data-gfx-close]')?.addEventListener('click', () => this.close());
+      // Esc: ปิดเมนูก่อน แล้วจึงปิดหน้าต่าง — ถ้ามีหน้าต่างอื่นซ้อนอยู่ด้านบน ปล่อยให้หน้าต่างนั้นปิดก่อน
+      document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape') return;
+        if (!m.hidden) { this.menu(false); b.focus(); e.stopPropagation(); return; }
+        if (this.isOpen() && !$('.modal-backdrop')) { this.close(); e.stopPropagation(); }
+      }, true);
+      new MutationObserver(() => this.sync()).observe($('.overlays-panel .tabs'), { subtree: true, attributes: true, attributeFilter: ['class'] });
+      // หน้าจอเปลี่ยนเป็นแบบแท็บเล็ต / มือถือ → แผงกลับเข้าเลย์เอาต์ปกติ
+      const mq = matchMedia('(min-width: 1024px) and (pointer: fine)');
+      if (mq.addEventListener) mq.addEventListener('change', () => { this.close(); layoutSize.apply(); });
+      this.sync();
+    }
+  };
+
   /* ------------------------------------------------------ resizable layout */
   // ลากเส้นแบ่งปรับขนาด: ↕ จอ Preview/Program กับแผงด้านล่าง · ↔ คอลัมน์ แหล่งภาพ | ซ้อนภาพ | เสียง
   // ค่าเก็บในเครื่อง (ตัวแปร CSS บน <html>) · ดับเบิลคลิก = ค่าเริ่มต้น · โฟกัสแล้วกดลูกศรได้ · จอแคบ/มือถือใช้เลย์เอาต์อัตโนมัติ
@@ -1914,7 +1968,8 @@
     apply() {
       const v = this.v, r = this.root.style;
       if (v.mon) r.setProperty('--mon-vh', `${v.mon}vh`); else r.removeProperty('--mon-vh');
-      if (v.b && v.c) { r.setProperty('--ws-b', `${v.b}px`); r.setProperty('--ws-c', `${v.c}px`); } else { r.removeProperty('--ws-b'); r.removeProperty('--ws-c'); }
+      if (v.c && (v.b || gfxPop.floating())) r.setProperty('--ws-c', `${v.c}px`); else r.removeProperty('--ws-c');
+      if (v.b && v.c) r.setProperty('--ws-b', `${v.b}px`); else r.removeProperty('--ws-b');
       requestAnimationFrame(() => this.place());
     },
     save() { store.set('layoutSize', this.v); this.apply(); },
@@ -1934,18 +1989,20 @@
       this.save();
     },
     cols() {
-      const ws = $('.workspace'), p = [$('.inputs-panel'), $('.overlays-panel'), $('.audio-panel')];
-      return { ws, p, b: p[1].getBoundingClientRect().width, c: p[2].getBoundingClientRect().width, w: ws.clientWidth };
+      const ws = $('.workspace'), p = [$('.inputs-panel'), $('.overlays-panel'), $('.audio-panel')], pop = gfxPop.floating();
+      return { ws, p, pop, b: pop ? 0 : p[1].getBoundingClientRect().width, c: p[2].getBoundingClientRect().width, w: ws.clientWidth };
     },
     setCols(b, c) {
-      const { w } = this.cols(), minA = 380, gaps = 16;
+      const { w, pop } = this.cols(), minA = 380, gaps = 16;
+      if (pop) { this.v.c = Math.round(clamp(c, 240, w - 8 - minA)); this.save(); return; }
       c = clamp(c, 240, w - gaps - minA - 220);
       b = clamp(b, 220, w - gaps - minA - c);
       this.v.b = Math.round(b); this.v.c = Math.round(c); this.save();
     },
     place() {
-      const { ws, p } = this.cols();
-      $$('.split-v', ws).forEach((h, i) => { h.style.left = `${p[i + 1].offsetLeft - 4}px`; });
+      const { ws, p, pop } = this.cols();
+      // กราฟิกเป็นหน้าต่างลอย: เหลือเส้นแบ่งเดียวระหว่าง แหล่งภาพ | เสียง
+      $$('.split-v', ws).forEach((h, i) => { h.hidden = pop && i === 0; h.style.left = `${p[pop ? 2 : i + 1].offsetLeft - 4}px`; });
     },
     drag(el, onMove) {
       el.addEventListener('pointerdown', e => {
@@ -10447,6 +10504,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       $$('.tab').forEach(t => t.classList.toggle('is-active', t === tab));
       $$('.pane').forEach(p => p.classList.toggle('is-active', p.dataset.pane === tab.dataset.tab));
     }));
+    gfxPop.init();
 
     bindVcropDrag($('#inputs-grid'));
     bindCardDrag($('#inputs-grid'));
@@ -11164,7 +11222,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level }), load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout };
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level }), load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop };
   }
 
   boot();

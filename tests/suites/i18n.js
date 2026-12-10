@@ -31,7 +31,7 @@ const MAX_SHOW = 12;
   await left('main screen');
   await p.click('[data-action=add-menu]'); await p.waitForTimeout(250); await left('add source menu', '.menu'); await closeAll();
   await p.click('[data-action=add-audio]'); await p.waitForTimeout(250); await left('add audio menu', '.menu'); await closeAll();
-  for (const tab of ['general', 'output', 'stream', 'netvideo', 'audio', 'control', 'system']) {
+  for (const tab of ['general', 'output', 'stream', 'netvideo', 'outputs', 'audio', 'control', 'system']) {
     await p.click('[data-action=settings]'); await p.waitForTimeout(300);
     await p.click(`[data-mtab=${tab}]`); await p.waitForTimeout(250);
     await left(`settings › ${tab}`, '.modal'); await closeAll();
@@ -39,8 +39,10 @@ const MAX_SHOW = 12;
   await p.click('[data-action=help]'); await p.waitForTimeout(300); await left('manual & shortcuts', '.modal'); await closeAll();
   await p.click('[data-action=show]'); await p.waitForTimeout(300); await left('show dialog', '.modal'); await closeAll();
   await p.click('[data-action=stream]'); await p.waitForTimeout(300); await left('stream panel', '.modal, .menu, .m-sheet, .st-panel'); await closeAll();
-  for (const tab of ['title', 'pip', 'key', 'chat', 'macro', 'overlay']) { await p.click(`.tab[data-tab=${tab}]`); await p.waitForTimeout(150); }
+  await p.click('#gfx-dd-btn'); await p.waitForTimeout(150); await left('graphics menu', '#gfx-dd-menu');
+  for (const tab of ['title', 'pip', 'key', 'chat', 'macro', 'overlay']) { await p.evaluate(t => window.webmix.gfxPop.open(t), tab); await p.waitForTimeout(150); }
   await left('graphics tabs (all panes)', '.overlays-panel');
+  await p.evaluate(() => window.webmix.gfxPop.close());
   await p.click('[data-tagact=new]'); await p.waitForTimeout(200); await left('new tag dialog', '.modal');
   await p.fill('.modal input[name=name]', 'Cam'); await p.click('.modal-foot .btn-primary'); await p.waitForTimeout(200);
   await p.click('.src-tagbtn'); await p.waitForTimeout(200); await left('manage tags', '.modal'); await closeAll();

@@ -3157,3 +3157,28 @@ html.is-card-drag, html.is-card-drag * { cursor: grabbing !important; }
 .eo-targets { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; margin: 8px 12px; }
 .eo-targets .check { margin: 0; white-space: nowrap; }
 @media (max-width: 640px) { .eo-st { margin-left: 0; width: 100%; } }
+
+/* กราฟิก / ซ้อนภาพ บนคอมพิวเตอร์: ไม่กินคอลัมน์ของพื้นที่ทำงาน — เลือกจากเมนูมุมล่างขวา แล้วเปิดเป็นหน้าต่างลอย */
+.gfx-dd, .gfx-pop-head, .gfx-pop-bd { display: none; }
+@media (min-width: 1024px) and (pointer: fine) {
+  .workspace { grid-template-columns: minmax(0, 1.7fr) var(--ws-c, minmax(300px, 1fr)); }
+  .overlays-panel { display: none; }
+  .overlays-panel.is-pop {
+    display: flex; position: fixed; z-index: 155; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: min(760px, calc(100vw - 32px)); max-height: min(760px, calc(100vh - 64px));
+    border-color: var(--line-2); box-shadow: 0 30px 80px rgba(0, 0, 0, .6);
+  }
+  .overlays-panel.is-pop .pane { overflow: auto; }
+  .gfx-pop-bd:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 154; background: rgba(0, 0, 0, .45); }
+  .overlays-panel.is-pop .gfx-pop-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 6px 14px; border-bottom: 1px solid var(--line); flex: none; }
+  .gfx-dd { display: block; position: relative; margin-left: auto; }
+  .gfx-dd-btn { display: inline-flex; align-items: center; gap: 7px; height: 24px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel-2); color: inherit; font: inherit; cursor: pointer; }
+  .gfx-dd-btn:hover, .gfx-dd-btn[aria-expanded=true] { border-color: var(--blue); }
+  .gfx-dd-btn .i { width: 14px; height: 14px; }
+  .gfx-dd-btn .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); }
+  .gfx-dd-btn.is-live .dot { background: #ef4444; box-shadow: 0 0 6px #ef4444; }
+  .gfx-dd-menu:not([hidden]) { display: flex; flex-direction: column; position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 150; min-width: 220px; padding: 6px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line-2); box-shadow: 0 16px 40px rgba(0, 0, 0, .5); }
+  .gfx-dd-menu button { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: inherit; font: 600 13px var(--font); text-align: left; cursor: pointer; }
+  .gfx-dd-menu button:hover, .gfx-dd-menu button:focus-visible { background: var(--panel-2); outline: none; }
+  .gfx-dd-menu button .gfx-live { font: 700 10px var(--mono); letter-spacing: .5px; padding: 2px 6px; border-radius: 4px; background: #c8323a; color: #fff; }
+}

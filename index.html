@@ -88,6 +88,7 @@
     <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4 13 8-13 8V4z" fill="currentColor"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 4h3v16H7zM14 4h3v16h-3z" fill="currentColor"/></symbol>
@@ -237,6 +238,7 @@
 
       <div class="panel overlays-panel">
         <div id="m-gfx" class="m-gfx"></div>
+        <div class="gfx-pop-head"><b>กราฟิกและซ้อนภาพ</b><button type="button" class="btn btn-ghost btn-sm btn-icon" data-gfx-close title="ปิด (Esc)" aria-label="ปิด"><svg class="i"><use href="#i-x"/></svg></button></div>
         <div class="tabs" role="tablist">
           <button class="tab th is-active" data-tab="overlay" role="tab">ซ้อนภาพ<span class="live-dot"></span></button>
           <button class="tab th" data-tab="title" role="tab">ป้ายชื่อ<span class="live-dot"></span></button>
@@ -324,7 +326,12 @@
       <span id="st-wireless" class="stat"><i class="dot"></i>มือถือ <b>--</b></span>
       <span id="st-audio" class="stat"><i class="dot"></i>เสียง <b>--</b></span>
       <button type="button" id="st-disk" class="stat stat-disk" hidden aria-haspopup="dialog" title="พื้นที่บันทึก"><i class="dot"></i>ดิสก์ <b></b></button>
+      <div class="gfx-dd">
+        <button type="button" id="gfx-dd-btn" class="gfx-dd-btn" aria-haspopup="menu" aria-expanded="false" title="ซ้อนภาพ · ป้ายชื่อ · ภาพซ้อนมุม · ฉากเขียว · คอมเมนต์ · Macro"><i class="dot"></i>กราฟิก / ซ้อนภาพ<svg class="i"><use href="#i-chevron-up"/></svg></button>
+        <div id="gfx-dd-menu" class="gfx-dd-menu" role="menu" hidden></div>
+      </div>
     </footer>
+    <div id="gfx-pop-bd" class="gfx-pop-bd" hidden></div>
     <section id="disk-pop" class="disk-pop" aria-label="รายละเอียดพื้นที่บันทึก" hidden></section>
 
     <!-- มือถือ: แถบเมนูล่าง (หน้าจอแคบ) — แต่ละแท็บแสดงทีละส่วนของห้องควบคุม -->

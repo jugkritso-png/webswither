@@ -20,9 +20,10 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
     await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x + dx / 2, y + dy / 2, { steps: 3 }); await p.mouse.move(x + dx, y + dy, { steps: 3 }); await p.mouse.up();
     await p.waitForTimeout(150);
   };
-  ok('one ↕ splitter under the monitors and two ↔ splitters between the columns', await p.locator('#split-stage').isVisible() && await p.locator('.split-v').count() === 2 && await p.locator('.split-v').nth(1).isVisible());
+  ok('one ↕ splitter under the monitors and one ↔ splitter between sources and audio', await p.locator('#split-stage').isVisible() && await p.locator('.split-v').count() === 2 && !(await p.locator('.split-v').nth(0).isVisible()) && await p.locator('.split-v').nth(1).isVisible());
   const v0 = await m();
-  ok('vertical splitters sit on the column gaps', await p.evaluate(() => { const h = [...document.querySelectorAll('.split-v')].map(x => x.getBoundingClientRect()); const b = document.querySelector('.overlays-panel').getBoundingClientRect(), c = document.querySelector('.audio-panel').getBoundingClientRect(); return Math.abs(h[0].x + 4 - (b.x - 4)) < 6 && Math.abs(h[1].x + 4 - (c.x - 4)) < 6; }));
+  ok('graphics panel no longer takes a column', v0.b === 0 && v0.a > 700, JSON.stringify(v0));
+  ok('vertical splitter sits on the column gap', await p.evaluate(() => { const h = document.querySelectorAll('.split-v')[1].getBoundingClientRect(), c = document.querySelector('.audio-panel').getBoundingClientRect(); return Math.abs(h.x + 4 - (c.x - 4)) < 6; }));
 
   // ↕ ลดขนาดจอภาพ แล้วขยาย
   await dragBy('#split-stage', 0, -120);
@@ -40,38 +41,58 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.screenshot({ path: S + '/layout-small-monitors.png' });
   await dragBy('#split-stage', 0, 600);
   // ↔ คอลัมน์
-  await dragBy('.split-v >> nth=0', -120, 0);
+  await dragBy('.split-v >> nth=1', -150, 0);
   v = await m();
-  ok('first splitter: overlays column wider, sources narrower', v.b > v1.b + 100 && v.a < v1.a - 100 && Math.abs(v.c - v1.c) < 3, `b ${v1.b.toFixed(0)}→${v.b.toFixed(0)} a ${v1.a.toFixed(0)}→${v.a.toFixed(0)}`);
-  const v2 = v;
-  await dragBy('.split-v >> nth=1', 80, 0);
-  v = await m();
-  ok('second splitter trades width between overlays and audio', v.b > v2.b + 60 && v.c < v2.c - 60 && Math.abs(v.a - v2.a) < 3, `b ${v2.b.toFixed(0)}→${v.b.toFixed(0)} c ${v2.c.toFixed(0)}→${v.c.toFixed(0)}`);
+  ok('splitter: audio column wider, sources narrower', v.c > v1.c + 120 && v.a < v1.a - 120, `c ${v1.c.toFixed(0)}→${v.c.toFixed(0)} a ${v1.a.toFixed(0)}→${v.a.toFixed(0)}`);
   await dragBy('.split-v >> nth=1', 2000, 0);
   v = await m();
   ok('columns stop at a sensible minimum width', v.c >= 239 && v.a >= 370, JSON.stringify(v));
-  ok('splitters follow the columns', await p.evaluate(() => { const h = document.querySelectorAll('.split-v')[1].getBoundingClientRect(), c = document.querySelector('.audio-panel').getBoundingClientRect(); return Math.abs(h.x + 4 - (c.x - 4)) < 6; }));
+  await dragBy('.split-v >> nth=1', -200, 0);
+  ok('splitter follows the columns', await p.evaluate(() => { const h = document.querySelectorAll('.split-v')[1].getBoundingClientRect(), c = document.querySelector('.audio-panel').getBoundingClientRect(); return Math.abs(h.x + 4 - (c.x - 4)) < 6; }));
   await p.screenshot({ path: S + '/layout-resized.png' });
 
   // เปิดใหม่ = จำค่า
   const before = await m();
   await p.reload(); await p.waitForTimeout(800);
   const after = await m();
-  ok('sizes are remembered after reload', Math.abs(after.mon - before.mon) < 3 && Math.abs(after.b - before.b) < 3 && Math.abs(after.c - before.c) < 3, `${JSON.stringify(before)} ${JSON.stringify(after)}`);
+  ok('sizes are remembered after reload', Math.abs(after.mon - before.mon) < 3 && Math.abs(after.c - before.c) < 3, `${JSON.stringify(before)} ${JSON.stringify(after)}`);
 
   // ลูกศร
   await p.focus('#split-stage'); const k0 = (await m()).mon; await p.keyboard.press('ArrowUp'); await p.keyboard.press('ArrowUp');
   ok('arrow keys on a focused splitter resize too', (await m()).mon < k0 - 20);
 
   // ดับเบิลคลิก = ค่าเริ่มต้น
-  await p.dblclick('#split-stage'); await p.dblclick('.split-v >> nth=0');
+  await p.dblclick('#split-stage'); await p.dblclick('.split-v >> nth=1');
   await p.waitForTimeout(200);
   v = await m();
-  ok('double-click restores the default layout', Math.abs(v.mon - v0.mon) < 2 && Math.abs(v.b - v0.b) < 2 && Math.abs(v.c - v0.c) < 2, `${JSON.stringify(v0)} ${JSON.stringify(v)}`);
+  ok('double-click restores the default layout', Math.abs(v.mon - v0.mon) < 2 && Math.abs(v.c - v0.c) < 2, `${JSON.stringify(v0)} ${JSON.stringify(v)}`);
+
+  // ---- กราฟิก / ซ้อนภาพ: เมนูมุมล่างขวา → หน้าต่างลอย ----
+  const btn = await p.locator('#gfx-dd-btn').boundingBox();
+  ok('graphics menu button sits at the bottom right', btn && btn.x + btn.width > 1600 - 60 && btn.y > 1000 - 70, JSON.stringify(btn));
+  await p.click('#gfx-dd-btn');
+  const items = await p.locator('#gfx-dd-menu [data-gfx]').allTextContents();
+  ok('dropdown lists the six graphics sections', items.length === 6 && /ซ้อนภาพ/.test(items[0]) && /Macro/.test(items[5]), JSON.stringify(items));
+  await p.click('#gfx-dd-menu [data-gfx=title]');
+  ok('choosing one opens it as a modal', await p.locator('.overlays-panel.is-pop').isVisible() && await p.isVisible('#title-headline') && !(await p.isVisible('#gfx-dd-menu')));
+  await p.screenshot({ path: S + '/layout-gfx-modal.png' });
+  await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  ok('Esc closes the modal', !(await p.isVisible('#title-headline')));
+  await p.click('#gfx-dd-btn'); await p.click('#gfx-dd-menu [data-gfx=overlay]');
+  ok('overlay rows available in the modal', await p.isVisible('#ovl-rows'));
+  await p.mouse.click(20, 500); await p.waitForTimeout(100);
+  ok('clicking outside closes it', !(await p.isVisible('#ovl-rows')));
+  await p.evaluate(() => { const w = window.webmix; w.ovl[0].inputId = w.inputs[0].id; w.setChannel(0, true); });
+  await p.waitForTimeout(200);
+  ok('menu button shows live graphics', await p.evaluate(() => document.querySelector('#gfx-dd-btn').classList.contains('is-live')));
+  await p.click('#gfx-dd-btn');
+  ok('…and the live section is marked in the menu', /LIVE/.test(await p.textContent('#gfx-dd-menu [data-gfx=overlay]')));
+  await p.keyboard.press('Escape');
 
   // จอแคบ: ไม่มีเส้นแบ่ง ใช้เลย์เอาต์อัตโนมัติ
   await p.setViewportSize({ width: 900, height: 1000 }); await p.waitForTimeout(300);
-  ok('no splitters on narrow screens', !(await p.locator('#split-stage').isVisible()) && !(await p.locator('.split-v >> nth=0').isVisible()));
+  ok('no splitters on narrow screens', !(await p.locator('#split-stage').isVisible()) && !(await p.locator('.split-v >> nth=1').isVisible()));
+  ok('narrow screens keep the graphics panel in the page', await p.locator('.overlays-panel').isVisible() && !(await p.isVisible('#gfx-dd-btn')));
   ok('no page errors', errs.length === 0, JSON.stringify(errs));
   console.log(results.join('\n')); await b.close();
 })().catch(e => { console.log(results.join('\n')); console.error('CRASH', e.message); process.exit(1); });

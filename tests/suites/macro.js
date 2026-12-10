@@ -13,7 +13,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   const fc = p.waitForEvent('filechooser'); await p.click('[data-action=add-menu]'); await p.click('.menu button:has-text("ภาพนิ่ง")'); await (await fc).setFiles(`${S}/logo.png`);
   await p.waitForTimeout(600);
   const ids = await p.evaluate(() => { const w = window.webmix; const img = w.inputs.find(i => i.type === 'image').id; w.ovl[0].inputId = img; w.state.programId = w.inputs.find(i => i.type === 'slate').id; return { img, bars: w.inputs.find(i => i.type === 'bars').id }; });
-  await p.click('.tab[data-tab=macro]');
+  await p.evaluate(() => window.webmix.gfxPop.open('macro'));
   ok('Macro tab sits with the other graphics tabs on one line', (await p.locator('.tabs .tab').count()) === 6 && await p.isVisible('#macro-add') && await p.evaluate(() => { const t = [...document.querySelectorAll('.tabs .tab')]; return t.every(x => Math.abs(x.getBoundingClientRect().top - t[0].getBoundingClientRect().top) < 2); }));
   await p.click('#macro-add'); await p.waitForSelector('.modal .mstep');
   await p.fill('.modal input[name=mname]', 'เปิดรายการ'); await p.selectOption('.modal select[name=mkey]', 'F2');
@@ -52,6 +52,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.evaluate(() => { window.webmix.macros[0].steps = [{ a: 'ftbOff', v: '' }]; window.webmix.runMacro(window.webmix.macros[0]); });
   await p.waitForTimeout(300);
   ok('runs only once per day at that time', await p.evaluate(() => window.webmix.ftb.target === 0));
+  await p.evaluate(() => window.webmix.gfxPop.close());
   await p.click('[data-action=settings]'); await p.click('[data-mtab=control]');
   ok('MIDI can trigger Macro 1–8', (await p.locator('.midi-row[data-midi^=mac]').count()) === 8);
   await p.keyboard.press('Escape');
@@ -61,7 +62,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   ok('reloading in the same minute does not run the timed macro again', await p.evaluate(() => window.webmix.ftb.target === 0 && ![...document.querySelectorAll('.toast')].some(t => /ตามเวลา/.test(t.textContent))));
   const back = await p.evaluate(() => window.webmix.macros.map(x => ({ name: x.name, key: x.key, n: x.steps.length })));
   ok('macros are saved with the show', back.length === 1 && back[0].name === 'เปิดรายการ' && back[0].key === 'F2', JSON.stringify(back));
-  await p.click('.tab[data-tab=macro]');
+  await p.evaluate(() => window.webmix.gfxPop.open('macro'));
   await p.screenshot({ path: S + '/macro.png' });
   await p.click('.macro-edit'); await p.waitForSelector('.modal .mstep'); await p.screenshot({ path: process.env.WORK + '/macro-edit.png' });
   await p.screenshot({ path: S + '/macro-edit.png' });

@@ -16,7 +16,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   const idOf = type => p.evaluate(t => window.webmix.inputs.find(i => i.type === t).id, type);
   const card = id => p.locator(`#inputs-grid .card[data-id="${id}"]`);
 
-  ok('OVERLAY tab and 8 overlay keys', (await p.$$('.key-ovl')).length === 8 && (await p.$$('.ovl-row')).length === 8 && await p.isVisible('.pane[data-pane="overlay"]'));
+  ok('OVERLAY tab and 8 overlay keys', (await p.$$('.key-ovl')).length === 8 && (await p.$$('.ovl-row')).length === 8 && await p.evaluate(() => { window.webmix.gfxPop.open('overlay'); const v = document.querySelector('.pane[data-pane="overlay"]').offsetParent !== null; window.webmix.gfxPop.close(); return v; }));
   ok('8 overlay buttons on each input card', (await p.$$('#inputs-grid .card:first-child [data-card-ovl]')).length === 8);
   // program = slate; put BLACK on program to make pixel checks simple
   await p.evaluate(() => { const w = window.webmix; w.state.programId = w.inputs.find(i => i.type === 'black').id; w.setPreview(w.inputs.find(i => i.type === 'bars').id); });
@@ -50,9 +50,10 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.click('.modal-foot .btn-primary'); await p.waitForTimeout(200);
   ok('layout saved on the input', await p.evaluate(id => { const l = window.webmix.inputs.find(i => i.id === id).layout; return l && l.scale === 0.3 && l.crop.l === 0.1; }, logo));
   ok('position button marked as set', await card(logo).locator('.ovl-pos').evaluate(e => e.classList.contains('is-set')));
+  await p.evaluate(() => window.webmix.gfxPop.open('overlay'));
   await p.selectOption('[data-ovl-src="1"]', logo);
   await p.selectOption('[data-ovl-fx="1"]', 'slide-left'); await p.selectOption('[data-ovl-dur="1"]', '1000');
-  await p.click('.ovl-take[data-ovl="1"]');
+  await p.click('.ovl-take[data-ovl="1"]'); await p.evaluate(() => window.webmix.gfxPop.close());
   await p.waitForTimeout(350);
   const mid = await p.evaluate(() => window.webmix.ovl[1].anim);
   ok('slide transition runs over its duration', mid > 0.1 && mid < 0.8, mid.toFixed(2));
@@ -85,7 +86,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   ok('Shift+Q on an empty Overlay 5 warns', /เลือกแหล่งภาพให้ Overlay 5/.test(await p.textContent('#toasts')));
 
   // --- PVW staging: shows on Preview only
-  await p.click('[data-ovl-pvw="0"]'); await p.waitForTimeout(200);
+  await p.evaluate(() => window.webmix.gfxPop.open('overlay')); await p.click('[data-ovl-pvw="0"]'); await p.evaluate(() => window.webmix.gfxPop.close()); await p.waitForTimeout(200);
   ok('PVW shows overlay on Preview', near(await pvw(0.065, 0.76), [239, 68, 68]), JSON.stringify(await pvw(0.065, 0.76)));
   ok('…but not on Program', near(await titlePx(), [0, 0, 0], 10));
   ok('deck key marked staged', await p.evaluate(() => document.querySelector('.key-ovl[data-ovl="0"]').classList.contains('is-staged')));

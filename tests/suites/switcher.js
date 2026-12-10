@@ -47,9 +47,8 @@ const px = (page, sel, x, y) => page.evaluate(([sel, x, y]) => { const c = docum
   const back = await px(p, '#pgm-canvas', 100, 100); ok('FTB off', back.some(v => v > 5), JSON.stringify(back));
 
   // Title
-  await p.click('.tab[data-tab=title]'); await p.fill('#title-headline', 'ข่าวด่วน TEST');
-  await p.keyboard.press('Escape'); await p.click('#pgm-canvas', { position: { x: 5, y: 5 } }); 
-  await p.click('[data-action=title]'); await p.waitForTimeout(700);
+  await p.evaluate(() => window.webmix.gfxPop.open('title')); await p.fill('#title-headline', 'ข่าวด่วน TEST');
+  await p.click('[data-action=title]'); await p.evaluate(() => window.webmix.gfxPop.close()); await p.waitForTimeout(700);
   const tpx = await px(p, '#pgm-canvas', 1280 * 0.06 + 3, 720 * 0.735 + 20); ok('TITLE on air (red bar)', tpx[0] > 200 && tpx[1] < 90, JSON.stringify(tpx));
   ok('title tab live dot', await p.evaluate(() => document.querySelector('.tab[data-tab=title]').classList.contains('is-live')));
   await p.keyboard.press('t'); await p.waitForTimeout(700);
@@ -104,13 +103,13 @@ const px = (page, sel, x, y) => page.evaluate(([sel, x, y]) => { const c = docum
   await p.click('#btn-monitor');
 
   // PIP + KEY
-  await p.click('.tab[data-tab=pip]'); await p.selectOption('#pip-source', { label: '9. logo' }); await p.click('#seg-pip-pos [data-value=tl]');
+  await p.evaluate(() => window.webmix.gfxPop.open('pip')); await p.selectOption('#pip-source', { label: '9. logo' }); await p.click('#seg-pip-pos [data-value=tl]');
   await p.click('#btn-pip'); await p.waitForTimeout(200);
   const pipPx = await px(p, '#pgm-canvas', Math.round(1280 * 0.03 + 1280 * 0.16), Math.round(1280 * 0.03 + 720 * 0.16)); ok('PIP drawn top-left', !(pipPx[0] === 0 && pipPx[1] === 0 && pipPx[2] === 0), JSON.stringify(pipPx));
   await p.keyboard.press('p');
-  await p.click('.tab[data-tab=key]'); await p.click('#btn-key'); await p.waitForTimeout(300);
+  await p.evaluate(() => window.webmix.gfxPop.open('key')); await p.click('#btn-key'); await p.waitForTimeout(300);
   ok('KEY on', await p.evaluate(() => window.webmix.overlays.key.on && window.webmix.overlays.key.ready));
-  await p.keyboard.press('k');
+  await p.keyboard.press('k'); await p.evaluate(() => window.webmix.gfxPop.close());
 
   // rename + remove
   const card5 = p.locator('.card').nth(4); await card5.hover(); await card5.locator('[data-card=rename]').click();

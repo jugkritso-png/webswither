@@ -1,6 +1,10 @@
 /* WebMix — พจนานุกรมภาษาอังกฤษ (สร้างจากข้อความไทยในโค้ด: ข้อความไทย → English · {} = ค่าที่แทรก, {1} {2} = ลำดับในคำแปล) */
 (function (WM) {
   WM.I18N_EN = {
+"กราฟิกและซ้อนภาพ": "Graphics & overlays",
+"ปิด (Esc)": "Close (Esc)",
+"กราฟิก / ซ้อนภาพ": "Graphics / overlays",
+"ซ้อนภาพ · ป้ายชื่อ · ภาพซ้อนมุม · ฉากเขียว · คอมเมนต์ · Macro": "Overlays · lower thirds · picture-in-picture · green screen · comments · Macro",
 "แปลงวิดีโอ “{}” เป็น {}p — วิดีโอ 4K หนักกว่า 1080p ราว 4 เท่า": "Convert the video “{1}” to {2}p — 4K video is about 4× heavier than 1080p",
 "แปลงเป็น {}p": "Convert to {1}p",
 "อ่านไฟล์ “{}” ไม่ได้ — เพิ่มไฟล์ใหม่แล้วลองอีกครั้ง": "Can't read the file “{1}” — add the file again and retry",

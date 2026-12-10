@@ -32,7 +32,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   });
   await p.goto('http://localhost:8765/index.html'); await p.evaluate(() => localStorage.clear()); await p.reload(); await p.waitForTimeout(600);
 
-  await p.click('.tab[data-tab="chat"]');
+  await p.evaluate(() => window.webmix.gfxPop.open('chat'));
   ok('comments tab opens with an empty list', await p.locator('[data-pane="chat"].is-active').count() === 1 && (await p.textContent('#chat-list')).includes('คอมเมนต์ใหม่'));
   ok('tab bar stays on one line', await p.evaluate(() => { const t = [...document.querySelectorAll('.tabs .tab')]; return t.every(x => Math.abs(x.getBoundingClientRect().top - t[0].getBoundingClientRect().top) < 2); }));
   await p.fill('#chat-manual [name=who]', 'ป้าแดง'); await p.fill('#chat-manual [name=text]', 'ขอเพลงรักแรกพบหน่อยค่ะ');
