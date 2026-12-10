@@ -1545,6 +1545,11 @@ impl Session {
             d.generation += 1;
             (d.url.clone(), d.name.clone(), d.generation)
         };
+        // LiveLan: ตัด MPEG-TS เป็น HLS เองในโปรเซสนี้ ไม่ต้องใช้ ffmpeg
+        if let Some((key, title)) = lanview::parse_url(&url) {
+            self.run_lan(id, generation, key, title, name);
+            return;
+        }
         let net = netvideo::parse_url(&url);
         // NDI / OMT ในแอปเดสก์ท็อป: หน้าเว็บส่งภาพ Program ดิบเข้ามาเอง → ส่งตรง ไม่ต้องใช้ ffmpeg
         if let Some((proto, src_name)) = net.clone() {
@@ -1565,8 +1570,6 @@ impl Session {
             None => None,
         };
         let (nw, nh) = (((self.height * 16 / 9) + 1) & !1, self.height & !1);
-        let mut lan_key: Option<String> = None;
-        let mut lan_view = String::new();
         let mut args: Vec<String> = if net.is_some() {
             vec!["-hide_banner", "-loglevel", "error", "-nostats"]
         } else {
@@ -1626,32 +1629,6 @@ impl Session {
                 "f32le".into(),
                 format!("tcp://127.0.0.1:{port}"),
             ]);
-        } else if let Some((key, title)) = lanview::parse_url(&url) {
-            // LiveLan: ตัดเป็น HLS ช่วงละ 1 คีย์เฟรม (2 วินาที) ลงโฟลเดอร์ชั่วคราว ให้เบราว์เซอร์ในวง LAN ดึงไปเล่น
-            let (dir, view) = match lanview::register(&key, &title) {
-                Ok(v) => v,
-                Err(e) => return self.dest_failed(id, &e),
-            };
-            lan_key = Some(key);
-            lan_view = view;
-            args.extend(
-                [
-                    "-c",
-                    "copy",
-                    "-f",
-                    "hls",
-                    "-hls_time",
-                    "2",
-                    "-hls_list_size",
-                    "6",
-                    "-hls_flags",
-                    "delete_segments+independent_segments+omit_endlist+temp_file",
-                    "-hls_segment_filename",
-                ]
-                .map(String::from),
-            );
-            args.push(dir.join("seg_%05d.ts").to_string_lossy().into_owned());
-            args.push(dir.join("index.m3u8").to_string_lossy().into_owned());
         } else {
             args.push("-c".into());
             args.push("copy".into());
@@ -1666,9 +1643,6 @@ impl Session {
         let mut child: Child = match child {
             Ok(c) => c,
             Err(e) => {
-                if let Some(k) = &lan_key {
-                    lanview::unregister(k);
-                }
                 let mut st = self.st.lock().unwrap();
                 if let Some(d) = st.dests.iter_mut().find(|d| d.id == id) {
                     d.state = "error";
@@ -1684,9 +1658,6 @@ impl Session {
             if let Some(d) = st.dests.iter_mut().find(|d| d.id == id) {
                 d.tx = Some(tx);
                 d.queued = queued.clone();
-                if !lan_view.is_empty() {
-                    d.message = format!("ดูในเบราว์เซอร์: {lan_view}");
-                }
             }
         }
         let mut stdin = child.stdin.take().unwrap();
@@ -1771,18 +1742,6 @@ impl Session {
                     }
                 }
             };
-            // รุ่นใหม่เริ่มไปแล้ว (หยุดแล้วเริ่มใหม่เร็ว ๆ) = โฟลเดอร์เป็นของรุ่นใหม่ ไม่ลบ
-            if let Some(k) = &lan_key {
-                let current =
-                    s.st.lock()
-                        .unwrap()
-                        .dests
-                        .iter()
-                        .any(|d| d.id == id && d.generation == generation);
-                if current {
-                    lanview::unregister(k);
-                }
-            }
             let was_live;
             let retry = {
                 let mut st = s.st.lock().unwrap();
@@ -1835,6 +1794,81 @@ impl Session {
             d.state = "error";
             d.message = message.to_string();
         }
+    }
+
+    /// LiveLan: รับ MPEG-TS ของ Program → ตัดเป็น HLS ลงโฟลเดอร์ชั่วคราว → เซิร์ฟเวอร์ในวง LAN ส่งให้เบราว์เซอร์
+    fn run_lan(&self, id: &str, generation: u64, key: String, title: String, name: String) {
+        let (dir, view) = match lanview::register(&key, &title) {
+            Ok(v) => v,
+            Err(e) => return self.dest_failed(id, &e),
+        };
+        let (tx, mut rx) = mpsc::channel::<Arc<Vec<u8>>>(DEST_QUEUE);
+        let queued = Arc::new(AtomicU64::new(0));
+        {
+            let mut st = self.st.lock().unwrap();
+            if let Some(d) = st
+                .dests
+                .iter_mut()
+                .find(|d| d.id == id && d.generation == generation)
+            {
+                d.tx = Some(tx);
+                d.queued = queued.clone();
+                d.message = format!("ดูในเบราว์เซอร์: {view}");
+            }
+        }
+        eprintln!("{} → {} LiveLan", self.tag, name);
+        let s = self.clone();
+        let id = id.to_string();
+        tokio::spawn(async move {
+            let mut seg = lanview::Segmenter::new(dir);
+            let mut err = String::new();
+            while let Some(chunk) = rx.recv().await {
+                queued.fetch_sub(
+                    (chunk.len() as u64).min(queued.load(Ordering::Relaxed)),
+                    Ordering::Relaxed,
+                );
+                let before = seg.segments();
+                if let Err(e) = seg.feed(&chunk) {
+                    err = format!("เขียนไฟล์ดูในวง LAN ไม่ได้: {e}");
+                    break;
+                }
+                if before == 0 && seg.segments() > 0 {
+                    let mut st = s.st.lock().unwrap();
+                    if let Some(d) = st
+                        .dests
+                        .iter_mut()
+                        .find(|d| d.id == id && d.generation == generation)
+                    {
+                        if d.state == "connecting" {
+                            d.state = "live";
+                        }
+                    }
+                    drop(st);
+                    eprintln!("{} ✓ {} live", s.tag, name);
+                    s.report();
+                }
+            }
+            let mut st = s.st.lock().unwrap();
+            // รุ่นใหม่เริ่มไปแล้ว (หยุดแล้วเริ่มใหม่เร็ว ๆ) = โฟลเดอร์เป็นของรุ่นใหม่ ไม่ลบ
+            let Some(d) = st
+                .dests
+                .iter_mut()
+                .find(|d| d.id == id && d.generation == generation)
+            else {
+                return;
+            };
+            lanview::unregister(&key);
+            d.tx = None;
+            if err.is_empty() || !d.wanted {
+                d.state = "stopped";
+                d.message.clear();
+            } else {
+                d.state = "error";
+                d.message = err;
+            }
+            drop(st);
+            s.report();
+        });
     }
 
     /// เฟรม UYVY จาก ffmpeg + เสียงจาก TCP → แหล่ง NDI / OMT · แสดงจำนวนเครื่องที่รับอยู่ในสถานะปลายทาง

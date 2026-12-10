@@ -78,9 +78,10 @@ const get = async url => { try { const r = await fetch(url, { cache: 'no-store' 
     ok('path traversal refused', trav.status === 404, String(trav.status));
     // หน้าดูในเบราว์เซอร์อีกเครื่อง: โหลด hls.js และเริ่มเชื่อมต่อ ไม่มีข้อผิดพลาด
     const vp = await ctx.newPage(); const verrs = []; vp.on('pageerror', e => verrs.push(e.message));
-    await vp.goto(base); await vp.waitForTimeout(2500);
-    const vs = await vp.evaluate(() => ({ hls: typeof window.Hls, st: document.getElementById('st').textContent }));
-    ok('viewer page loads player', vs.hls === 'function' && verrs.length === 0, JSON.stringify(vs) + JSON.stringify(verrs));
+    await vp.goto(base);
+    let vs = {};
+    for (let i = 0; i < 20; i++) { await vp.waitForTimeout(500); vs = await vp.evaluate(() => { const v = document.getElementById('v'); return { hls: typeof window.Hls, st: document.getElementById('st').textContent, t: v.currentTime, w: v.videoWidth }; }); if (vs.st === 'LIVE' && vs.t > 0.5) break; }
+    ok('viewer page plays the stream', vs.hls === 'function' && vs.st === 'LIVE' && vs.t > 0.5 && vs.w > 0 && verrs.length === 0, JSON.stringify(vs) + JSON.stringify(verrs));
     // หยุด → ลิงก์เดิมไม่ส่งภาพแล้ว · หน้าดูขึ้น "รอสัญญาณ"
     await p.click('.dest-stop-all'); await p.click('.modal-foot .btn-danger >> nth=-1'); await p.waitForTimeout(3500);
     const after = await get(base + 'index.m3u8');

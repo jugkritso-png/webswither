@@ -343,6 +343,191 @@ html,body{margin:0;height:100%;background:#000;color:#e8eaf0;font:15px system-ui
 })();
 </script></body></html>"#;
 
+/// ตัด MPEG-TS (H.264 + AAC ที่เข้ารหัสแล้ว) เป็นไฟล์ HLS เอง — ไม่ต้องใช้ ffmpeg (ffmpeg ที่ฝังมากับแอปไม่มีตัวทำ HLS)
+/// ตัดที่คีย์เฟรม (random access indicator ของแพ็กเก็ตภาพ) ช่วงละ ≥ 1.8 วินาที · ทุกไฟล์ขึ้นต้นด้วย PAT + PMT ล่าสุด
+pub struct Segmenter {
+    dir: PathBuf,
+    rest: Vec<u8>,
+    pat: Option<Vec<u8>>,
+    pmt_pid: Option<u16>,
+    pmt: Option<Vec<u8>>,
+    video_pid: Option<u16>,
+    cur: Vec<u8>,
+    cur_pts: Option<u64>,
+    last_pts: Option<u64>,
+    seq: u64,
+    /// (ลำดับ, ความยาววินาที) ของไฟล์ในเพลย์ลิสต์
+    list: std::collections::VecDeque<(u64, f64)>,
+}
+
+const TS: usize = 188;
+const LIST_SIZE: usize = 6;
+const MIN_SEG: u64 = 90_000 * 18 / 10;
+const MAX_SEG: u64 = 90_000 * 8;
+
+fn pts_diff(a: u64, b: u64) -> u64 {
+    b.wrapping_sub(a) & ((1u64 << 33) - 1)
+}
+
+impl Segmenter {
+    pub fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            rest: Vec::new(),
+            pat: None,
+            pmt_pid: None,
+            pmt: None,
+            video_pid: None,
+            cur: Vec::new(),
+            cur_pts: None,
+            last_pts: None,
+            seq: 0,
+            list: Default::default(),
+        }
+    }
+
+    /// จำนวนไฟล์ที่ตัดเสร็จแล้ว (> 0 = ดูได้)
+    pub fn segments(&self) -> u64 {
+        self.seq
+    }
+
+    pub fn feed(&mut self, data: &[u8]) -> std::io::Result<()> {
+        self.rest.extend_from_slice(data);
+        let mut i = 0;
+        while self.rest.len() >= i + TS {
+            if self.rest[i] != 0x47 {
+                i += 1;
+                continue;
+            }
+            let pkt: [u8; TS] = self.rest[i..i + TS].try_into().unwrap();
+            i += TS;
+            self.packet(&pkt)?;
+        }
+        self.rest.drain(..i);
+        Ok(())
+    }
+
+    fn packet(&mut self, p: &[u8; TS]) -> std::io::Result<()> {
+        let pid = (((p[1] & 0x1f) as u16) << 8) | p[2] as u16;
+        let pusi = p[1] & 0x40 != 0;
+        let has_af = p[3] & 0x20 != 0;
+        let has_payload = p[3] & 0x10 != 0;
+        let start = if has_af { 5 + p[4] as usize } else { 4 };
+        if pid == 0 && pusi && has_payload && start < TS {
+            self.pat = Some(p.to_vec());
+            // PAT: pointer → ตาราง → โปรแกรมแรกที่ไม่ใช่ 0
+            let t = start + 1 + p[start] as usize;
+            if t + 12 <= TS {
+                let len = (((p[t + 1] & 0x0f) as usize) << 8) | p[t + 2] as usize;
+                let mut k = t + 8;
+                while k + 4 <= (t + 3 + len).saturating_sub(4).min(TS) {
+                    let prog = ((p[k] as u16) << 8) | p[k + 1] as u16;
+                    if prog != 0 {
+                        self.pmt_pid = Some((((p[k + 2] & 0x1f) as u16) << 8) | p[k + 3] as u16);
+                        break;
+                    }
+                    k += 4;
+                }
+            }
+            return Ok(());
+        }
+        if Some(pid) == self.pmt_pid && pusi && has_payload && start < TS {
+            self.pmt = Some(p.to_vec());
+            let t = start + 1 + p[start] as usize;
+            if t + 12 <= TS {
+                let len = (((p[t + 1] & 0x0f) as usize) << 8) | p[t + 2] as usize;
+                let end = (t + 3 + len).saturating_sub(4).min(TS);
+                let info = (((p[t + 10] & 0x0f) as usize) << 8) | p[t + 11] as usize;
+                let mut k = t + 12 + info;
+                while k + 5 <= end {
+                    let ty = p[k];
+                    let es = (((p[k + 1] & 0x1f) as u16) << 8) | p[k + 2] as u16;
+                    let el = (((p[k + 3] & 0x0f) as usize) << 8) | p[k + 4] as usize;
+                    if ty == 0x1b && self.video_pid.is_none() {
+                        self.video_pid = Some(es);
+                    }
+                    k += 5 + el;
+                }
+            }
+            return Ok(());
+        }
+        if Some(pid) == self.video_pid && pusi && has_payload {
+            let rai = has_af && p[4] > 0 && p[5] & 0x40 != 0;
+            let pts = pes_pts(p, start);
+            if let Some(t) = pts {
+                self.last_pts = Some(t);
+            }
+            let due = match (self.cur_pts, pts) {
+                (None, _) => rai,
+                (Some(a), Some(b)) => {
+                    let d = pts_diff(a, b);
+                    (rai && d >= MIN_SEG) || d >= MAX_SEG
+                }
+                _ => false,
+            };
+            if let (true, Some(now)) = (due, pts) {
+                if let Some(a) = self.cur_pts {
+                    self.finish(pts_diff(a, now) as f64 / 90_000.0)?;
+                }
+                self.cur.clear();
+                if let (Some(pat), Some(pmt)) = (&self.pat, &self.pmt) {
+                    self.cur.extend_from_slice(pat);
+                    self.cur.extend_from_slice(pmt);
+                }
+                self.cur_pts = Some(now);
+            }
+        }
+        // ก่อนคีย์เฟรมแรก: ทิ้ง (เล่นไม่ได้)
+        if self.cur_pts.is_some() && pid != 0 && Some(pid) != self.pmt_pid {
+            self.cur.extend_from_slice(p);
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, dur: f64) -> std::io::Result<()> {
+        let name = format!("seg{:06}.ts", self.seq);
+        let tmp = self.dir.join(format!("{name}.tmp"));
+        std::fs::write(&tmp, &self.cur)?;
+        std::fs::rename(&tmp, self.dir.join(&name))?;
+        self.list.push_back((self.seq, dur));
+        self.seq += 1;
+        while self.list.len() > LIST_SIZE {
+            let (old, _) = self.list.pop_front().unwrap();
+            // เก็บไฟล์ที่เพิ่งหลุดจากเพลย์ลิสต์ไว้อีก 3 ช่วง ให้เครื่องที่โหลดช้ายังดึงทัน
+            if old >= 3 {
+                let _ = std::fs::remove_file(self.dir.join(format!("seg{:06}.ts", old - 3)));
+            }
+        }
+        let target = self.list.iter().map(|x| x.1).fold(2.0f64, f64::max).ceil() as u64;
+        let mut m = format!(
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:{}\n#EXT-X-INDEPENDENT-SEGMENTS\n",
+            self.list.front().map(|x| x.0).unwrap_or(0)
+        );
+        for (n, d) in &self.list {
+            m.push_str(&format!("#EXTINF:{d:.3},\nseg{n:06}.ts\n"));
+        }
+        let tmp = self.dir.join("index.m3u8.tmp");
+        std::fs::write(&tmp, m)?;
+        std::fs::rename(&tmp, self.dir.join("index.m3u8"))
+    }
+}
+
+/// PTS ของ PES ที่เริ่มในแพ็กเก็ตนี้ (90 kHz)
+fn pes_pts(p: &[u8; TS], start: usize) -> Option<u64> {
+    let h = p.get(start..start + 14)?;
+    if h[0] != 0 || h[1] != 0 || h[2] != 1 || h[7] & 0x80 == 0 {
+        return None;
+    }
+    let b = &h[9..14];
+    Some(
+        (((b[0] >> 1) & 0x07) as u64) << 30
+            | (b[1] as u64) << 22
+            | ((b[2] >> 1) as u64) << 15
+            | (b[3] as u64) << 7
+            | (b[4] >> 1) as u64,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -367,6 +552,7 @@ mod tests {
     fn media_names() {
         assert!(is_media_name("index.m3u8"));
         assert!(is_media_name("seg_00012.ts"));
+        assert!(is_media_name("seg000012.ts"));
         assert!(!is_media_name("../x.ts"));
         assert!(!is_media_name("seg/../../a.ts"));
         assert!(!is_media_name("other.txt"));

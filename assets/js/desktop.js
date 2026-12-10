@@ -269,7 +269,8 @@
     add('webaudio', typeof (window.AudioContext || window.webkitAudioContext) === 'function', '', false);
     add('encoder', !!info.encoder, (info.encoder || 'ไม่ทราบ') + (info.encoderNote ? ` · ฮาร์ดแวร์ใช้ไม่ได้: ${info.encoderNote}` : ''), false);
     // ระยะ 7: วาด Program ในเธรดแยก / WebGPU ได้ไหมบนเครื่องนี้ (รายงานอย่างเดียว ไม่ทำให้ self-test ไม่ผ่าน)
-    if (WM.renderProbe) {
+    // Android: ข้ามไว้ก่อน — emulator ใน CI ค้างทั้งหน้าระหว่างตรวจ (ไม่เกี่ยวกับการใช้งานจริง: แอปยังไม่ใช้การวาดในเธรดแยก)
+    if (WM.renderProbe && !desktop.mobile) {
       progress.step = 'render-probe';
       try {
         const rp = await Promise.race([WM.renderProbe(), wait(20000).then(() => ({ ok: false, checks: [{ name: 'timeout', ok: false, detail: 'over 20 s' }] }))]);
