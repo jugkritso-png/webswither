@@ -268,6 +268,15 @@
     add('getUserMedia', !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), '', false);
     add('webaudio', typeof (window.AudioContext || window.webkitAudioContext) === 'function', '', false);
     add('encoder', !!info.encoder, (info.encoder || 'ไม่ทราบ') + (info.encoderNote ? ` · ฮาร์ดแวร์ใช้ไม่ได้: ${info.encoderNote}` : ''), false);
+    // ระยะ 7: วาด Program ในเธรดแยก / WebGPU ได้ไหมบนเครื่องนี้ (รายงานอย่างเดียว ไม่ทำให้ self-test ไม่ผ่าน)
+    if (WM.renderProbe) {
+      progress.step = 'render-probe';
+      try {
+        const rp = await Promise.race([WM.renderProbe(), wait(20000).then(() => ({ ok: false, checks: [{ name: 'timeout', ok: false, detail: 'over 20 s' }] }))]);
+        for (const c of rp.checks) add(`r7-${c.name}`, c.ok, c.detail, false);
+        add('r7-worker-render', rp.ok, rp.ok ? 'Program can render in a worker' : 'worker rendering not usable — main-thread path stays', false);
+      } catch (e) { add('r7-worker-render', false, e, false); }
+    }
     if (info.selftestStream && info.gateway) { progress.step = 'สตรีม'; await streamTest(info, add, wait); }
     // ความเร็ววาดภาพของสตูดิโอบนเครื่องนี้ (ใช้ดูว่าเครื่องวาดทันเฟรมเรตไหม)
     const pf = window.webmix && window.webmix.perf ? window.webmix.perf() : null;
