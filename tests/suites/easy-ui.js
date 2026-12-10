@@ -21,7 +21,7 @@ async function setup(ctx) {
 
   // การ์ดแหล่งภาพ: เลือกขนาดได้ ภาพตัวอย่างละเอียดตามขนาด จำค่าไว้
   const cols = () => p.evaluate(() => getComputedStyle(document.querySelector('.inputs-grid')).gridTemplateColumns.split(' ').length);
-  const thumbW = () => p.evaluate(() => document.querySelector('.card canvas').width);
+  const thumbW = () => p.evaluate(() => document.querySelector('.card canvas')._tw);
   ok('cards default to medium (fewer, bigger columns than small)', await p.evaluate(() => document.documentElement.dataset.cards) === 'm' && await thumbW() === 384);
   const cm = await cols();
   await p.click('#seg-cardsize [data-size=s]'); await p.waitForTimeout(200);

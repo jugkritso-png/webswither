@@ -30,6 +30,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   ok('centre crop shows the middle (red box)', c[0] > 200 && c[1] < 80, JSON.stringify(c));
   ok('card shows the orange crop frame', await p.isVisible(`.card[data-id="${img}"] .card-vcrop`));
   // ลากกรอบไปซ้ายสุด → กล่องแดงตรงกลางหายไป
+  await p.locator(`.card[data-id="${img}"]`).scrollIntoViewIfNeeded();
   const box = await p.locator(`.card[data-id="${img}"] .card-vcrop`).boundingBox();
   await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await p.mouse.down(); await p.mouse.move(box.x - 300, box.y + box.height / 2, { steps: 5 }); await p.mouse.up();
   await p.waitForTimeout(300);

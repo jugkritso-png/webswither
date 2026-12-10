@@ -13,6 +13,8 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; while (Da
   await p.goto('http://localhost:8765/index.html');
   await p.evaluate(() => { localStorage.clear(); localStorage.setItem('webmix:onboarded', '1'); });
   await p.reload(); await p.waitForTimeout(800);
+  // ชุดนี้ทดสอบภาพย่อแบบวาดลง canvas (ทางสำรอง) — ปิดการ์ดแบบภาพสด
+  await p.evaluate(() => { window.webmix.settings.cardLive = false; });
 
   // วิดีโอขึ้น Program · บังคับวาดด้วย GPU (เครื่องทดสอบใช้ GPU แบบซอฟต์แวร์ — โหมดอัตโนมัติจะเลือก CPU)
   const fc = p.waitForEvent('filechooser'); await p.click('[data-action=add-menu]'); await p.click('.menu button:has-text("ไฟล์วิดีโอ")'); await (await fc).setFiles(`${S}/clip.webm`);

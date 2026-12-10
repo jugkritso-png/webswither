@@ -439,6 +439,59 @@
     drawSource(ctx, inp, w, h);
   }
 
+  /* ---- การ์ดวิดีโอ/กล้องแบบ “ภาพสด”: ย้าย element วิดีโอจริงมาวางในการ์ด ให้เบราว์เซอร์ประกอบภาพเองบน GPU
+     แทนการ drawImage ลง canvas ทุกเฟรม (เบากว่ามากเมื่อเปิดหลายคลิป) · ปรับสีด้วย CSS filter
+     ใช้ canvas ตามเดิมเมื่อ: ปิดในตั้งค่า, ยังไม่มีภาพ, ฉากหลัง AI, ปรับอุณหภูมิสี, Playlist กำลังแสดงรูป
+     การ์ดพ้นจอ / ถูกซ่อน / วาดการ์ดใหม่ → คืน element กลับที่ซ่อน (#media-pool) ให้ถอดรหัสต่อได้เสมอ */
+  const LIVE_CARD = new Set(['camera', 'screen', 'wireless', 'guest', 'media', 'url', 'playlist', 'srt']);
+  function cardLiveOk(inp) {
+    if (settings.cardLive === false || !LIVE_CARD.has(inp.type) || inp.status !== 'live') return false;
+    const v = inp.el;
+    if (!(v instanceof HTMLVideoElement) || v.readyState < 2 || !v.videoWidth) return false;
+    if (inp.type === 'playlist' && inp.showImg) return false;
+    if (bgFrame(inp)) return false;
+    const cc = colorOf(inp);
+    return !(cc && cc.t);
+  }
+  function cardUnlive(box) {
+    const v = box._live;
+    box._live = null;
+    if (!v) return;
+    v.classList.remove('card-live'); v.style.filter = '';
+    if (v.parentNode === box && v.isConnected) pool.appendChild(v);
+  }
+  // คืนค่า true เมื่อการ์ดนี้แสดงภาพสดอยู่ (ไม่ต้องวาดลง canvas)
+  function cardLive(inp, ctx) {
+    const box = ctx.canvas.parentNode;
+    if (!box) return false;
+    const want = cardLiveOk(inp) ? inp.el : null;
+    if (!want) { if (box._live) cardUnlive(box); return false; }
+    if (box._live !== want) {
+      cardUnlive(box);
+      // element อื่นที่ยังโชว์ v ตัวนี้อยู่ (เช่นการ์ดเก่า) → ปลดก่อน
+      if (want.parentNode && want.parentNode._live === want) want.parentNode._live = null;
+      want.classList.add('card-live');
+      box.insertBefore(want, ctx.canvas.nextSibling);
+      box._live = want;
+    }
+    const cc = colorOf(inp), f = cc ? `brightness(${cc.b}) contrast(${cc.c}) saturate(${cc.s})` : '';
+    if (want.style.filter !== f) want.style.filter = f;
+    return true;
+  }
+  // หยุดวาดภาพย่อที่ไม่ได้ใช้ชั่วคราวขณะเลื่อน / ลากการ์ด (ลดงานตอนผู้ใช้กำลังโต้ตอบ)
+  let thumbHold = 0;
+  const holdThumbs = ms => { thumbHold = Math.max(thumbHold, performance.now() + ms); };
+  // ขนาด canvas ภาพย่อ = ขนาดที่แสดงจริง × DPR (ไม่เกินขนาดตั้งต้น) — การ์ดเล็กไม่ต้องวาดภาพใหญ่เกินจำเป็น
+  const thumbRO = typeof ResizeObserver === 'function' ? new ResizeObserver(es => {
+    for (const e of es) {
+      const c = e.target, cw = e.contentRect.width;
+      if (!cw || !c._tw) continue;
+      const w = Math.min(c._tw, Math.max(96, Math.round(cw * (window.devicePixelRatio || 1))));
+      if (Math.abs(c.width - w) < 8) continue;
+      c.width = w; c.height = Math.round(w * c._th / c._tw); c._redraw = true;
+    }
+  }) : null;
+
   function drawSource(ctx, inp, w, h) {
     if (!inp) { fillBlack(ctx, w, h); return; }
     ctx.save();
@@ -1260,7 +1313,18 @@
       // วิดีโอ / กล้องที่กำลังเล่น: ภาพย่อบนการ์ดเดินเต็มเฟรมเรตเมื่อเครื่องทำทัน (10 ครั้ง/วินาทีดูกระตุก)
       // เครื่องเริ่มไม่ทัน → กลับไปอัปเดตห่างตาม THUMB_MS ให้ภาพไลฟ์ได้เฟรมเรตเต็มก่อน
       // การ์ดที่มองไม่เห็น (เลื่อนพ้นจอ / แผงถูกซ่อน) ไม่ต้องวาด
-      if (ctx.canvas._hidden) continue;
+      const box = ctx.canvas.parentNode;
+      if (ctx.canvas._hidden) { if (box && box._live) cardUnlive(box); continue; }
+      if (cardLive(inp, ctx)) continue;
+      if (thumbHold > now && !inUse(inp)) continue;
+      // วิดีโอที่หยุดอยู่ (เฟรมเดิม ขนาดเดิม) → ไม่ต้องวาดซ้ำ
+      const v = inp.el instanceof HTMLVideoElement && !HEAVY_THUMBS.has(inp.type) && inp.status === 'live' && !bgFrame(inp) && !(inp.type === 'playlist' && inp.showImg) ? inp.el : null;
+      if (v && v.paused && !ctx.canvas._redraw) {
+        const k = v.currentTime + '|' + v.readyState + '|' + ctx.canvas.width + '|' + JSON.stringify(inp.color || '');
+        if (inp._thumbKey === k) continue;
+        inp._thumbKey = k;
+      } else inp._thumbKey = '';
+      if (ctx.canvas._redraw) { ctx.canvas._redraw = false; drawThumb(ctx, inp, ctx.canvas.width, ctx.canvas.height); inp._thumbN = (inp._thumbN || 0) + 1; continue; }
       const moving = load.level === 0 && !HEAVY_THUMBS.has(inp.type) && inp.el instanceof HTMLVideoElement && !inp.el.paused && !inp.el.ended && inp.status === 'live';
       if (!thumbsDue && !moving) continue;
       // วิดีโอที่ไม่ได้ออกอากาศ / ไม่ได้อยู่ใน Preview: ภาพย่อ 15 ครั้งต่อวินาทีพอ (ลดงานถอด/วาดภาพ)
@@ -1736,9 +1800,12 @@
   function renderInputs() {
     queueMicrotask(renderQuickGfx);
     const grid = $('#inputs-grid');
+    // คืนวิดีโอที่โชว์สดในการ์ดกลับที่ซ่อนก่อนล้าง (ถ้าหลุดจากหน้าเว็บ เบราว์เซอร์จะหยุดเล่น)
+    for (const b of grid.querySelectorAll('.card-thumb')) cardUnlive(b);
     grid.innerHTML = '';
     thumbs.clear();
     if (thumbVis) thumbVis.disconnect();
+    if (thumbRO) thumbRO.disconnect();
     $('#input-count').textContent = inputs.length;
     if (!inputs.length) {
       // หน้าว่าง: ขั้นตอนเริ่มต้น + ทางลัดเพิ่มแหล่งภาพที่ใช้บ่อย (ลากไฟล์มาวางก็ได้)
@@ -1834,6 +1901,8 @@
       const ctx = card.querySelector('canvas').getContext('2d');
       thumbs.set(inp.id, ctx);
       if (thumbVis) thumbVis.observe(ctx.canvas);
+      ctx.canvas._tw = tw; ctx.canvas._th = th;
+      if (thumbRO) thumbRO.observe(ctx.canvas);
       drawThumb(ctx, inp, tw, th);
     });
     renderSourceBar();
@@ -9332,6 +9401,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         ${row('ขนาดการ์ดแหล่งภาพ', seg('cardSize', cardSize(), [['s', 'เล็ก'], ['m', 'กลาง'], ['l', 'ใหญ่']]))}
         ${sw('keepAwake', settings.keepAwake !== false, 'ป้องกันจอดับระหว่างไลฟ์ / บันทึก')}
         ${desktop && !desktop.mobile ? sw('ndiDirect', settings.ndiDirect !== false, 'ส่ง NDI / OMT ตรงจาก Program', 'ไม่ผ่านการเข้ารหัส H.264 — เบาเครื่องและดีเลย์ต่ำมาก · ปิดเพื่อกลับไปใช้แบบเดิม (มีผลกับปลายทางที่เริ่มใหม่)') : ''}
+        ${sw('cardLive', settings.cardLive !== false, 'การ์ดแสดงวิดีโอสด (เบาเครื่อง)', 'การ์ดกล้อง / วิดีโอแสดงภาพจากตัวเล่นโดยตรงแทนการวาดซ้ำทุกเฟรม — ปิดถ้าการ์ดแสดงผลผิดปกติ')}
         ${sw('pauseAuto', settings.pauseAuto !== false, 'พักคลิปนอกจออัตโนมัติ', `วิดีโอ / Playlist ที่ไม่ได้อยู่บน Program / Preview / Overlay เล่นค้างไว้ได้ไม่เกิน ${OFFAIR_KEEP} คลิป (เครื่องเริ่มไม่ทันเหลือ 1) ตัวอื่นพักไว้ — ลดการใช้เครื่องเมื่อเปิดคลิปเยอะ · ขึ้นจอแล้วเล่นต่อเอง`)}
         ${sw('pauseOffAir', !!settings.pauseOffAir, 'พักวิดีโอที่ไม่ได้ออกอากาศ', 'คลิปที่ไม่ได้อยู่ใน Program / Preview / Overlay หยุดเล่นเอง (ลดภาระเครื่อง) · ขึ้น Program แล้วเล่นต่อจากเฟรมเดิม')}
         ${sw('playOnCut', settings.playOnCut !== false, 'เล่นวิดีโอเองเมื่อขึ้น Program', 'CUT / AUTO แล้วคลิปที่หยุดอยู่เริ่มเล่นจากเฟรมที่เห็นใน Preview')}
@@ -9403,6 +9473,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       else if (k === 'playOnCut') { settings.playOnCut = e.target.checked; saveSettings(); }
       else if (k === 'pauseOffAir') { settings.pauseOffAir = e.target.checked; saveSettings(); }
       else if (k === 'pauseAuto') { settings.pauseAuto = e.target.checked; saveSettings(); }
+      else if (k === 'cardLive') { settings.cardLive = e.target.checked; saveSettings(); }
       else if (k === 'ndiDirect') { settings.ndiDirect = e.target.checked; saveSettings(); }
       else if (k === 'vcam' || k === 'vcamSize') {
         const on = k === 'vcam' ? e.target.checked : vcam.running, size = $('[data-x=vcamSize]', modal).value;
@@ -10563,6 +10634,9 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       openTagMenu(inp, { getBoundingClientRect: () => ({ left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }) });
     });
     $('#inputs-grid').addEventListener('click', onGridClick);
+    // เลื่อน / ลากการ์ด → พักวาดภาพย่อที่ไม่ได้ใช้ชั่วคราว
+    document.addEventListener('scroll', e => { const g = $('#inputs-grid'); if (e.target === document || (e.target.contains && e.target.contains(g))) holdThumbs(150); }, { capture: true, passive: true });
+    $('#inputs-grid').addEventListener('dragover', () => holdThumbs(200), { passive: true });
     $('#seg-orient').addEventListener('click', e => { const b = e.target.closest('[data-value]'); if (b) setOrient(b.dataset.value); });
     syncOrientSeg();
     // ลากไฟล์วิดีโอ / รูป / PDF มาวางในแผงแหล่งภาพ

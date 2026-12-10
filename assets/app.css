@@ -475,6 +475,7 @@ kbd {
 .card.is-pgm { border-color: var(--pgm); box-shadow: 0 0 0 1px var(--pgm), 0 0 16px var(--pgm-glow); }
 .card-thumb { position: relative; aspect-ratio: 16 / 9; background: #000; }
 .card-thumb canvas { display: block; width: 100%; height: 100%; }
+.card-thumb > video.card-live { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; pointer-events: none; }
 .card-num {
   position: absolute; top: 6px; left: 6px;
   font-family: var(--mono); font-size: 10px; font-weight: 700;

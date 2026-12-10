@@ -5,6 +5,8 @@
 "{} · {} fps · {} ms{} · ตกเฟรม {}/นาที{}": "{1} · {2} fps · {3} ms{4} · dropped {5}/min{6}",
 "วาดต่อเฟรม: Program/Preview {} · การ์ด {} · ส่งออก {} ms · เฟรมตกทั้งหมด {} · เธรดหลักไม่ว่าง {} ms/วินาที": "Per frame: Program/Preview {1} · cards {2} · outputs {3} ms · total dropped {4} · main thread busy {5} ms/s",
 "พักคลิปนอกจออัตโนมัติ": "Auto-pause off-air clips",
+"การ์ดแสดงวิดีโอสด (เบาเครื่อง)": "Live video on cards (lighter)",
+"การ์ดกล้อง / วิดีโอแสดงภาพจากตัวเล่นโดยตรงแทนการวาดซ้ำทุกเฟรม — ปิดถ้าการ์ดแสดงผลผิดปกติ": "Camera / video cards show the player directly instead of redrawing every frame — turn off if cards look wrong",
 "วิดีโอ / Playlist ที่ไม่ได้อยู่บน Program / Preview / Overlay เล่นค้างไว้ได้ไม่เกิน {} คลิป (เครื่องเริ่มไม่ทันเหลือ 1) ตัวอื่นพักไว้ — ลดการใช้เครื่องเมื่อเปิดคลิปเยอะ · ขึ้นจอแล้วเล่นต่อเอง": "Videos / playlists not on Program / Preview / an Overlay: at most {1} keep playing (1 when the machine falls behind), the rest pause — less load with many clips · they resume when taken on air",
 "กราฟิกและซ้อนภาพ": "Graphics & overlays",
 "ปิด (Esc)": "Close (Esc)",
