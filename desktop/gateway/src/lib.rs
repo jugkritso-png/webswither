@@ -1798,7 +1798,7 @@ impl Session {
 
     /// LiveLan: รับ MPEG-TS ของ Program → ตัดเป็น HLS ลงโฟลเดอร์ชั่วคราว → เซิร์ฟเวอร์ในวง LAN ส่งให้เบราว์เซอร์
     fn run_lan(&self, id: &str, generation: u64, key: String, title: String, name: String) {
-        let (dir, view) = match lanview::register(&key, &title) {
+        let reg = match lanview::register(&key, &title) {
             Ok(v) => v,
             Err(e) => return self.dest_failed(id, &e),
         };
@@ -1813,24 +1813,33 @@ impl Session {
             {
                 d.tx = Some(tx);
                 d.queued = queued.clone();
-                d.message = format!("ดูในเบราว์เซอร์: {view}");
+                d.message = format!("ดูในเบราว์เซอร์: {}", reg.url);
             }
         }
         eprintln!("{} → {} LiveLan", self.tag, name);
         let s = self.clone();
         let id = id.to_string();
         tokio::spawn(async move {
-            let mut seg = lanview::Segmenter::new(dir);
+            let mut seg = lanview::Segmenter::new(reg.dir.clone());
             let mut err = String::new();
+            let mut fails = 0u32;
             while let Some(chunk) = rx.recv().await {
                 queued.fetch_sub(
                     (chunk.len() as u64).min(queued.load(Ordering::Relaxed)),
                     Ordering::Relaxed,
                 );
                 let before = seg.segments();
-                if let Err(e) = seg.feed(&chunk) {
-                    err = format!("เขียนไฟล์ดูในวง LAN ไม่ได้: {e}");
-                    break;
+                // เขียนไม่ได้ชั่วคราว (ดิสก์ยุ่ง / โฟลเดอร์ถูกลบ) = ข้ามช่วงนั้นแล้วเขียนต่อ · ล้มเหลวติดกันนานจึงหยุด
+                match seg.feed(&chunk) {
+                    Ok(()) => fails = 0,
+                    Err(e) => {
+                        fails += 1;
+                        eprintln!("{} LiveLan write: {e}", s.tag);
+                        if fails >= 20 {
+                            err = format!("เขียนไฟล์ดูในวง LAN ไม่ได้: {e}");
+                            break;
+                        }
+                    }
                 }
                 if before == 0 && seg.segments() > 0 {
                     let mut st = s.st.lock().unwrap();
@@ -1848,8 +1857,9 @@ impl Session {
                     s.report();
                 }
             }
+            // ลบเฉพาะโฟลเดอร์ของรอบนี้ — รอบใหม่ (ถ้ามี) ใช้โฟลเดอร์ของตัวเอง
+            lanview::unregister(&reg);
             let mut st = s.st.lock().unwrap();
-            // รุ่นใหม่เริ่มไปแล้ว (หยุดแล้วเริ่มใหม่เร็ว ๆ) = โฟลเดอร์เป็นของรุ่นใหม่ ไม่ลบ
             let Some(d) = st
                 .dests
                 .iter_mut()
@@ -1857,7 +1867,6 @@ impl Session {
             else {
                 return;
             };
-            lanview::unregister(&key);
             d.tx = None;
             if err.is_empty() || !d.wanted {
                 d.state = "stopped";

@@ -82,6 +82,22 @@ const get = async url => { try { const r = await fetch(url, { cache: 'no-store' 
     let vs = {};
     for (let i = 0; i < 20; i++) { await vp.waitForTimeout(500); vs = await vp.evaluate(() => { const v = document.getElementById('v'); return { hls: typeof window.Hls, st: document.getElementById('st').textContent, t: v.currentTime, w: v.videoWidth }; }); if (vs.st === 'LIVE' && vs.t > 0.5) break; }
     ok('viewer page plays the stream', vs.hls === 'function' && vs.st === 'LIVE' && vs.t > 0.5 && vs.w > 0 && verrs.length === 0, JSON.stringify(vs) + JSON.stringify(verrs));
+    // ไลฟ์ต่อเนื่อง: ไฟล์เก่าถูกลบ เพลย์ลิสต์เลื่อนไป และยังไม่ error
+    const seq = b => +((/#EXT-X-MEDIA-SEQUENCE:(\d+)/.exec(String(b)) || [])[1] || 0);
+    const s0 = seq((await get(base + 'index.m3u8')).body);
+    await p.waitForTimeout(16000);
+    const later = await get(base + 'index.m3u8');
+    const st2 = await p.evaluate(() => window.webmix.streamer.dests.get('lan7test')?.state);
+    ok('long run keeps going (playlist rolls, still live)', later.status === 200 && seq(later.body) > s0 && st2 === 'live', `seq ${s0}→${seq(later.body)} ${st2}`);
+    // หยุดแล้วเริ่มใหม่ทันที (รอบเก่าปิดช้า) → รอบใหม่ยังส่งภาพได้
+    await p.evaluate(() => { const b = document.querySelector('[data-dest-toggle="lan7test"]'); b && b.click(); });
+    await p.waitForTimeout(150);
+    await p.evaluate(() => { const b = document.querySelector('[data-dest-toggle="lan7test"][data-on="1"]'); b && b.click(); });
+    let again = null;
+    for (let i = 0; i < 30; i++) { await p.waitForTimeout(500); const r = await get(base + 'index.m3u8'); const s = await p.evaluate(() => window.webmix.streamer.dests.get('lan7test')?.state); if (r.status === 200 && s === 'live') { again = s; break; } }
+    await p.waitForTimeout(5000);
+    const st3 = await p.evaluate(() => { const d = window.webmix.streamer.dests.get('lan7test'); return d && d.state + ' ' + d.message; });
+    ok('restart right away still serves', again === 'live' && /^live/.test(st3) && (await get(base + 'index.m3u8')).status === 200, st3);
     // หยุด → ลิงก์เดิมไม่ส่งภาพแล้ว · หน้าดูขึ้น "รอสัญญาณ"
     await p.click('.dest-stop-all'); await p.click('.modal-foot .btn-danger >> nth=-1'); await p.waitForTimeout(3500);
     const after = await get(base + 'index.m3u8');

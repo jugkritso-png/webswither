@@ -19,8 +19,8 @@ const PORT_LAST: u16 = 8099;
 
 struct Server {
     port: u16,
-    /// key → (โฟลเดอร์ HLS, ชื่อที่แสดง)
-    streams: HashMap<String, (PathBuf, String)>,
+    /// key → (โฟลเดอร์ HLS, ชื่อที่แสดง, เลขการลงทะเบียน)
+    streams: HashMap<String, (PathBuf, String, u64)>,
 }
 
 fn server() -> &'static Mutex<Option<Server>> {
@@ -82,17 +82,32 @@ pub fn lan_ip() -> IpAddr {
         .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
 }
 
-/// เปิดเซิร์ฟเวอร์ (ครั้งแรก) แล้วลงทะเบียนสตรีม: คืน (โฟลเดอร์ HLS ที่ล้างแล้ว, URL สำหรับเปิดดู)
-pub fn register(key: &str, name: &str) -> Result<(PathBuf, String), String> {
+/// การลงทะเบียนหนึ่งครั้ง: โฟลเดอร์ของตัวเอง (ไม่ใช้ร่วมกับรอบอื่น) · ใช้ตอนยกเลิกให้ลบเฉพาะของตัวเอง
+pub struct Reg {
+    pub key: String,
+    pub dir: PathBuf,
+    pub url: String,
+    token: u64,
+}
+
+/// เปิดเซิร์ฟเวอร์ (ครั้งแรก) แล้วลงทะเบียนสตรีม
+/// แต่ละรอบใช้โฟลเดอร์ใหม่ — รอบเก่าที่ปิดช้า (เชื่อมต่อใหม่ / เริ่มใหม่เร็ว ๆ) จะไม่ลบไฟล์ของรอบใหม่
+pub fn register(key: &str, name: &str) -> Result<Reg, String> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let port = ensure_server()?;
-    let dir = std::env::temp_dir().join(format!("webmix-lan-{key}"));
-    let _ = std::fs::remove_dir_all(&dir);
+    let token = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("webmix-lan-{key}-{}-{token}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("สร้างโฟลเดอร์ชั่วคราวไม่ได้: {e}"))?;
     if let Some(s) = server().lock().unwrap().as_mut() {
         s.streams
-            .insert(key.to_string(), (dir.clone(), name.to_string()));
+            .insert(key.to_string(), (dir.clone(), name.to_string(), token));
     }
-    Ok((dir, viewer_url(lan_ip(), port, key)))
+    Ok(Reg {
+        key: key.to_string(),
+        dir,
+        url: viewer_url(lan_ip(), port, key),
+        token,
+    })
 }
 
 pub fn viewer_url(ip: IpAddr, port: u16, key: &str) -> String {
@@ -102,16 +117,15 @@ pub fn viewer_url(ip: IpAddr, port: u16, key: &str) -> String {
     }
 }
 
-/// หยุดสตรีม: เลิกส่งไฟล์ แล้วลบโฟลเดอร์ (เบราว์เซอร์ที่เปิดอยู่จะขึ้น "รอสัญญาณ" และต่อเองเมื่อเริ่มใหม่)
-pub fn unregister(key: &str) {
-    let removed = server()
-        .lock()
-        .unwrap()
-        .as_mut()
-        .and_then(|s| s.streams.remove(key));
-    if let Some((dir, _)) = removed {
-        let _ = std::fs::remove_dir_all(dir);
+/// หยุดสตรีม: ลบโฟลเดอร์ของรอบนี้ · เลิกส่งไฟล์ถ้ายังไม่มีรอบใหม่มาแทน
+/// (เบราว์เซอร์ที่เปิดอยู่จะขึ้น "รอสัญญาณ" และต่อเองเมื่อเริ่มใหม่)
+pub fn unregister(reg: &Reg) {
+    if let Some(s) = server().lock().unwrap().as_mut() {
+        if s.streams.get(&reg.key).map(|x| x.2) == Some(reg.token) {
+            s.streams.remove(&reg.key);
+        }
     }
+    let _ = std::fs::remove_dir_all(&reg.dir);
 }
 
 /// พอร์ตของเซิร์ฟเวอร์ที่เปิดอยู่ (None = ยังไม่เปิด)
@@ -141,6 +155,14 @@ fn ensure_server() -> Result<u16, String> {
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let listener = TcpListener::from_std(listener).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    // โฟลเดอร์ที่ค้างจากครั้งก่อน (แอปปิดกะทันหัน)
+    if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with("webmix-lan-") {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
     *s = Some(Server {
         port,
         streams: HashMap::new(),
@@ -209,7 +231,7 @@ fn route(path: &str) -> (u16, &'static str, Vec<u8>) {
                 .lock()
                 .unwrap()
                 .as_ref()
-                .and_then(|s| s.streams.get(key).map(|(_, n)| n.clone()))
+                .and_then(|s| s.streams.get(key).map(|(_, n, _)| n.clone()))
                 .unwrap_or_else(|| "WebMix".into());
             (
                 200,
@@ -225,7 +247,7 @@ fn route(path: &str) -> (u16, &'static str, Vec<u8>) {
                 .lock()
                 .unwrap()
                 .as_ref()
-                .and_then(|s| s.streams.get(key).map(|(d, _)| d.clone()));
+                .and_then(|s| s.streams.get(key).map(|(d, _, _)| d.clone()));
             let Some(dir) = dir else {
                 return not_found();
             };
@@ -486,6 +508,10 @@ impl Segmenter {
 
     fn finish(&mut self, dur: f64) -> std::io::Result<()> {
         let name = format!("seg{:06}.ts", self.seq);
+        // โฟลเดอร์ถูกลบไป (โปรแกรมล้างไฟล์ชั่วคราว ฯลฯ) → สร้างใหม่แล้วเขียนต่อ
+        if !self.dir.is_dir() {
+            std::fs::create_dir_all(&self.dir)?;
+        }
         let tmp = self.dir.join(format!("{name}.tmp"));
         std::fs::write(&tmp, &self.cur)?;
         std::fs::rename(&tmp, self.dir.join(&name))?;
@@ -564,5 +590,38 @@ mod tests {
             viewer_url(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 5)), 8090, "abcdef"),
             "http://192.168.1.5:8090/v/abcdef/"
         );
+    }
+    #[tokio::test]
+    async fn old_round_does_not_delete_new_round() {
+        let a = register("tokentest1", "A").unwrap();
+        let b = register("tokentest1", "B").unwrap();
+        assert_ne!(a.dir, b.dir);
+        unregister(&a);
+        assert!(
+            b.dir.is_dir(),
+            "new round's folder must survive the old round's cleanup"
+        );
+        let served = server()
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .streams
+            .get("tokentest1")
+            .map(|x| x.0.clone());
+        assert_eq!(served, Some(b.dir.clone()));
+        unregister(&b);
+        assert!(!b.dir.exists());
+    }
+
+    #[test]
+    fn segmenter_recreates_missing_folder() {
+        let dir = std::env::temp_dir().join(format!("webmix-segtest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut sg = Segmenter::new(dir.clone());
+        sg.cur = vec![0x47; TS];
+        sg.finish(2.0).unwrap();
+        assert!(dir.join("seg000000.ts").is_file() && dir.join("index.m3u8").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
