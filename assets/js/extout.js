@@ -138,29 +138,29 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
     /* ---- วาดภาพของเอาต์พุต ---- */
     function draw(o, r, w, h) {
       if (!r.canvas) { r.canvas = document.createElement('canvas'); r.ctx = r.canvas.getContext('2d', { alpha: true }); }
-      const c = r.canvas, ctx = r.ctx;
+      const c = r.canvas, g = r.ctx;
       if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
       const alpha = o.alpha && canAlpha(o);
-      ctx.save();
+      g.save();
       try {
         switch (o.src) {
-          case 'program': ctx.drawImage(S.pgmCanvas, 0, 0, w, h); break;
-          case 'preview': S.drawSource(ctx, S.byId(S.state.previewId), w, h); S.drawOverlayChannels(ctx, w, h, true); S.drawOverlays(ctx, w, h); break;
-          case 'clean': S.drawProgramBase(ctx, w, h); break;
+          case 'program': g.drawImage(S.pgmCanvas, 0, 0, w, h); break;
+          case 'preview': S.drawSource(g, S.byId(S.state.previewId), w, h); S.drawOverlayChannels(g, w, h, true); S.drawOverlays(g, w, h); break;
+          case 'clean': S.drawProgramBase(g, w, h); break;
           case 'gfx':
-            ctx.clearRect(0, 0, w, h);
-            if (!alpha) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h); }
-            S.drawOverlayChannels(ctx, w, h, false); S.drawOverlays(ctx, w, h);
+            g.clearRect(0, 0, w, h);
+            if (!alpha) { g.fillStyle = '#000'; g.fillRect(0, 0, w, h); }
+            S.drawOverlayChannels(g, w, h, false); S.drawOverlays(g, w, h);
             break;
           case 'input': {
             const inp = S.byId(o.input);
-            if (alpha && inp && GRAPHIC_TYPES.has(inp.type)) { ctx.clearRect(0, 0, w, h); if (inp.type !== 'transparent') S.drawGraphic(ctx, inp, w, h); }
-            else S.drawSource(ctx, inp || null, w, h);
+            if (alpha && inp && GRAPHIC_TYPES.has(inp.type)) { g.clearRect(0, 0, w, h); if (inp.type !== 'transparent') S.drawGraphic(g, inp, w, h); }
+            else S.drawSource(g, inp || null, w, h);
             break;
           }
         }
       } catch (e) { /* แหล่งภาพยังไม่พร้อม — ใช้ภาพเดิม */ }
-      ctx.restore();
+      g.restore();
       return c;
     }
 
