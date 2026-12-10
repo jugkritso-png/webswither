@@ -480,11 +480,21 @@ async fn handle_conn(
         return Ok(());
     }
 
-    let fps = params
-        .get("fps")
-        .and_then(|v| v.parse::<u32>().ok())
-        .filter(|f| [24, 25, 30, 50, 60].contains(f))
-        .unwrap_or(30);
+    // 29.97 / 59.94 (NTSC) → fps 30 / 60 แบบ ×1000/1001
+    let fps_raw = params.get("fps").map(|v| v.as_str()).unwrap_or("30");
+    let ntsc = fps_raw == "29.97" || fps_raw == "59.94";
+    let fps = if ntsc {
+        fps_raw
+            .parse::<f64>()
+            .map(|f| f.round() as u32)
+            .unwrap_or(30)
+    } else {
+        fps_raw
+            .parse::<u32>()
+            .ok()
+            .filter(|f| [24, 25, 30, 50, 60].contains(f))
+            .unwrap_or(30)
+    };
     let kbps = params
         .get("vb")
         .and_then(|v| v.parse::<u32>().ok())
@@ -520,6 +530,7 @@ async fn handle_conn(
         format!("[{peer}]"),
     );
     session.video_copy = video_copy;
+    session.ntsc = ntsc;
     eprintln!("{} connected", session.tag);
 
     if let Some(legacy) = params.get("rtmp").cloned() {
@@ -886,6 +897,8 @@ struct Session {
     height: u32,
     /// วิดีโอที่รับมาเป็น H.264 แล้ว — ไม่ต้องเข้ารหัสซ้ำ
     video_copy: bool,
+    /// เฟรมเรต NTSC (29.97 / 59.94): fps × 1000/1001
+    ntsc: bool,
     out: mpsc::UnboundedSender<Message>,
     tag: String,
     st: Arc<Mutex<State>>,
@@ -896,6 +909,23 @@ struct Session {
 }
 
 impl Session {
+    /// อัตราเฟรมสำหรับ ffmpeg (-r / fps=) เช่น "30" หรือ "30000/1001"
+    fn rate(&self) -> String {
+        if self.ntsc {
+            format!("{}/1001", self.fps * 1000)
+        } else {
+            self.fps.to_string()
+        }
+    }
+    /// อัตราเฟรมสำหรับ NDI / OMT (ตัวเศษ, ตัวส่วน)
+    fn rate_pair(&self) -> (i32, i32) {
+        if self.ntsc {
+            (self.fps as i32 * 1000, 1001)
+        } else {
+            (self.fps as i32, 1)
+        }
+    }
+
     fn new(
         cfg: Arc<Config>,
         srt_supported: bool,
@@ -914,6 +944,7 @@ impl Session {
             kbps,
             height,
             video_copy: false,
+            ntsc: false,
             out,
             tag,
             st: Arc::new(Mutex::new(State {
@@ -1079,7 +1110,7 @@ impl Session {
             }
             st.encoder_started = true;
         }
-        let (fps, kbps) = (self.fps.to_string(), self.kbps);
+        let (fps, kbps) = (self.rate(), self.kbps);
         let cfg = self.enc_cfg.lock().unwrap().clone();
         let mut args: Vec<String> = [
             "-hide_banner",
@@ -1126,7 +1157,7 @@ impl Session {
             "-c:a",
             "aac",
             "-ar",
-            "44100",
+            "48000",
             "-b:a",
             "128k",
             "-f",
@@ -1286,7 +1317,7 @@ impl Session {
             "-pix_fmt",
             pix_fmt(&cfg.video_encoder),
             "-r",
-            &fps.to_string(),
+            &self.rate(),
             "-g",
             &(fps * 2).to_string(),
             "-keyint_min",
@@ -1572,7 +1603,7 @@ impl Session {
                 "-map".into(),
                 "0:v:0".into(),
                 "-vf".into(),
-                format!("scale={nw}:{nh}:flags=bicubic,fps={}", self.fps),
+                format!("scale={nw}:{nh}:flags=bicubic,fps={}", self.rate()),
                 "-pix_fmt".into(),
                 "uyvy422".into(),
                 "-f".into(),
@@ -1781,7 +1812,7 @@ impl Session {
         let rx = feed::subscribe();
         let s = self.clone();
         let id = id.to_string();
-        let fps = (self.fps as i32, 1);
+        let fps = self.rate_pair();
         std::thread::spawn(move || {
             let sender = match netvideo::Sender::new(proto, &src_name) {
                 Ok(x) => x,
@@ -1900,11 +1931,11 @@ impl Session {
         let (tx, rx) = std::sync::mpsc::channel::<Msg>();
         let pending = Arc::new(AtomicU64::new(0));
         let (w, h) = size;
-        let fps = (self.fps as i32, 1);
+        let fps = self.rate_pair();
         // ภาพ: อ่านทีละเฟรมเต็ม ส่งให้เธรดของไลบรารี · ข้อมูลมาเป็นช่วง ๆ (ก้อนละ ~0.2 วิ) จึงต้องพักได้ ~1 วินาที
         // (เดิมพักได้แค่ 6 เฟรม → เฟรมที่มาพร้อมกันถูกทิ้งเกือบหมด ภาพปลายทางกระตุก/เฟรมเรตไม่สม่ำเสมอ)
-        let cap = (fps.0.max(1) as u64).max(10);
-        let keep = fps.0.max(1) as u64 / 5 + 4;
+        let cap = (self.fps.max(1) as u64).max(10);
+        let keep = self.fps.max(1) as u64 / 5 + 4;
         {
             let (tx, pending) = (tx.clone(), pending.clone());
             tokio::spawn(async move {
@@ -1967,10 +1998,10 @@ impl Session {
                 }
             };
             eprintln!(
-                "{} {} source \"{src_name}\" {w}x{h}@{}",
+                "{} {} source \"{src_name}\" {w}x{h}@{:.2}",
                 s.tag,
                 proto.label(),
-                fps.0
+                fps.0 as f64 / fps.1.max(1) as f64
             );
             let mut live = false;
             let mut seen = -1;

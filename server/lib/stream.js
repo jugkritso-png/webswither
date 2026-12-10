@@ -15,7 +15,10 @@ function handleStream(ws, req, auth, reqUrl) {
   const sessionId = crypto.randomBytes(8).toString('hex');
 
   // ค่าที่ส่งมาจากหน้าตั้งค่า (มีค่าเริ่มต้นและจำกัดช่วงไว้เสมอ)
-  const fps = [24, 25, 30, 50, 60].includes(Number(params.get('fps'))) ? Number(params.get('fps')) : 30;
+  // 29.97 / 59.94 (NTSC) → fps 30 / 60 แบบ ×1000/1001
+  const ntsc = ['29.97', '59.94'].includes(params.get('fps'));
+  const fps = ntsc ? Math.round(Number(params.get('fps'))) : [24, 25, 30, 50, 60].includes(Number(params.get('fps'))) ? Number(params.get('fps')) : 30;
+  const rate = ntsc ? `${fps * 1000}/1001` : String(fps);
   const kbps = Math.min(MAX_KBPS, Math.max(500, Number(params.get('vb')) || 4500));
   // lag = ข้อมูลที่รอส่งให้ ffmpeg ของปลายทาง คิดเป็นมิลลิวินาทีของสตรีม — เพิ่มขึ้นเรื่อย ๆ = เน็ตขาออกไม่พอ (แอปจะลดบิตเรต)
   const lagOf = d => d.state === 'live' && d.proc && d.proc.stdin ? Math.round(d.proc.stdin.writableLength * 8 / (kbps + 160)) : 0;
@@ -39,7 +42,7 @@ function handleStream(ws, req, auth, reqUrl) {
     stop: () => { session.stoppedByAdmin = true; monitor.log(`ผู้ดูแลหยุดไลฟ์ของ ${user.name}`); reject('ผู้ดูแลเซิร์ฟเวอร์หยุดไลฟ์นี้', 'stopped by admin'); },
     snapshot: () => ({
       id: sessionId, kind: 'stream', user: user.name, ip: auth.ip, startedAt: session.startedAt, encoding: session.encoding,
-      format: `${height ? height + 'p' : ''}${fps} · ${kbps} kbps`, encoder: encoderStats,
+      format: `${height ? height + 'p' : ''}${ntsc ? (fps * 1000 / 1001).toFixed(2) : fps} · ${kbps} kbps`, encoder: encoderStats,
       destinations: [...dests.values()].map(d => ({ id: d.id, name: d.name, state: d.state, message: d.message, kbps: d.state === 'live' ? d.kbps : 0, wanted: d.wanted, failing: !!d.failing }))
     })
   };
@@ -94,10 +97,10 @@ function handleStream(ws, req, auth, reqUrl) {
         ...videoArgs(height),
         // ภาพจากเบราว์เซอร์เป็นช่วงเต็ม (0–255) → ช่วงจำกัดแบบออกอากาศ + ป้ายสี BT.709 (เครื่องเล่นแสดงสีตรงกัน)
         '-vf', 'scale=out_range=tv', ...COLOR_TAGS,
-        '-pix_fmt', 'yuv420p', '-r', String(fps), '-g', String(fps * 2), '-keyint_min', String(fps * 2), '-sc_threshold', '0',
+        '-pix_fmt', 'yuv420p', '-r', rate, '-g', String(fps * 2), '-keyint_min', String(fps * 2), '-sc_threshold', '0',
         '-b:v', `${kbps}k`, '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`
       ]),
-      '-c:a', 'aac', '-ar', '44100', '-b:a', '128k',
+      '-c:a', 'aac', '-ar', '48000', '-b:a', '128k',
       // MPEG-TS ส่ง SPS/PPS ซ้ำทุกคีย์เฟรม ปลายทางที่เริ่มกลางคันจึงต่อสัญญาณได้ทันที
       '-f', 'mpegts', '-mpegts_flags', '+resend_headers', 'pipe:1'
     ], { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] });
@@ -139,7 +142,7 @@ function handleStream(ws, req, auth, reqUrl) {
       '-f', 'mpegts', '-i', 'pipe:0',
       '-vf', verticalFilter(mode, w, h),
       ...videoArgs(h), ...COLOR_TAGS,
-      '-pix_fmt', 'yuv420p', '-r', String(fps), '-g', String(fps * 2), '-keyint_min', String(fps * 2), '-sc_threshold', '0',
+      '-pix_fmt', 'yuv420p', '-r', rate, '-g', String(fps * 2), '-keyint_min', String(fps * 2), '-sc_threshold', '0',
       '-b:v', `${kbps}k`, '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`,
       '-c:a', 'copy', '-f', 'mpegts', '-mpegts_flags', '+resend_headers', 'pipe:1'
     ], { stdio: ['pipe', 'pipe', 'pipe'] });

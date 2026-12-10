@@ -55,7 +55,11 @@
     return f > 30 ? Math.round(base * 1.5) : base;
   }
   const MAX_KBPS = 51000;
-  const FRAME_RATES = [25, 30, 50, 60];
+  // 29.97 / 59.94 = มาตรฐาน NTSC (×1000/1001) สำหรับงานที่ต้องตรงกับกล้อง / อุปกรณ์ออกอากาศแบบอเมริกา-ญี่ปุ่น
+  const FRAME_RATES = [25, 29.97, 30, 50, 59.94, 60];
+  // คุณภาพไฟล์บันทึกแยกจากสตรีม: ไฟล์ไม่ต้องผ่านเน็ต จึงใช้บิตเรตสูงกว่าได้ (×2 / ×3 ของบิตเรตสตรีม)
+  const REC_Q = { same: 1, high: 2, max: 3 };
+  const recKbps = () => Math.min(MAX_KBPS * 2, Math.round(settings.videoKbps * (REC_Q[settings.recQ] || 1)));
   const TITLE_COLORS = ['#ef4444', '#f5a524', '#22c55e', '#3b82f6', '#a855f7', '#e5e7eb'];
 
   const defaults = {
@@ -7320,14 +7324,14 @@
       audio.ensure();
       return wcrec.recorder({
         canvas: pgmCanvas, audioNode: audio.post || null, fps: settings.fps,
-        videoBitsPerSecond: (purpose === 'stream' ? streamKbps() : settings.videoKbps) * 1000, audioBitsPerSecond: 160000,
+        videoBitsPerSecond: (purpose === 'stream' ? streamKbps() : recKbps()) * 1000, audioBitsPerSecond: 160000,
         // H.264 เบากว่า VP8 มากที่ความละเอียดสูง · สตรีมใช้ H.264 เสมอ (Gateway ถอดรหัสได้เร็ว)
         preferAvc: purpose === 'stream' || H >= 1080
       });
     }
     const mime = pickMime(purpose);
     if (mime === null) throw new Error('เบราว์เซอร์นี้ไม่รองรับการบันทึกวิดีโอ (MediaRecorder)');
-    const opts = { videoBitsPerSecond: (purpose === 'stream' ? streamKbps() : settings.videoKbps) * 1000, audioBitsPerSecond: 160000 };
+    const opts = { videoBitsPerSecond: (purpose === 'stream' ? streamKbps() : recKbps()) * 1000, audioBitsPerSecond: 160000 };
     if (mime) opts.mimeType = mime;
     return new MediaRecorder(output.get(), opts);
   }
@@ -7658,7 +7662,7 @@ onmessage = async e => {
     const safe = n => String(n).replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) || 'CAM';
     for (const [k, inp] of list.entries()) {
       try {
-        const r = new MediaRecorder(inp.stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: settings.videoKbps * 1000, audioBitsPerSecond: 160000 });
+        const r = new MediaRecorder(inp.stream, { ...(mime ? { mimeType: mime } : {}), videoBitsPerSecond: recKbps() * 1000, audioBitsPerSecond: 160000 });
         const type = r.mimeType || 'video/webm';
         const name = `WebMix-${when}-ISO${k + 1}-${safe(inp.name)}.${type.includes('mp4') ? 'mp4' : 'webm'}`;
         const file = await openRecordFile(name, type);
@@ -8651,7 +8655,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     try {
       const est = await navigator.storage?.estimate?.();
       if (est && est.quota) {
-        const hours = (est.quota - est.usage) * 8 / (settings.videoKbps * 1000 + 160000) / 3600;
+        const hours = (est.quota - est.usage) * 8 / (recKbps() * 1000 + 160000) / 3600;
         add(hours < 0.5 ? 'warn' : 'ok', 'พื้นที่บันทึก', `บันทึกได้อีกราว ${hours >= 10 ? '10+ ชม.' : hours.toFixed(1) + ' ชม.'}`);
       }
     } catch (e) {}
@@ -8710,7 +8714,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     try {
       const est = await navigator.storage?.estimate?.();
       if (est && est.quota) {
-        const left = est.quota - est.usage, hours = left * 8 / (settings.videoKbps * 1000 + 160000) / 3600;
+        const left = est.quota - est.usage, hours = left * 8 / (recKbps() * 1000 + 160000) / 3600;
         add(hours < 0.5 ? 'warn' : 'ok', 'พื้นที่บันทึก', `เหลือ ${fmtBytes(left)} · พอประมาณ ${hours >= 10 ? '10+' : hours.toFixed(1)} ชม.`);
       }
     } catch (e) {}
@@ -9615,8 +9619,13 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
               ${FRAME_RATES.map(f => `<option value="${f}" ${+settings.fps === f ? 'selected' : ''}>${f} fps</option>`).join('')}
             </select></label>
           </div>
-          <label class="field"><span>บิตเรตวิดีโอ (kbps) — ใช้ทั้งบันทึกและสตรีม</span>
-            <input name="videoKbps" class="input" type="number" min="800" max="${MAX_KBPS}" step="100" value="${settings.videoKbps}" ${live ? 'disabled' : ''}></label>
+          <div class="field-row">
+            <label class="field"><span>บิตเรตวิดีโอ (kbps) — สตรีม</span>
+              <input name="videoKbps" class="input" type="number" min="800" max="${MAX_KBPS}" step="100" value="${settings.videoKbps}" ${live ? 'disabled' : ''}></label>
+            <label class="field"><span>คุณภาพไฟล์บันทึก</span><select name="recQ" class="select" ${live ? 'disabled' : ''}>
+              ${[['same', 'เท่าสตรีม'], ['high', 'สูง (บิตเรต ×2)'], ['max', 'สูงสุด (บิตเรต ×3)']].map(([v, n]) => `<option value="${v}" ${(settings.recQ || 'same') === v ? 'selected' : ''}>${n}</option>`).join('')}
+            </select></label>
+          </div>
           <label class="field"><span>ระบบวาดภาพ</span><select name="renderer" class="select">
             <option value="auto" ${settings.renderer === 'auto' ? 'selected' : ''}>อัตโนมัติ (แนะนำ) — ตอนนี้ใช้ ${gpu && !gpu.software ? 'การ์ดจอ (GPU)' : 'CPU'}</option>
             <option value="gpu" ${settings.renderer === 'gpu' ? 'selected' : ''} ${gpu ? '' : 'disabled'}>การ์ดจอ (GPU / WebGL) — ลื่นที่ 4K และ Overlay หลายชั้น</option>
@@ -9817,6 +9826,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         settings.resolution = f.resolution.value;
         settings.fps = +f.fps.value;
         settings.videoKbps = clamp(Math.round(+f.videoKbps.value || 4500), 800, MAX_KBPS);
+        settings.recQ = REC_Q[f.recQ.value] ? f.recQ.value : 'same';
       }
       const gwBefore = gatewayUrl();
       settings.gateway = f.gateway.value.trim();

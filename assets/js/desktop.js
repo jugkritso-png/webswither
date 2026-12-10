@@ -50,7 +50,7 @@
     },
     // กล้องเสมือน WebMix Camera: info → { supported, device, reason, running } · frame(RGBA ขนาด width×height×4)
     vcamInfo: () => invoke('vcam_info').catch(e => ({ supported: false, device: '', reason: String(e), running: false })),
-    vcamStart: (width, height, fps) => invoke('vcam_start', { width, height, fps }),
+    vcamStart: (width, height, fps) => invoke('vcam_start', { width, height, fps: Math.round(+fps) || 30 }),
     vcamFrame: bytes => invoke('vcam_frame', bytes),
     vcamStop: () => invoke('vcam_stop').catch(() => {}),
     // Windows: ลงทะเบียนกล้องกับระบบครั้งแรก (ขึ้นหน้าต่างขอสิทธิ์ผู้ดูแล)
@@ -68,7 +68,7 @@
     programAudio: (f32, rate) => invoke('program_audio', new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength), { headers: { 'x-rate': String(rate) } }),
 
     // เอาต์พุตภายนอก (หลายช่อง): เปิดผู้ส่ง NDI / OMT ต่อช่อง · ภาพ uyvy | bgra | bgra-alpha · เสียง f32 สเตอริโอสลับช่อง
-    outStart: (id, ndi, omt, fps) => invoke('out_start', { id, ndi: ndi || null, omt: omt || null, fps: +fps || 30 }),
+    outStart: (id, ndi, omt, fps) => invoke('out_start', { id, ndi: ndi || null, omt: omt || null, fps: Math.min(120, Math.max(1, +fps || 30)) }),
     outStop: id => invoke('out_stop', { id }),
     outFrame: (id, buf, w, h, fmt) => invoke('out_frame', buf, { headers: { 'x-id': id, 'x-w': String(w), 'x-h': String(h), 'x-fmt': fmt } }),
     outAudio: (id, f32, rate) => invoke('out_audio', new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength), { headers: { 'x-id': id, 'x-rate': String(rate) } }),

@@ -42,7 +42,7 @@ pub async fn out_start(
     id: String,
     ndi: Option<String>,
     omt: Option<String>,
-    fps: u32,
+    fps: f64,
 ) -> Result<(), String> {
     with(|m| m.remove(&id));
     if ndi.is_none() && omt.is_none() {
@@ -52,7 +52,14 @@ pub async fn out_start(
     let conns = Arc::new([AtomicI32::new(-1), AtomicI32::new(-1)]);
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
     let c2 = conns.clone();
-    std::thread::spawn(move || run(rx, ndi, omt, fps.clamp(1, 120) as i32, c2, ready_tx));
+    // 29.97 / 59.94 (NTSC) → 30000/1001 · 60000/1001
+    let f = fps.clamp(1.0, 120.0);
+    let rate = if (f - f.round()).abs() > 0.001 {
+        (f.round() as i32 * 1000, 1001)
+    } else {
+        (f.round() as i32, 1)
+    };
+    std::thread::spawn(move || run(rx, ndi, omt, rate, c2, ready_tx));
     let res = tokio::task::spawn_blocking(move || {
         ready_rx
             .recv()
@@ -78,7 +85,7 @@ fn run(
     rx: Receiver<Msg>,
     ndi: Option<String>,
     omt: Option<String>,
-    fps: i32,
+    fps: (i32, i32),
     conns: Arc<[AtomicI32; 2]>,
     ready: std::sync::mpsc::Sender<Result<(), String>>,
 ) {
@@ -109,9 +116,9 @@ fn run(
             } => {
                 for (_, s) in &senders {
                     if bgra {
-                        s.video_bgra(&data, w, h, (fps, 1), alpha);
+                        s.video_bgra(&data, w, h, fps, alpha);
                     } else {
-                        s.video(&data, w, h, (fps, 1));
+                        s.video(&data, w, h, fps);
                     }
                 }
             }
