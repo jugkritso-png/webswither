@@ -1,5 +1,6 @@
 // Playlist — เล่นวิดีโอ/รูปต่อกันอัตโนมัติ: วิดีโอจบแล้วไปรายการถัดไป, รูปแสดงตามเวลาที่ตั้ง · ไฟล์เก็บในเบราว์เซอร์เหมือน Input วิดีโอ/รูป
-// ใช้ <video> ตัวเดียวต่อ Playlist เสียงจึงอยู่ในช่องมิกเซอร์เดียวตลอด
+// ไร้รอยต่อ: <video> 2 ตัวสลับกัน — ตัวหนึ่งเล่นอยู่ อีกตัวเตรียมรายการถัดไปไว้ (ถอดเฟรมแรกรอแล้ว) จบปุ๊บสลับทันที
+// เปลี่ยนรายการเองก็โหลดในตัวสำรองก่อน ภาพเดิมค้างไว้จนตัวใหม่พร้อม — ไม่มีจอดำ / NO SIGNAL คั่น · เสียงทั้งสองตัวเข้าช่องมิกเซอร์เดียวกัน
 (function (WM) {
   'use strict';
   const { $, $$, clamp, uid, esc, icon, fmtDuration, toast, mediaStore } = WM;
@@ -12,23 +13,64 @@
     const { inputs, state, pool, audio, addInput, setInputStatus, renderInputs, refreshSourceSelects, cardSub, drawSource, autoTransition, pickFiles, dialog } = studio;
     const playlist = {
       create(props = {}) {
-        const v = document.createElement('video');
-        v.playsInline = true; v.preload = 'auto';
-        pool.appendChild(v);
+        const els = [0, 1].map(() => { const v = document.createElement('video'); v.playsInline = true; v.preload = 'auto'; pool.appendChild(v); return v; });
+        const v = els[0];
         const inp = addInput({ type: 'playlist', status: 'nosignal', ...props, el: v,
           list: { items: [], index: 0, loop: true, imageSec: 5, playing: true, ...(props.list || {}) }, urls: new Map() });
-        v.addEventListener('ended', () => this.next(inp));
-        v.addEventListener('error', () => { if (v.getAttribute('src')) { toast(`${inp.name}: เล่นไฟล์ “${this.current(inp)?.name || ''}” ไม่ได้ — ข้ามไปรายการถัดไป`, 'warn'); this.next(inp); } });
-        v.addEventListener('playing', () => setInputStatus(inp, 'live'));
-        audio().addElement(inp, v);
+        inp.els = els; inp.pre = null;
+        for (const el of els) {
+          el.addEventListener('ended', () => { if (el === inp.el) this.next(inp); });
+          el.addEventListener('error', () => {
+            if (!el.getAttribute('src')) return;
+            if (inp.pre && inp.pre.el === el) { inp.pre = null; return; }   // ตัวสำรองเปิดไม่ได้ — ค่อยลองอีกทีตอนถึงคิว
+            if (el !== inp.el) return;
+            toast(`${inp.name}: เล่นไฟล์ “${this.current(inp)?.name || ''}” ไม่ได้ — ข้ามไปรายการถัดไป`, 'warn'); this.next(inp);
+          });
+          el.addEventListener('playing', () => { if (el === inp.el) setInputStatus(inp, 'live'); });
+        }
+        audio().addElement(inp, v, els[1]);
         return inp;
       },
       current: inp => inp.list.items[inp.list.index] || null,
+      standby: inp => (inp.els || []).find(e => e !== inp.el) || null,
+      // รายการที่จะเล่นต่อ (สุ่มลำดับ: สุ่มไว้ล่วงหน้าครั้งเดียว ใช้ทั้งเตรียมไฟล์และตอนเปลี่ยนจริง)
+      upcoming(inp) {
+        const L = inp.list, n = L.items.length;
+        if (!n) return -1;
+        if (L.shuffle && n > 1) {
+          if (!(L.shufNext >= 0 && L.shufNext < n && L.shufNext !== L.index)) { let j; do { j = Math.floor(Math.random() * n); } while (j === L.index); L.shufNext = j; }
+          return L.shufNext;
+        }
+        if (L.index + 1 < n) return L.index + 1;
+        return L.loop ? 0 : -1;
+      },
+      // เตรียมวิดีโอรายการถัดไปในตัวสำรอง (โหลด + ถอดเฟรมแรกรอไว้ ยังไม่เล่น)
+      async preload(inp) {
+        const sb = this.standby(inp), j = this.upcoming(inp), item = inp.list.items[j];
+        if (!sb || !item || item.kind === 'image') { inp.pre = null; return; }
+        if (inp.pre && inp.pre.key === item.key && inp.pre.el === sb) return;
+        const token = (inp.preToken = (inp.preToken || 0) + 1);
+        const src = await this.url(inp, item);
+        if (!src || inp.removed || token !== inp.preToken || sb === inp.el) return;
+        if (sb.getAttribute('src') !== src) sb.src = src;
+        sb.pause();
+        try { sb.currentTime = 0; } catch (e) { /* ยังไม่มี metadata */ }
+        inp.pre = { key: item.key, el: sb };
+      },
+      // สลับให้ตัวที่พร้อมแล้วขึ้นเป็นตัวหลัก (ภาพเดิมอยู่จนถึงตอนนี้)
+      swap(inp, el) {
+        const old = inp.el;
+        inp.el = el; inp.pre = null; inp.showImg = null;
+        clearTimeout(inp.imgTimer);
+        if (inp.list.playing) el.play().catch(() => {});
+        if (old && old !== el) old.pause();
+        setInputStatus(inp, 'live');
+      },
       // เก็บ URL ไฟล์ไว้เฉพาะรายการปัจจุบันกับถัดไป — Playlist ยาว ๆ ไม่ถือไฟล์ทุกไฟล์ไว้ในหน่วยความจำ
       // (ไฟล์ยังอยู่ในที่เก็บของเบราว์เซอร์ เปิดใหม่เมื่อถึงคิว)
       trim(inp) {
         const L = inp.list, n = L.items.length, keep = new Set();
-        if (n) { keep.add(L.items[L.index]?.key); keep.add(L.items[(L.index + 1) % n]?.key); }
+        if (n) { keep.add(L.items[L.index]?.key); keep.add(L.items[(L.index + 1) % n]?.key); keep.add(L.items[this.upcoming(inp)]?.key); }
         for (const [k, u] of inp.urls) if (!keep.has(k) && inp.stored?.has(k)) { URL.revokeObjectURL(u); inp.urls.delete(k); }
       },
       async url(inp, item) {
@@ -58,20 +100,34 @@
           return this.go(inp, index + 1, manual);
         }
         if (item.kind === 'image') {
-          inp.el.pause();
           const img = new Image();
-          img.onload = () => { if (token !== inp.goToken) return; inp.showImg = img; inp.imgStart = performance.now(); setInputStatus(inp, 'live'); this.armImage(inp); };
+          img.onload = () => { if (token !== inp.goToken) return; inp.showImg = img; inp.imgStart = performance.now(); inp.el.pause(); setInputStatus(inp, 'live'); this.armImage(inp); this.preload(inp); };
           img.src = src;
         } else {
-          inp.showImg = null;
-          inp.el.src = src;
           inp._autoPaused = false;
-          inp.el.currentTime = 0;
-          if (L.playing) inp.el.play().catch(() => {});
+          if (L.shufNext === index) L.shufNext = -1;
+          const sb = this.standby(inp);
+          if (!sb) { inp.showImg = null; inp.el.src = src; inp.el.currentTime = 0; if (L.playing) inp.el.play().catch(() => {}); }
+          else if (inp.pre && inp.pre.key === item.key && inp.pre.el === sb && sb.readyState >= 2) this.swap(inp, sb);
+          else {
+            // ยังไม่ได้เตรียม (กดเลือกเอง / เพิ่งเพิ่มไฟล์) — โหลดในตัวสำรอง ภาพเดิมค้างไว้จนเฟรมแรกพร้อม
+            inp.pre = null; inp.preToken = (inp.preToken || 0) + 1;
+            if (sb.getAttribute('src') !== src) sb.src = src;
+            try { sb.currentTime = 0; } catch (e) { /* ยังไม่มี metadata */ }
+            const ready = () => sb.readyState >= 2 || new Promise(res => {
+              const done = () => { sb.removeEventListener('loadeddata', done); sb.removeEventListener('canplay', done); sb.removeEventListener('error', done); res(); };
+              sb.addEventListener('loadeddata', done); sb.addEventListener('canplay', done); sb.addEventListener('error', done);
+            });
+            await ready();
+            if (inp.removed || token !== inp.goToken) return;
+            if (sb.error) { if (!inp.el.getAttribute('src') || inp.showImg) setInputStatus(inp, 'nosignal'); toast(`${inp.name}: เล่นไฟล์ “${item.name}” ไม่ได้ — ข้ามไปรายการถัดไป`, 'warn'); return this.go(inp, index + 1, manual); }
+            this.swap(inp, sb);
+          }
         }
         const sub = $(`#inputs-grid .card[data-id="${inp.id}"] .card-sub`);
         if (sub) sub.textContent = cardSub(inp);
         this.trim(inp);
+        if (item.kind !== 'image') this.preload(inp);
       },
       armImage(inp) {
         clearTimeout(inp.imgTimer);
@@ -81,7 +137,7 @@
       next(inp) {
         if (inp.removed) return;
         const L = inp.list, n = L.items.length;
-        if (L.shuffle && n > 1) { let j; do { j = Math.floor(Math.random() * n); } while (j === L.index); return this.go(inp, j, false); }
+        if (L.shuffle && n > 1) return this.go(inp, this.upcoming(inp), false);
         if (L.index + 1 >= n && !L.loop && L.endCut && state.programId === inp.id && state.previewId && state.previewId !== inp.id) { this.setPlaying(inp, false); autoTransition(); return; }
         this.go(inp, L.index + 1, false);
       },
@@ -109,6 +165,7 @@
         const cur = it[inp.list.index];
         it.splice(to, 0, it.splice(from, 1)[0]);
         inp.list.index = Math.max(0, it.indexOf(cur));
+        this.preload(inp);
       },
       setPlaying(inp, on) {
         inp.list.playing = on;
@@ -126,6 +183,7 @@
           mediaStore.put(item.key, file).then(ok => { if (ok) (inp.stored = inp.stored || new Set()).add(item.key); if (!ok && !inp.removed) toast(`พื้นที่ในเบราว์เซอร์ไม่พอเก็บ “${file.name}” — เปิดหน้าใหม่แล้วต้องเพิ่มไฟล์นี้อีกครั้ง`, 'warn', 7000); });
         }
         if (inp.list.items.length && inp.status !== 'live') this.go(inp, inp.list.index);
+        else this.preload(inp);
         renderInputs();
       },
       remove(inp, i) {
@@ -136,15 +194,18 @@
         if (u) { URL.revokeObjectURL(u); inp.urls.delete(item.key); }
         if (i < inp.list.index) inp.list.index--;
         else if (i === inp.list.index) this.go(inp, Math.min(inp.list.index, inp.list.items.length - 1), true);
+        if (i !== inp.list.index) this.preload(inp);
       },
       move(inp, i, d) {
         const it = inp.list.items, j = i + d;
         if (j < 0 || j >= it.length) return;
         [it[i], it[j]] = [it[j], it[i]];
         if (inp.list.index === i) inp.list.index = j; else if (inp.list.index === j) inp.list.index = i;
+        this.preload(inp);
       },
       dispose(inp, forget) {
         clearTimeout(inp.imgTimer);
+        for (const el of inp.els || []) { el.pause(); el.removeAttribute('src'); el.load(); el.remove(); }
         for (const u of inp.urls.values()) URL.revokeObjectURL(u);
         if (forget) for (const it of inp.list.items) mediaStore.del(it.key);
       },

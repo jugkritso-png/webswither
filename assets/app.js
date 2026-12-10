@@ -992,11 +992,11 @@
           e.frame = frameNo;
           // ส่งขึ้น GPU เฉพาะเมื่อวิดีโอมีเฟรมใหม่ — หยุดอยู่ / เฟรมเรตต่ำกว่าเอาต์พุต ไม่ต้องส่งภาพเดิมซ้ำ (4K ครั้งละ ~33 MB)
           const vf = videoFrameId(v);
-          if (vf !== e.vf || e.stamp !== null) {
+          if (vf !== e.vf || e.el !== v || e.stamp !== null) {
             const t = performance.now();
             if (!gpu.upload(e, v, v.videoWidth, v.videoHeight)) { e.frame = -1; return noSignal(); }
             noteCost(inp, performance.now() - t);
-            e.vf = vf; e.stamp = null;
+            e.vf = vf; e.el = v; e.stamp = null;
           }
         }
         return { e };
@@ -6089,11 +6089,14 @@
       ch.node = this.ctx.createMediaStreamSource(stream);
       ch.node.connect(ch.input);
     },
-    addElement(inp, el) {
+    addElement(inp, el, el2) {
       if (!this.ensure()) return;
       try {
         // เสียงจากไฟล์วิดีโอผ่านมิกเซอร์เท่านั้น (ไม่ดังออกลำโพงตรง) จึงปรับ/ปิดเสียงได้จริง
-        this.addChannel(this.ctx.createMediaElementSource(el), { name: inp.name, inputId: inp.id, kind: 'input' });
+        // el2 = ตัวสลับของ Playlist ไร้รอยต่อ — รวมเข้าช่องเดียวกัน
+        let node = this.ctx.createMediaElementSource(el);
+        if (el2) { const mix = this.ctx.createGain(); node.connect(mix); this.ctx.createMediaElementSource(el2).connect(mix); node = mix; }
+        this.addChannel(node, { name: inp.name, inputId: inp.id, kind: 'input' });
       } catch (e) { console.warn('audio element', e); }
     },
     // micChan: null = ทุกช่อง · 0/1 = ใช้เฉพาะช่อง 1 หรือ 2 ของออดิโออินเทอร์เฟซ (ไมค์คนละตัวบนช่องซ้าย/ขวา)
