@@ -7713,6 +7713,36 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pgmCanvas);
       gl.viewport(0, 0, ow, h);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      // อ่านแบบไม่รอ (PBO + fence): สั่งอ่านเฟรมนี้ แล้วส่งเฟรมก่อนหน้าที่อ่านเสร็จแล้ว — เธรดหลักไม่หยุดรอ GPU
+      if (settings.asyncRead !== false && typeof gl.fenceSync === 'function') {
+        const n = ow * h * 4;
+        let pb = pfeed.pbo;
+        if (!pb) pb = pfeed.pbo = { b: [gl.createBuffer(), gl.createBuffer()], n: [0, 0], s: [null, null], m: [null, null], i: 0 };
+        let got = null;
+        for (const i of [pb.i, pb.i ^ 1]) {
+          const sy = pb.s[i];
+          if (!sy) continue;
+          const st = gl.clientWaitSync(sy, 0, 0);
+          if (st === gl.TIMEOUT_EXPIRED) break;
+          gl.deleteSync(sy); pb.s[i] = null;
+          if (st === gl.WAIT_FAILED || pb.n[i] !== pfeed.buf.length) continue;
+          gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pb.b[i]); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pfeed.buf); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+          got = pb.m[i];
+          break;
+        }
+        const i = pb.i;
+        if (pb.s[i]) { gl.deleteSync(pb.s[i]); pb.s[i] = null; }
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pb.b[i]);
+        if (pb.n[i] !== n) { gl.bufferData(gl.PIXEL_PACK_BUFFER, n, gl.STREAM_READ); pb.n[i] = n; }
+        gl.readPixels(0, 0, ow, h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        pb.s[i] = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); pb.m[i] = { w, h }; pb.i = i ^ 1;
+        gl.flush();
+        if (!got) return;
+        pfeed.busy = true;
+        desktop.programFrame(pfeed.buf, got.w, got.h).then(() => { pfeed.sent++; }, () => {}).finally(() => { pfeed.busy = false; });
+        return;
+      }
       gl.readPixels(0, 0, ow, h, gl.RGBA, gl.UNSIGNED_BYTE, pfeed.buf);
     } catch (e) { return; }
     pfeed.busy = true;
@@ -7720,16 +7750,33 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
   }
   function pfeedAudio(on) {
     if (!on) {
-      if (pfeed.proc) { try { audio.post.disconnect(pfeed.proc); } catch (e) {} pfeed.proc.disconnect(); pfeed.sink.disconnect(); pfeed.proc.onaudioprocess = null; }
+      pfeed.audioOn = false;
+      if (pfeed.proc) { try { audio.post.disconnect(pfeed.proc); } catch (e) {} pfeed.proc.disconnect(); pfeed.sink.disconnect(); pfeed.proc.onaudioprocess = null; if (pfeed.proc.port) pfeed.proc.port.onmessage = null; }
       pfeed.proc = pfeed.sink = null;
       return;
     }
     audio.ensure();
-    if (!audio.ctx || !audio.post || pfeed.proc) return;
+    if (!audio.ctx || !audio.post || pfeed.proc || pfeed.audioOn) return;
+    pfeed.audioOn = true;
     const ctx = audio.ctx;
-    pfeed.proc = ctx.createScriptProcessor(1024, 2, 2);
-    pfeed.sink = ctx.createGain(); pfeed.sink.gain.value = 0;
-    audio.post.connect(pfeed.proc); pfeed.proc.connect(pfeed.sink); pfeed.sink.connect(ctx.destination);
+    const hook = proc => {
+      pfeed.proc = proc;
+      pfeed.sink = ctx.createGain(); pfeed.sink.gain.value = 0;
+      audio.post.connect(proc); proc.connect(pfeed.sink); pfeed.sink.connect(ctx.destination);
+    };
+    // AudioWorklet (เธรดเสียงแยก) — ไม่มี / โหลดไม่ได้ → ScriptProcessor แบบเดิม
+    if (ctx.audioWorklet && typeof AudioWorkletNode === 'function') {
+      ctx.audioWorklet.addModule('assets/js/tap-worklet.js').then(() => {
+        if (!pfeed.audioOn || pfeed.proc) return;
+        const nd = new AudioWorkletNode(ctx, 'webmix-out-tap', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+        nd.port.onmessage = e => { if (pfeed.on) desktop.programAudio(e.data, ctx.sampleRate).catch(() => {}); };
+        hook(nd);
+      }, () => { if (pfeed.audioOn && !pfeed.proc) legacy(); });
+      return;
+    }
+    legacy();
+    function legacy() {
+    hook(ctx.createScriptProcessor(1024, 2, 2));
     pfeed.proc.onaudioprocess = e => {
       if (!pfeed.on) return;
       const ib = e.inputBuffer, n = ib.length, l = ib.getChannelData(0), r = ib.numberOfChannels > 1 ? ib.getChannelData(1) : l;
@@ -7737,6 +7784,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       for (let i = 0; i < n; i++) { out[2 * i] = l[i]; out[2 * i + 1] = r[i]; }
       desktop.programAudio(out, ctx.sampleRate).catch(() => {});
     };
+    }
   }
 
   const streamer = { active: false, state: 'idle', ws: null, recorder: null, sent: 0, kbps: 0, lastBytes: 0, lastAt: 0, start: 0, dests: new Map(), queue: [] };
@@ -9401,6 +9449,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         ${row('ขนาดการ์ดแหล่งภาพ', seg('cardSize', cardSize(), [['s', 'เล็ก'], ['m', 'กลาง'], ['l', 'ใหญ่']]))}
         ${sw('keepAwake', settings.keepAwake !== false, 'ป้องกันจอดับระหว่างไลฟ์ / บันทึก')}
         ${desktop && !desktop.mobile ? sw('ndiDirect', settings.ndiDirect !== false, 'ส่ง NDI / OMT ตรงจาก Program', 'ไม่ผ่านการเข้ารหัส H.264 — เบาเครื่องและดีเลย์ต่ำมาก · ปิดเพื่อกลับไปใช้แบบเดิม (มีผลกับปลายทางที่เริ่มใหม่)') : ''}
+        ${desktop && !desktop.mobile ? sw('asyncRead', settings.asyncRead !== false, 'อ่านภาพแบบไม่รอ (NDI / OMT)', 'ส่งภาพเอาต์พุตภายนอกโดยไม่ให้หน้าจอหยุดรอ GPU (ช้ากว่าภาพจริง 1 เฟรม) — ปิดถ้าภาพที่ส่งออกผิดปกติ') : ''}
         ${sw('cardLive', settings.cardLive !== false, 'การ์ดแสดงวิดีโอสด (เบาเครื่อง)', 'การ์ดกล้อง / วิดีโอแสดงภาพจากตัวเล่นโดยตรงแทนการวาดซ้ำทุกเฟรม — ปิดถ้าการ์ดแสดงผลผิดปกติ')}
         ${sw('pauseAuto', settings.pauseAuto !== false, 'พักคลิปนอกจออัตโนมัติ', `วิดีโอ / Playlist ที่ไม่ได้อยู่บน Program / Preview / Overlay เล่นค้างไว้ได้ไม่เกิน ${OFFAIR_KEEP} คลิป (เครื่องเริ่มไม่ทันเหลือ 1) ตัวอื่นพักไว้ — ลดการใช้เครื่องเมื่อเปิดคลิปเยอะ · ขึ้นจอแล้วเล่นต่อเอง`)}
         ${sw('pauseOffAir', !!settings.pauseOffAir, 'พักวิดีโอที่ไม่ได้ออกอากาศ', 'คลิปที่ไม่ได้อยู่ใน Program / Preview / Overlay หยุดเล่นเอง (ลดภาระเครื่อง) · ขึ้น Program แล้วเล่นต่อจากเฟรมเดิม')}
@@ -9474,6 +9523,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       else if (k === 'pauseOffAir') { settings.pauseOffAir = e.target.checked; saveSettings(); }
       else if (k === 'pauseAuto') { settings.pauseAuto = e.target.checked; saveSettings(); }
       else if (k === 'cardLive') { settings.cardLive = e.target.checked; saveSettings(); }
+      else if (k === 'asyncRead') { settings.asyncRead = e.target.checked; saveSettings(); }
       else if (k === 'ndiDirect') { settings.ndiDirect = e.target.checked; saveSettings(); }
       else if (k === 'vcam' || k === 'vcamSize') {
         const on = k === 'vcam' ? e.target.checked : vcam.running, size = $('[data-x=vcamSize]', modal).value;

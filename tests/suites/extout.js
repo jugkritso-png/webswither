@@ -50,6 +50,12 @@ const MOCK = () => {
     });
   });
   ok('UYVY luma matches the source picture', cmp.every(([w, g]) => Math.abs(w - g) <= 4), JSON.stringify(cmp));
+  // อ่านภาพแบบไม่รอ (PBO + fence) เป็นค่าเริ่มต้น · ปิดได้ → กลับไปอ่านแบบรอ ภาพยังส่งต่อเนื่อง
+  ok('frames are read back without blocking (PBO)', await p.evaluate(() => !!window.webmix.extout.rt.get('o1').pbo));
+  await p.evaluate(() => { window.webmix.settings.asyncRead = false; });
+  const nSync = await p.evaluate(() => window.__out.frames.o1.n);
+  ok('blocking readback still works when switched off', await until(() => p.evaluate(n => window.__out.frames.o1.n > n + 5 && !window.webmix.extout.rt.get('o1').pbo, nSync)));
+  await p.evaluate(() => { window.webmix.settings.asyncRead = true; });
 
   // ---- กราฟิกอย่างเดียว + alpha → BGRA ที่พื้นหลังโปร่งใส ----
   await p.evaluate(() => { const x = window.webmix.extout, o = x.list()[1]; Object.assign(o, { on: true, src: 'gfx', alpha: true, res: '720', ndi: true, ndiName: 'Graphics Key', audio: 'none' }); return x.apply(o); });
@@ -71,6 +77,7 @@ const MOCK = () => {
   await until(() => p.evaluate(id => window.webmix.audio.channels.some(c => c.inputId === id), loud));
   await p.evaluate(id => { const x = window.webmix.extout, o = x.list()[2]; Object.assign(o, { on: true, src: 'input', input: id, res: '720', omt: true, omtName: 'Loud OMT', audio: 'source' }); return x.apply(o); }, loud);
   ok('per-source audio taps that source’s fader', vid && await p.evaluate(id => { const ch = window.webmix.audio.channels.find(c => c.inputId === id); return !!ch && window.webmix.extout.rt.get('o3').tapNode === ch.fader; }, loud));
+  ok('audio tap runs on an AudioWorklet (off the main thread)', await p.evaluate(() => window.webmix.extout.rt.get('o3').proc instanceof AudioWorkletNode));
   ok('…and audio reaches the sender', await until(() => p.evaluate(() => { const a = window.__out.audio.o3; return a && a.n > 5 && a.rate >= 44100 && a.peak > 0.05; })), await p.evaluate(() => JSON.stringify(window.__out.audio.o3)));
   ok('OMT-only output starts with omt name', await p.evaluate(() => window.__out.started.o3 && window.__out.started.o3.omt === 'Loud OMT' && window.__out.started.o3.ndi === null));
 

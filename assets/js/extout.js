@@ -16,7 +16,7 @@
     const { desktop, esc } = S;
     const native = !!(desktop && !desktop.mobile && desktop.outStart);
     const rt = new Map();
-    let statusAt = 0, status = {};
+    let statusAt = 0, status = {}, tapReady = null;
 
     const defaults = i => ({
       id: `o${i + 1}`, on: false, auto: false, src: i === 0 ? 'program' : 'clean', input: '', res: 'main', half: false,
@@ -71,20 +71,68 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
       pk.gl = gl;
       return gl;
     }
-    // คืนจำนวนไบต์ที่เขียนลง buf (หรือ 0 ถ้าแปลงไม่ได้)
-    function pack(src, w, h, bgra, r) {
-      const gl = packer();
-      if (!gl) return 0;
-      const ow = bgra ? w : w >> 1, n = ow * h * 4;
-      if (!r.buf || r.buf.length !== n) r.buf = new Uint8Array(n);
+    function convert(gl, src, ow, h, bgra) {
       if (gl.canvas.width !== ow || gl.canvas.height !== h) { gl.canvas.width = ow; gl.canvas.height = h; }
       gl.useProgram(bgra ? pk.bgra : pk.uyvy);
       gl.bindTexture(gl.TEXTURE_2D, pk.tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
       gl.viewport(0, 0, ow, h);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    // แบบรอ: คืนจำนวนไบต์ที่เขียนลง buf (หรือ 0 ถ้าแปลงไม่ได้)
+    function pack(src, w, h, bgra, r) {
+      const gl = packer();
+      if (!gl) return 0;
+      const ow = bgra ? w : w >> 1, n = ow * h * 4;
+      if (!r.buf || r.buf.length !== n) r.buf = new Uint8Array(n);
+      convert(gl, src, ow, h, bgra);
       gl.readPixels(0, 0, ow, h, gl.RGBA, gl.UNSIGNED_BYTE, r.buf);
       return n;
+    }
+    /* แบบไม่รอ (PBO + fence): สั่งอ่านภาพเข้าบัฟเฟอร์บน GPU แล้วไปต่อทันที — เฟรมถัดไปค่อยหยิบผลที่เสร็จแล้ว
+       เธรดหลักไม่ต้องหยุดรอ GPU (ช้ากว่าภาพจริง 1 เฟรม) · ไม่มี fence → ใช้แบบรอ */
+    const asyncOk = () => S.settings.asyncRead !== false && !!packer() && typeof pk.gl.fenceSync === 'function';
+    function packAsync(src, w, h, bgra, r) {
+      const gl = pk.gl, ow = bgra ? w : w >> 1, n = ow * h * 4;
+      let pb = r.pbo;
+      if (!pb) pb = r.pbo = { b: [gl.createBuffer(), gl.createBuffer()], n: [0, 0], s: [null, null], m: [null, null], i: 0 };
+      const i = pb.i;
+      if (pb.s[i]) { gl.deleteSync(pb.s[i]); pb.s[i] = null; }
+      convert(gl, src, ow, h, bgra);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pb.b[i]);
+      if (pb.n[i] !== n) { gl.bufferData(gl.PIXEL_PACK_BUFFER, n, gl.STREAM_READ); pb.n[i] = n; }
+      gl.readPixels(0, 0, ow, h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      pb.s[i] = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      pb.m[i] = { w, h, bgra };
+      pb.i = i ^ 1;
+      gl.flush();
+    }
+    // หยิบเฟรมที่อ่านเสร็จแล้ว (เก่าสุดก่อน) ลง r.buf · คืน {w,h,bgra} หรือ null
+    function collect(r) {
+      const pb = r.pbo, gl = pk.gl;
+      if (!pb || !gl) return null;
+      for (const i of [pb.i, pb.i ^ 1]) {
+        const sy = pb.s[i];
+        if (!sy) continue;
+        const st = gl.clientWaitSync(sy, 0, 0);
+        if (st === gl.TIMEOUT_EXPIRED) return null;
+        gl.deleteSync(sy); pb.s[i] = null;
+        if (st === gl.WAIT_FAILED) continue;
+        if (!r.buf || r.buf.length !== pb.n[i]) r.buf = new Uint8Array(pb.n[i]);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pb.b[i]);
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, r.buf);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        return pb.m[i];
+      }
+      return null;
+    }
+    function dropPbo(r) {
+      const pb = r.pbo, gl = pk.gl;
+      r.pbo = null;
+      if (!pb || !gl) return;
+      for (const sy of pb.s) if (sy) gl.deleteSync(sy);
+      for (const b of pb.b) gl.deleteBuffer(b);
     }
 
     /* ---- วาดภาพของเอาต์พุต ---- */
@@ -125,20 +173,40 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
     function tap(o, r) {
       const want = o.on && wantsNet(o) ? (S.audio.ensure(), audioNode(o)) : null;
       if (r.tapNode === want) return;
-      if (r.proc) { try { r.tapNode.disconnect(r.proc); } catch (e) { /* ถูกตัดแล้ว */ } r.proc.disconnect(); r.sink.disconnect(); r.proc.onaudioprocess = null; r.proc = r.sink = null; }
+      if (r.proc) {
+        try { r.tapNode.disconnect(r.proc); } catch (e) { /* ถูกตัดแล้ว */ }
+        r.proc.disconnect(); r.sink.disconnect(); r.proc.onaudioprocess = null; if (r.proc.port) r.proc.port.onmessage = null; r.proc = r.sink = null;
+      }
       r.tapNode = want;
       if (!want || !S.audio.ctx) return;
       const ctx = S.audio.ctx;
-      r.proc = ctx.createScriptProcessor(1024, 2, 2);
-      r.sink = ctx.createGain(); r.sink.gain.value = 0;
-      want.connect(r.proc); r.proc.connect(r.sink); r.sink.connect(ctx.destination);
+      const send = out => { if (r.key) desktop.outAudio(o.id, out, ctx.sampleRate).catch(() => {}); };
+      const hook = proc => {
+        r.proc = proc;
+        r.sink = ctx.createGain(); r.sink.gain.value = 0;
+        want.connect(proc); proc.connect(r.sink); r.sink.connect(ctx.destination);
+      };
+      // AudioWorklet (เธรดเสียงแยก) — ไม่มี / โหลดไม่ได้ → ScriptProcessor แบบเดิม
+      if (ctx.audioWorklet && typeof AudioWorkletNode === 'function') {
+        if (!tapReady) tapReady = ctx.audioWorklet.addModule('assets/js/tap-worklet.js').then(() => true, e => { console.warn('tap worklet', e); return false; });
+        tapReady.then(okw => {
+          if (r.tapNode !== want || r.proc) return;
+          if (okw) { const nd = new AudioWorkletNode(ctx, 'webmix-out-tap', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] }); nd.port.onmessage = e => send(e.data); hook(nd); }
+          else legacy();
+        });
+        return;
+      }
+      legacy();
+      function legacy() {
+      hook(ctx.createScriptProcessor(1024, 2, 2));
       r.proc.onaudioprocess = e => {
         if (!r.key) return;
         const ib = e.inputBuffer, n = ib.length, L = ib.getChannelData(0), Rr = ib.numberOfChannels > 1 ? ib.getChannelData(1) : L;
         const out = new Float32Array(n * 2);
         for (let i = 0; i < n; i++) { out[2 * i] = L[i]; out[2 * i + 1] = Rr[i]; }
-        desktop.outAudio(o.id, out, ctx.sampleRate).catch(() => {});
+        send(out);
       };
+      }
     }
 
     /* ---- เริ่ม / หยุด ปลายทาง ---- */
@@ -176,12 +244,21 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
         if (o.display && r.win && r.win.closed) { r.win = null; o.display = false; S.save(); apply(o); continue; }
         if (o.half && frameNo % 2) continue;
         const { w, h } = sizeOf(o);
-        const c = draw(o, r, w, h);
+        // Program ขนาดเท่าต้นฉบับ ไม่มีจอ → ใช้ภาพ Program โดยตรง ไม่ต้องคัดลอกอีกรอบ
+        const c = o.src === 'program' && !(o.display && r.win) && S.pgmCanvas.width === w && S.pgmCanvas.height === h ? S.pgmCanvas : draw(o, r, w, h);
         if (!r.fpsAt) r.fpsAt = now;
         r.fpsN++;
         if (now - r.fpsAt >= 1000) { r.fps = r.fpsN * 1000 / (now - r.fpsAt || 1000); r.fpsN = 0; r.fpsAt = now; }
-        if (!r.key || r.busy) continue;
+        if (!r.key) { if (r.pbo) dropPbo(r); continue; }
+        if (r.busy) continue;
         const bgra = o.alpha && canAlpha(o);
+        if (asyncOk()) {
+          const got = collect(r);
+          if (got) { r.busy = true; desktop.outFrame(o.id, r.buf, got.w, got.h, got.bgra ? 'bgra-alpha' : 'uyvy').then(() => { r.sent++; }, () => {}).finally(() => { r.busy = false; }); }
+          try { packAsync(c, w, h, bgra, r); } catch (e) { dropPbo(r); }
+          continue;
+        }
+        if (r.pbo) dropPbo(r);
         let n;
         try { n = pack(c, w, h, bgra, r); } catch (e) { n = 0; }
         if (!n) continue;
