@@ -23,10 +23,11 @@
         attribute vec2 a;uniform vec4 rect;uniform vec4 uv;uniform vec2 res;varying vec2 v;
         void main(){vec2 p=rect.xy+a*rect.zw;vec2 c=p/res*2.0-1.0;gl_Position=vec4(c.x,-c.y,0.0,1.0);v=mix(uv.xy,uv.zw,a);}`));
       gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, `precision mediump float;
-        uniform sampler2D tex;uniform float alpha;uniform float key;uniform float hard;uniform float soft;uniform float solid;uniform vec4 color;uniform vec4 cc;varying vec2 v;
+        uniform sampler2D tex;uniform highp vec2 ds;uniform float alpha;uniform float key;uniform float hard;uniform float soft;uniform float solid;uniform vec4 color;uniform vec4 cc;varying vec2 v;
         void main(){
           if(solid>0.5){gl_FragColor=vec4(color.rgb,color.a*alpha);return;}
-          vec4 c=texture2D(tex,v);
+          // ย่อภาพคุณภาพสูง: ภาพต้นฉบับใหญ่กว่าพื้นที่วาด → เฉลี่ย 4 จุด (แต่ละจุดเฉลี่ย 2×2 พิกเซลอยู่แล้ว) ลดรอยหยัก/ภาพสั่น
+          vec4 c=ds.x>0.0?(texture2D(tex,v+vec2(-ds.x,-ds.y))+texture2D(tex,v+vec2(ds.x,-ds.y))+texture2D(tex,v+vec2(-ds.x,ds.y))+texture2D(tex,v+vec2(ds.x,ds.y)))*0.25:texture2D(tex,v);
           if(key>0.5){
             float blue=key>1.5?1.0:0.0;
             float k=mix(c.g,c.b,blue);
@@ -53,7 +54,7 @@
     gl.enableVertexAttribArray(aLoc);
     gl.vertexAttribPointer(aLoc, 2, gl.FLOAT, false, 0, 0);
     const U = {};
-    for (const n of ['rect', 'uv', 'res', 'tex', 'alpha', 'key', 'hard', 'soft', 'solid', 'color', 'cc']) U[n] = gl.getUniformLocation(prog, n);
+    for (const n of ['rect', 'uv', 'ds', 'res', 'tex', 'alpha', 'key', 'hard', 'soft', 'solid', 'color', 'cc']) U[n] = gl.getUniformLocation(prog, n);
     gl.uniform1i(U.tex, 0);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -63,7 +64,8 @@
     let lost = false;
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; });
 
-    return {
+    const api = {
+      hq: true,
       canvas, rendererName,
       software: /swiftshader|llvmpipe|softpipe|software|basic render/i.test(rendererName),
       get ok() { return !lost && !gl.isContextLost(); },
@@ -105,6 +107,9 @@
         gl.uniform1f(U.solid, 0);
         gl.uniform4f(U.rect, r.x, r.y, r.w, r.h);
         gl.uniform4f(U.uv, uv[0], uv[1], uv[2], uv[3]);
+        // ระยะห่างของจุดเฉลี่ย = ¼ ของพื้นที่ภาพต้นฉบับต่อ 1 พิกเซลที่วาด · ย่อไม่ถึง 1.4 เท่า → อ่านจุดเดียวเหมือนเดิม
+        const du = (uv[2] - uv[0]) / r.w, dv = (uv[3] - uv[1]) / r.h;
+        if (api.hq && e.w && Math.abs(du) * e.w > 1.4) gl.uniform2f(U.ds, du * 0.25, dv * 0.25); else gl.uniform2f(U.ds, 0, 0);
         gl.uniform1f(U.alpha, alpha);
         gl.uniform1f(U.key, key ? (key.color === 'blue' ? 2 : 1) : 0);
         if (key) { gl.uniform1f(U.hard, key.tolerance / 255); gl.uniform1f(U.soft, key.tolerance * 0.5 / 255); }
@@ -122,6 +127,7 @@
         for (const [k, e] of textures) if (k.endsWith(':' + id)) { gl.deleteTexture(e.tex); textures.delete(k); }
       }
     };
+    return api;
   };
 
   Object.assign(WM, { createGpu });

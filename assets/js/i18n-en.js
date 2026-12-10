@@ -6,6 +6,8 @@
 "วาดต่อเฟรม: Program/Preview {} · การ์ด {} · ส่งออก {} ms · เฟรมตกทั้งหมด {} · เธรดหลักไม่ว่าง {} ms/วินาที": "Per frame: Program/Preview {1} · cards {2} · outputs {3} ms · total dropped {4} · main thread busy {5} ms/s",
 "พักคลิปนอกจออัตโนมัติ": "Auto-pause off-air clips",
 "การ์ดแสดงวิดีโอสด (เบาเครื่อง)": "Live video on cards (lighter)",
+"ย่อภาพคุณภาพสูง": "High-quality downscaling",
+"ภาพ 4K / 1080p ที่ย่อลง Program คมและไม่สั่นเป็นรอยหยัก — ปิดถ้าเครื่องช้ามาก": "4K / 1080p sources scaled into Program stay sharp without jaggy shimmer — turn off on very slow machines",
 "อ่านภาพแบบไม่รอ (NDI / OMT)": "Non-blocking frame readback (NDI / OMT)",
 "ส่งภาพเอาต์พุตภายนอกโดยไม่ให้หน้าจอหยุดรอ GPU (ช้ากว่าภาพจริง 1 เฟรม) — ปิดถ้าภาพที่ส่งออกผิดปกติ": "Sends external output frames without making the screen wait for the GPU (1 frame later) — turn off if output looks wrong",
 "การ์ดกล้อง / วิดีโอแสดงภาพจากตัวเล่นโดยตรงแทนการวาดซ้ำทุกเฟรม — ปิดถ้าการ์ดแสดงผลผิดปกติ": "Camera / video cards show the player directly instead of redrawing every frame — turn off if cards look wrong",

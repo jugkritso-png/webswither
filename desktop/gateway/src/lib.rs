@@ -314,6 +314,18 @@ pub async fn pick_encoder_report(ffmpeg: &str, candidates: &[&str]) -> (String, 
 
 /// รูปแบบพิกเซลที่ส่งให้ตัวเข้ารหัส — MediaCodec ของ Android รองรับ NV12 (YUV420SemiPlanar) แทบทุกเครื่อง
 /// แต่ตัวเข้ารหัสของ Qualcomm หลายรุ่นไม่รับ YUV420Planar (yuv420p)
+/// ป้ายสีมาตรฐาน HD (BT.709 ช่วงจำกัด 16–235) ฝังในสตรีม — เครื่องเล่น / แพลตฟอร์มแสดงสีตรงกัน ไม่ซีดหรือดำทึบ
+const COLOR_TAGS: [&str; 8] = [
+    "-color_range",
+    "tv",
+    "-colorspace",
+    "bt709",
+    "-color_primaries",
+    "bt709",
+    "-color_trc",
+    "bt709",
+];
+
 fn pix_fmt(encoder: &str) -> &'static str {
     if encoder == "h264_mediacodec" {
         "nv12"
@@ -1086,6 +1098,9 @@ impl Session {
             args.extend(["-c:v", "copy"].iter().map(|s| s.to_string()));
         } else {
             args.extend(video_args(&cfg, self.height));
+            // ภาพจากเบราว์เซอร์เป็นช่วงเต็ม (0–255) → แปลงเป็นช่วงจำกัดแบบออกอากาศ แล้วติดป้าย BT.709
+            args.extend(["-vf", "scale=out_range=tv"].iter().map(|s| s.to_string()));
+            args.extend(COLOR_TAGS.iter().map(|s| s.to_string()));
             for a in [
                 "-pix_fmt",
                 pix_fmt(&cfg.video_encoder),
@@ -1266,6 +1281,7 @@ impl Session {
         args.push(vertical_filter(mode, w, h));
         let cfg = self.enc_cfg.lock().unwrap().clone();
         args.extend(video_args(&cfg, h));
+        args.extend(COLOR_TAGS.iter().map(|s| s.to_string()));
         for a in [
             "-pix_fmt",
             pix_fmt(&cfg.video_encoder),

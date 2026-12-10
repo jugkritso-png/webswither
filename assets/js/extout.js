@@ -141,6 +141,7 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
       const c = r.canvas, g = r.ctx;
       if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
       const alpha = o.alpha && canAlpha(o);
+      g.imageSmoothingQuality = S.settings.hqScale !== false ? 'high' : 'low';
       g.save();
       try {
         switch (o.src) {

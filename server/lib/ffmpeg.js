@@ -3,6 +3,9 @@ const { spawn, spawnSync } = require('child_process');
 const { FFMPEG, VIDEO_ENCODER, X264_PRESET } = require('./config');
 
 // ตัวเลือกตัวเข้ารหัสวิดีโอ — การ์ดจอช่วยให้ 4K ลื่นบนเซิร์ฟเวอร์ที่ CPU ไม่แรงมาก
+// ป้ายสีมาตรฐาน HD: BT.709 ช่วงจำกัด (16–235)
+const COLOR_TAGS = ['-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'];
+
 function videoArgs(height) {
   if (VIDEO_ENCODER === 'h264_nvenc') {
     return ['-c:v', 'h264_nvenc', '-preset', 'p4', '-tune', 'll', '-rc', 'cbr', '-profile:v', 'high', '-bsf:v', 'dump_extra'];
@@ -73,4 +76,4 @@ function verticalFilter(mode, w, h) {
 const maskCreds = url => url.replace(/^(\w+:\/\/)[^@/]*@/, '$1***@');
 const maskUrl = url => (/^srt:/i.test(url) ? url.replace(/\?.*$/, '?***') : url.replace(/[^/]+$/, '***'));
 
-module.exports = { OUTPUT_RE, RETRY_MS, RTMP_RE, SRT_RE, SRT_SUPPORTED, VERTICAL_MODES, maskCreds, maskUrl, outputArgs, probeDest, verticalFilter, verticalSize, videoArgs };
+module.exports = { COLOR_TAGS, OUTPUT_RE, RETRY_MS, RTMP_RE, SRT_RE, SRT_SUPPORTED, VERTICAL_MODES, maskCreds, maskUrl, outputArgs, probeDest, verticalFilter, verticalSize, videoArgs };

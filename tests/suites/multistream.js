@@ -79,6 +79,9 @@ async function setup(ctx) {
   ok('mobile no overflow', await m.evaluate(() => document.querySelector('.modal').scrollWidth <= document.querySelector('.modal').clientWidth + 1));
   await m.screenshot({ path: S + '/ms-mobile.png' });
   for (const f of ['o1', 'o2', 'o3', 'o1b', 'o2b']) { const got = probe(`${S}/${f}.flv`); ok(`destination ${f} received video`, /h264/.test(got), got); }
+  // สีมาตรฐานออกอากาศ: ช่วงจำกัด (ไม่ใช่ yuvj ช่วงเต็มจากเบราว์เซอร์) + ป้าย BT.709
+  const col = require('child_process').execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=pix_fmt,color_range,color_space,color_primaries,color_transfer', '-of', 'compact=p=0', `${S}/o1.flv`]).toString().trim();
+  ok('stream is BT.709 limited range', /pix_fmt=yuv420p\b/.test(col) && /color_range=tv/.test(col) && /color_space=bt709/.test(col) && /color_transfer=bt709/.test(col), col);
   rxs.forEach(x => x.kill('SIGKILL'));
   ok('no page errors', errs.length === 0, JSON.stringify(errs));
   console.log(results.join('\n'));

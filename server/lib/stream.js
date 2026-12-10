@@ -4,7 +4,7 @@ const monitor = require('../monitor');
 const users = require('../users');
 const { spawn } = require('child_process');
 const { FFMPEG, MAX_DESTINATIONS, MAX_KBPS, MAX_STREAMS, VIDEO_ENCODER } = require('./config');
-const { OUTPUT_RE, RETRY_MS, RTMP_RE, SRT_RE, SRT_SUPPORTED, VERTICAL_MODES, maskUrl, outputArgs, probeDest, verticalFilter, verticalSize, videoArgs } = require('./ffmpeg');
+const { COLOR_TAGS, OUTPUT_RE, RETRY_MS, RTMP_RE, SRT_RE, SRT_SUPPORTED, VERTICAL_MODES, maskUrl, outputArgs, probeDest, verticalFilter, verticalSize, videoArgs } = require('./ffmpeg');
 const { DRAIN_MSG, countFor, draining, recentlyLive, sessions, streamBack, streamDropped } = require('./sessions');
 const { NET_ONLY_DESKTOP } = require('./ingest');
 
@@ -92,6 +92,8 @@ function handleStream(ws, req, auth, reqUrl) {
       '-i', 'pipe:0',
       ...(videoCopy ? ['-c:v', 'copy'] : [
         ...videoArgs(height),
+        // ภาพจากเบราว์เซอร์เป็นช่วงเต็ม (0–255) → ช่วงจำกัดแบบออกอากาศ + ป้ายสี BT.709 (เครื่องเล่นแสดงสีตรงกัน)
+        '-vf', 'scale=out_range=tv', ...COLOR_TAGS,
         '-pix_fmt', 'yuv420p', '-r', String(fps), '-g', String(fps * 2), '-keyint_min', String(fps * 2), '-sc_threshold', '0',
         '-b:v', `${kbps}k`, '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`
       ]),
@@ -136,7 +138,7 @@ function handleStream(ws, req, auth, reqUrl) {
       '-probesize', '5000000', '-analyzeduration', '3000000',
       '-f', 'mpegts', '-i', 'pipe:0',
       '-vf', verticalFilter(mode, w, h),
-      ...videoArgs(h),
+      ...videoArgs(h), ...COLOR_TAGS,
       '-pix_fmt', 'yuv420p', '-r', String(fps), '-g', String(fps * 2), '-keyint_min', String(fps * 2), '-sc_threshold', '0',
       '-b:v', `${kbps}k`, '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`,
       '-c:a', 'copy', '-f', 'mpegts', '-mpegts_flags', '+resend_headers', 'pipe:1'

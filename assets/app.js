@@ -1297,6 +1297,10 @@
     lastFrame = now;
     const t0 = performance.now();
     frameNo++;
+    // ย่อภาพคุณภาพสูง (ตั้งค่า → ทั่วไป): CPU ใช้ imageSmoothingQuality 'high' · GPU เฉลี่ย 4 จุดเมื่อภาพต้นฉบับใหญ่กว่า
+    const hq = settings.hqScale !== false ? 'high' : 'low';
+    if (pgmCtx.imageSmoothingQuality !== hq) { pgmCtx.imageSmoothingQuality = hq; pvwCtx.imageSmoothingQuality = hq; }
+    if (gpu) gpu.hq = hq === 'high';
 
     stepTransition(now);
     stepOverlays(dt);
@@ -9491,6 +9495,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         ${sw('keepAwake', settings.keepAwake !== false, 'ป้องกันจอดับระหว่างไลฟ์ / บันทึก')}
         ${desktop && !desktop.mobile ? sw('ndiDirect', settings.ndiDirect !== false, 'ส่ง NDI / OMT ตรงจาก Program', 'ไม่ผ่านการเข้ารหัส H.264 — เบาเครื่องและดีเลย์ต่ำมาก · ปิดเพื่อกลับไปใช้แบบเดิม (มีผลกับปลายทางที่เริ่มใหม่)') : ''}
         ${desktop && !desktop.mobile ? sw('asyncRead', settings.asyncRead !== false, 'อ่านภาพแบบไม่รอ (NDI / OMT)', 'ส่งภาพเอาต์พุตภายนอกโดยไม่ให้หน้าจอหยุดรอ GPU (ช้ากว่าภาพจริง 1 เฟรม) — ปิดถ้าภาพที่ส่งออกผิดปกติ') : ''}
+        ${sw('hqScale', settings.hqScale !== false, 'ย่อภาพคุณภาพสูง', 'ภาพ 4K / 1080p ที่ย่อลง Program คมและไม่สั่นเป็นรอยหยัก — ปิดถ้าเครื่องช้ามาก')}
         ${sw('cardLive', settings.cardLive !== false, 'การ์ดแสดงวิดีโอสด (เบาเครื่อง)', 'การ์ดกล้อง / วิดีโอแสดงภาพจากตัวเล่นโดยตรงแทนการวาดซ้ำทุกเฟรม — ปิดถ้าการ์ดแสดงผลผิดปกติ')}
         ${sw('pauseAuto', settings.pauseAuto !== false, 'พักคลิปนอกจออัตโนมัติ', `วิดีโอ / Playlist ที่ไม่ได้อยู่บน Program / Preview / Overlay เล่นค้างไว้ได้ไม่เกิน ${OFFAIR_KEEP} คลิป (เครื่องเริ่มไม่ทันเหลือ 1) ตัวอื่นพักไว้ — ลดการใช้เครื่องเมื่อเปิดคลิปเยอะ · ขึ้นจอแล้วเล่นต่อเอง`)}
         ${sw('pauseOffAir', !!settings.pauseOffAir, 'พักวิดีโอที่ไม่ได้ออกอากาศ', 'คลิปที่ไม่ได้อยู่ใน Program / Preview / Overlay หยุดเล่นเอง (ลดภาระเครื่อง) · ขึ้น Program แล้วเล่นต่อจากเฟรมเดิม')}
@@ -9564,6 +9569,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       else if (k === 'pauseOffAir') { settings.pauseOffAir = e.target.checked; saveSettings(); }
       else if (k === 'pauseAuto') { settings.pauseAuto = e.target.checked; saveSettings(); }
       else if (k === 'cardLive') { settings.cardLive = e.target.checked; saveSettings(); }
+      else if (k === 'hqScale') { settings.hqScale = e.target.checked; saveSettings(); }
       else if (k === 'asyncRead') { settings.asyncRead = e.target.checked; saveSettings(); }
       else if (k === 'ndiDirect') { settings.ndiDirect = e.target.checked; saveSettings(); }
       else if (k === 'vcam' || k === 'vcamSize') {
