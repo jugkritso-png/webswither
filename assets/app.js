@@ -303,8 +303,34 @@
   const clockOf = inp => inp.type === 'timer' ? inp.timer : inp.type === 'score' && inp.score.clock && inp.score.clock.mode !== 'none' ? inp.score.clock : null;
   const scoreClockText = inp => { const c = clockOf(inp); return inp.type === 'score' && c ? timerText(c).text : ''; };
   // วาดกราฟิกลงพื้นที่ w×h (ไม่มีพื้นหลัง)
+  /* ---- แคชกราฟิกนิ่ง (ตัววาด 2D): คีย์เดิม 2 เฟรมติด → วาดครั้งเดียวลง canvas แยก แล้ว drawImage ทุกเฟรม
+     กำลังเคลื่อนไหว (คีย์เปลี่ยนทุกเฟรม) → วาดตรงเหมือนเดิม · ฟอนต์โหลดเสร็จ → วาดใหม่
+     ใช้เฉพาะตอนวาดทึบปกติ (globalAlpha 1, source-over) ให้ผลเหมือนวาดตรงทุกพิกเซล */
+  const gcache = new Map();
+  let fontGen = 0;
+  try { if (document.fonts) document.fonts.addEventListener('loadingdone', () => { fontGen++; }); } catch (e) { /* ไม่มี FontFaceSet */ }
+  function cachedDraw(ctx, id, key, w, h, fn) {
+    if (settings.gfxCache === false || !(w > 0 && h > 0) || ctx.globalAlpha !== 1 || ctx.globalCompositeOperation !== 'source-over' || (ctx.filter && ctx.filter !== 'none')) { fn(ctx, w, h); return; }
+    const id2 = id + '|' + w + 'x' + h, k = key + '|' + fontGen;
+    let e = gcache.get(id2);
+    if (!e) {
+      e = { c: null, k: '', last: '' };
+      gcache.set(id2, e);
+      if (gcache.size > 16) gcache.delete(gcache.keys().next().value);
+    }
+    if (e.k !== k) {
+      if (e.last !== k) { e.last = k; fn(ctx, w, h); return; }
+      if (!e.c) e.c = document.createElement('canvas');
+      if (e.c.width !== w || e.c.height !== h) { e.c.width = w; e.c.height = h; }
+      const g = e.c.getContext('2d');
+      g.clearRect(0, 0, w, h);
+      g.save(); fn(g, w, h); g.restore();
+      e.k = k;
+    }
+    ctx.drawImage(e.c, 0, 0, w, h);
+  }
   function drawGraphic(ctx, inp, w, h) {
-    if (inp.type === 'title') drawTitleInput(ctx, inp, w, h);
+    if (inp.type === 'title') cachedDraw(ctx, 't:' + inp.id, JSON.stringify(inp.title) + '|' + titleAnim(inp), w, h, (c, ww, hh) => drawTitleInput(c, inp, ww, hh));
     else if (inp.type === 'timer') drawTimer(ctx, w, h, inp);
     else if (inp.type === 'score') drawScore(ctx, w, h, inp, scoreClockText(inp));
     else if (inp.type === 'ticker') drawTicker(ctx, w, h, inp);
@@ -477,6 +503,19 @@
     const cc = colorOf(inp), f = cc ? `brightness(${cc.b}) contrast(${cc.c}) saturate(${cc.s})` : '';
     if (want.style.filter !== f) want.style.filter = f;
     return true;
+  }
+  // คีย์ของภาพย่อที่ไม่ขยับ ('' = ต้องวาดทุกรอบ) · GIF อาจเคลื่อนไหว → วาดตามปกติ
+  function staticThumbKey(inp) {
+    switch (inp.type) {
+      case 'bars': case 'black': case 'transparent': return inp.type;
+      case 'color': return 'c' + JSON.stringify(inp.fill || '');
+      case 'image': {
+        const el = inp.el;
+        if (inp.status !== 'live' || !el || !el.complete || /\.gif($|\?)|image\/gif/i.test((inp.name || '') + ' ' + (el.currentSrc || el.src || '').slice(0, 64))) return '';
+        return 'i' + inp.status + (el.currentSrc || el.src || '').slice(-48) + el.naturalWidth;
+      }
+      default: return '';
+    }
   }
   // หยุดวาดภาพย่อที่ไม่ได้ใช้ชั่วคราวขณะเลื่อน / ลากการ์ด (ลดงานตอนผู้ใช้กำลังโต้ตอบ)
   let thumbHold = 0;
@@ -654,7 +693,7 @@
         ctx.strokeRect(r.x, r.y, r.w, r.h);
       }
     }
-    if (overlays.title.anim > 0) drawTitle(ctx, w, h, overlays.title.anim, settings.title);
+    if (overlays.title.anim > 0) cachedDraw(ctx, 'ovl-title', JSON.stringify(settings.title) + '|' + overlays.title.anim, w, h, (c, ww, hh) => drawTitle(c, ww, hh, overlays.title.anim, settings.title));
   }
 
 
@@ -1319,10 +1358,12 @@
       if (thumbHold > now && !inUse(inp)) continue;
       // วิดีโอที่หยุดอยู่ (เฟรมเดิม ขนาดเดิม) → ไม่ต้องวาดซ้ำ
       const v = inp.el instanceof HTMLVideoElement && !HEAVY_THUMBS.has(inp.type) && inp.status === 'live' && !bgFrame(inp) && !(inp.type === 'playlist' && inp.showImg) ? inp.el : null;
-      if (v && v.paused && !ctx.canvas._redraw) {
-        const k = v.currentTime + '|' + v.readyState + '|' + ctx.canvas.width + '|' + JSON.stringify(inp.color || '');
-        if (inp._thumbKey === k) continue;
-        inp._thumbKey = k;
+      // ภาพนิ่ง (แถบสี / ดำ / สีพื้น / รูป) ที่ไม่เปลี่ยน → ไม่ต้องวาดซ้ำ
+      const k = v && v.paused ? v.currentTime + '|' + v.readyState : staticThumbKey(inp);
+      if (k && !ctx.canvas._redraw) {
+        const kk = k + '|' + ctx.canvas.width + '|' + JSON.stringify(inp.color || '');
+        if (inp._thumbKey === kk) continue;
+        inp._thumbKey = kk;
       } else inp._thumbKey = '';
       if (ctx.canvas._redraw) { ctx.canvas._redraw = false; drawThumb(ctx, inp, ctx.canvas.width, ctx.canvas.height); inp._thumbN = (inp._thumbN || 0) + 1; continue; }
       const moving = load.level === 0 && !HEAVY_THUMBS.has(inp.type) && inp.el instanceof HTMLVideoElement && !inp.el.paused && !inp.el.ended && inp.status === 'live';
