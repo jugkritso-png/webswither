@@ -9,6 +9,8 @@
 
 mod convert;
 mod outputs;
+#[cfg(not(target_os = "android"))]
+mod power;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -1207,13 +1209,27 @@ fn window_state(app: AppHandle, title: String) -> Option<(bool, Option<String>)>
     }
 }
 
-/// Android: ไลฟ์/บันทึกอยู่ → เปิดบริการเบื้องหน้าพร้อมแจ้งเตือน (ระบบไม่หยุดกล้อง/สตรีมตอนปิดจอหรือสลับแอป)
+/// ไลฟ์/บันทึกอยู่:
+/// - Android: เปิดบริการเบื้องหน้าพร้อมแจ้งเตือน (ระบบไม่หยุดกล้อง/สตรีมตอนปิดจอหรือสลับแอป)
+/// - macOS / Windows: ไม่ให้ระบบลดความเร็วแอป (App Nap / EcoQoS) — ดู power.rs
 #[tauri::command]
 fn set_live(window: tauri::WebviewWindow, active: bool, text: String) {
     #[cfg(target_os = "android")]
     android::set_live(&window, active, text);
     #[cfg(not(target_os = "android"))]
-    let _ = (window, active, text);
+    {
+        let _ = (window, text);
+        power::set_active(active);
+    }
+}
+
+/// สถานะกันลดความเร็ว (ทดสอบ / แสดงผล)
+#[tauri::command]
+fn power_state() -> bool {
+    #[cfg(not(target_os = "android"))]
+    return power::active();
+    #[cfg(target_os = "android")]
+    false
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1248,6 +1264,7 @@ pub fn run() {
             selftest_report,
             selftest_cleanup,
             set_live,
+            power_state,
             save_as,
             vcam::vcam_info,
             vcam::vcam_start,
@@ -1297,6 +1314,26 @@ pub fn run() {
         });
 }
 
+/// Windows (WebView2): ไม่ให้ Chromium ลดความเร็วตัวจับเวลา / ลดลำดับงานของหน้าเว็บ เมื่อหน้าต่างถูกบังหรือย่อ
+/// — ภาพ Program / NDI / สตรีมเดินต่อเต็มเฟรมเรต · ใส่ค่าเริ่มต้นของ wry ไว้ด้วย (ตั้งค่าเองแล้วค่าเริ่มต้นหายไป)
+/// หน้าต่างย่อยต้องใช้ค่าเดียวกัน (WebView2 ที่ใช้โฟลเดอร์ข้อมูลร่วมกันต้องมีอาร์กิวเมนต์ตรงกัน)
+#[cfg(windows)]
+const WEBVIEW2_ARGS: &str =
+    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion \
+--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
+--disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
+
+/// หน้าต่างของแอป: ไม่ให้ WebView พัก/ลดความเร็วงานเมื่อถูกบัง (macOS 14+ · ระบบอื่นไม่มีผล)
+#[cfg(desktop)]
+fn no_throttle<'a, R: tauri::Runtime, M: Manager<R>>(
+    b: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    let b = b.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+    #[cfg(windows)]
+    let b = b.additional_browser_args(WEBVIEW2_ARGS);
+    b
+}
+
 #[cfg(desktop)]
 fn create_desktop_window(app: &mut tauri::App) -> tauri::Result<()> {
     // หน้าต่างหลักสร้างที่นี่ (ไม่ใช่ใน tauri.conf.json) เพื่อรับ window.open ของหน้า WebMix
@@ -1304,29 +1341,33 @@ fn create_desktop_window(app: &mut tauri::App) -> tauri::Result<()> {
     // หน้าหลักเขียนเนื้อหาและส่งภาพ (srcObject) เข้าไปได้เหมือนในเบราว์เซอร์
     let handle = app.handle().clone();
     let popups = AtomicU32::new(0);
-    let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+    let main = no_throttle(WebviewWindowBuilder::new(
+        app,
+        "main",
+        WebviewUrl::default(),
+    ))
+    .title("WebMix Pro")
+    .inner_size(1440.0, 900.0)
+    .min_inner_size(1024.0, 640.0)
+    .center()
+    .on_new_window(move |url, features| {
+        let n = popups.fetch_add(1, Ordering::Relaxed);
+        let builder = no_throttle(WebviewWindowBuilder::new(
+            &handle,
+            format!("popup-{n}"),
+            WebviewUrl::External(url.clone()),
+        ))
         .title("WebMix Pro")
-        .inner_size(1440.0, 900.0)
-        .min_inner_size(1024.0, 640.0)
-        .center()
-        .on_new_window(move |url, features| {
-            let n = popups.fetch_add(1, Ordering::Relaxed);
-            let builder = WebviewWindowBuilder::new(
-                &handle,
-                format!("popup-{n}"),
-                WebviewUrl::External(url.clone()),
-            )
-            .title("WebMix Pro")
-            .window_features(features)
-            .on_document_title_changed(|w, title| {
-                let _ = w.set_title(&title);
-            });
-            match builder.build() {
-                Ok(window) => tauri::webview::NewWindowResponse::Create { window },
-                Err(_) => tauri::webview::NewWindowResponse::Deny,
-            }
-        })
-        .build()?;
+        .window_features(features)
+        .on_document_title_changed(|w, title| {
+            let _ = w.set_title(&title);
+        });
+        match builder.build() {
+            Ok(window) => tauri::webview::NewWindowResponse::Create { window },
+            Err(_) => tauri::webview::NewWindowResponse::Deny,
+        }
+    })
+    .build()?;
     #[cfg(target_os = "linux")]
     enable_linux_media(&main);
     let _ = main;

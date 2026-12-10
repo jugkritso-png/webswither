@@ -20,6 +20,7 @@ const MOCK = () => {
     out_stop: ({ id }) => { O.stopped.push(id); delete O.started[id]; return null; },
     out_frame: (body, h) => { const b = bytes(body); const f = O.frames[h['x-id']] = O.frames[h['x-id']] || { n: 0 }; Object.assign(f, { n: f.n + 1, w: +h['x-w'], h: +h['x-h'], fmt: h['x-fmt'], len: b.length, data: b.slice() }); return true; },
     out_audio: (body, h) => { const f = new Float32Array(bytes(body).slice().buffer); const a = O.audio[h['x-id']] = O.audio[h['x-id']] || { n: 0, peak: 0 }; a.n++; a.rate = +h['x-rate']; for (const v of f) a.peak = Math.max(a.peak, Math.abs(v)); return null; },
+    set_live: a => { O.live = a.active; return null; },
     out_status: () => Object.fromEntries(Object.keys(O.started).map(k => [k, { ndi: 2, omt: -1, dropped: 0 }]))
   };
   window.__TAURI__ = { core: { invoke: async (cmd, args, opts) => { if (!cmds[cmd]) throw new Error('unknown command ' + cmd); return cmds[cmd](args, (opts && opts.headers) || {}); } } };
@@ -38,6 +39,7 @@ const MOCK = () => {
   const bars = await p.evaluate(() => window.webmix.inputs.find(i => i.type === 'bars').id);
   await p.evaluate(id => { const x = window.webmix.extout, o = x.list()[0]; Object.assign(o, { on: true, src: 'input', input: id, res: '720', ndi: true, ndiName: 'Cam Bars' }); return x.apply(o); }, bars);
   ok('NDI sender started with its own name', await until(() => p.evaluate(() => window.__out.started.o1 && window.__out.started.o1.ndi === 'Cam Bars' && window.__out.started.o1.omt === null)));
+  ok('output running → app asks the OS not to throttle (App Nap / EcoQoS)', await until(() => p.evaluate(() => window.__out.live === true)));
   ok('frames flow at 720p as UYVY', await until(() => p.evaluate(() => { const f = window.__out.frames.o1; return f && f.n > 10 && f.w === 1280 && f.h === 720 && f.fmt === 'uyvy' && f.len === 1280 * 720 * 2; })), await p.evaluate(() => JSON.stringify({ ...window.__out.frames.o1, data: undefined })));
   // แถบสีแรก (ซ้ายสุด) และแถบกลาง: Y ของ UYVY ต้องตรงกับพิกเซลบนภาพของช่อง
   const cmp = await p.evaluate(() => {
@@ -110,6 +112,9 @@ const MOCK = () => {
   await p.waitForTimeout(300);
   await p.reload(); await p.waitForTimeout(1500);
   ok('after restart only auto outputs run', await p.evaluate(() => { const l = window.webmix.extout.list(); return l[1].on && !l[2].on && !!window.__out.started.o2 && !window.__out.started.o3; }));
+  await until(() => p.evaluate(() => window.__out.live === true));
+  await p.evaluate(() => { for (const o of window.webmix.extout.list()) if (o.on) { o.on = false; window.webmix.extout.apply(o); } });
+  ok('after restart: all outputs off → throttling allowed again', await until(() => p.evaluate(() => window.__out.live === false)));
   ok('no page errors', errs.length === 0, JSON.stringify(errs));
   console.log(results.join('\n')); await b.close();
 })().catch(e => { console.log(results.join('\n')); console.error('CRASH', e.message); process.exit(1); });

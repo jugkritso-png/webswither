@@ -7713,12 +7713,14 @@ onmessage = async e => {
   function pfeedStart() {
     if (pfeed.on || !pfeedWanted()) return Promise.resolve();
     pfeed.on = true;
+    syncLiveService(rec.active || streamer.active || !!streamer.reconnecting);
     pfeedAudio(true);
     return desktop.programFeed(true).catch(() => { pfeed.on = false; pfeedAudio(false); });
   }
   function pfeedStop() {
     if (!pfeed.on) return;
     pfeed.on = false;
+    syncLiveService(rec.active || streamer.active || !!streamer.reconnecting);
     pfeedAudio(false);
     desktop.programFeed(false).catch(() => {});
   }
@@ -8373,8 +8375,17 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
 
   // แอป Android: เปิดบริการเบื้องหน้าระหว่างไลฟ์/บันทึก (แจ้งเตือนค้าง) — ระบบจะไม่หยุดกล้องและการสตรีมเมื่อปิดจอหรือสลับแอป
   let liveServiceText = '';
+  // แอปคอมพิวเตอร์: ระหว่างไลฟ์ / บันทึก / ส่ง NDI-OMT-จอภายนอก → ไม่ให้ระบบลดความเร็วแอป (macOS App Nap · Windows EcoQoS)
   function syncLiveService(live) {
-    if (!desktop || !desktop.mobile) return;
+    if (!desktop) return;
+    if (!desktop.mobile) {
+      const on = !!live || pfeed.on || (settings.outputs || []).some(o => o.on);
+      const text = on ? 'busy' : '';
+      if (text === liveServiceText) return;
+      liveServiceText = text;
+      desktop.setLive(on, text);
+      return;
+    }
     const text = !live ? '' : streamer.active || streamer.reconnecting
       ? (rec.active ? 'กำลังไลฟ์และบันทึก' : 'กำลังไลฟ์') : 'กำลังบันทึก';
     if (text === liveServiceText) return;
@@ -9239,6 +9250,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     openWindow: o => openOutputWindow(o)
   });
   function updateExtStat() {
+    syncLiveService(rec.active || streamer.active || !!streamer.reconnecting);
     const el = $('#st-ext');
     if (!el) return;
     const s = extout.summary();

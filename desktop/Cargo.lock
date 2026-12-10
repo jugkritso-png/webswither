@@ -4489,6 +4489,8 @@ dependencies = [
  "jni 0.21.1",
  "libc",
  "libloading 0.8.9",
+ "objc2",
+ "objc2-foundation",
  "serde",
  "serde_json",
  "sysinfo",
@@ -4499,6 +4501,7 @@ dependencies = [
  "tokio",
  "webkit2gtk",
  "webmix-gateway",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -31,8 +31,15 @@ tauri-plugin-updater = "2"
 libc = "0.2"
 
 # กล้องเสมือนบน Windows: โหลด webmix-vcam.dll (Softcam) ตอนใช้งาน
+# ระหว่างไลฟ์: ปิด EcoQoS + ลำดับความสำคัญสูงกว่าปกติ (power.rs)
 [target.'cfg(windows)'.dependencies]
 libloading = "0.8"
+windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
+
+# ระหว่างไลฟ์: กัน App Nap (power.rs)
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSObject"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = { version = "2", features = ["v2_40"] }
