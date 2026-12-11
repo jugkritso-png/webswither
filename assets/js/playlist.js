@@ -11,6 +11,8 @@
   //   addInput, setInputStatus, renderInputs, refreshSourceSelects, cardSub, drawSource, autoTransition, pickFiles, dialog
   WM.createPlaylist = function (studio) {
     const { inputs, state, pool, audio, addInput, setInputStatus, renderInputs, refreshSourceSelects, cardSub, drawSource, autoTransition, pickFiles, dialog } = studio;
+    // อัปเดตเฉพาะการ์ดนี้ (ไม่สร้างการ์ดทั้งหมดใหม่) — ไม่มีให้ใช้ = แบบเดิม
+    const refreshCard = inp => (studio.refreshCard ? studio.refreshCard(inp) : renderInputs());
     const playlist = {
       create(props = {}) {
         const els = [0, 1].map(() => { const v = document.createElement('video'); v.playsInline = true; v.preload = 'auto'; pool.appendChild(v); return v; });
@@ -169,9 +171,11 @@
       },
       setPlaying(inp, on) {
         inp.list.playing = on;
+        // ผู้ใช้สั่งเอง → ไม่ใช่ “พักไว้เพราะไม่ได้ออกอากาศ” อีกต่อไป · นับเวลานอกจอใหม่ (ไม่ถูกพักทันทีหลังกดเล่น)
+        inp._autoPaused = false; inp._offSince = 0;
         if (inp.showImg) { if (on) this.armImage(inp); else clearTimeout(inp.imgTimer); }
         else if (inp.el.getAttribute('src')) { if (on) inp.el.play().catch(() => {}); else inp.el.pause(); }
-        renderInputs();
+        refreshCard(inp);
       },
       async addFiles(inp, files) {
         for (const file of files) {
@@ -257,7 +261,7 @@
             const list = $('.pl-list', modal);
             const redraw = () => { list.innerHTML = rows(); $('[data-pl-total]', modal).textContent = tc(total()); $('[data-pl-count]', modal).textContent = L.items.length; };
             playlist.durations(inp, () => modal.isConnected && redraw());
-            const after = () => { redraw(); renderInputs(); };
+            const after = () => { redraw(); refreshCard(inp); };
             modal.addEventListener('click', e => {
               const b = e.target.closest('[data-pl]');
               if (!b) return;
@@ -267,7 +271,7 @@
               else if (act === 'del') playlist.remove(inp, i);
               else if (act === 'play') { L.playing = true; playlist.go(inp, i, true); }
               else if (act === 'prev' || act === 'next') { L.playing = true; playlist.go(inp, L.index + (act === 'next' ? 1 : -1), true); }
-              else if (act === 'toggle') playlist.setPlaying(inp, !L.playing);
+              else if (act === 'toggle') { playlist.setPlaying(inp, !L.playing); return; }
               after();
             });
             // ลากเรียงลำดับ / ลากไฟล์จากเครื่องมาวาง
@@ -291,9 +295,12 @@
             });
             const cv = $('.pl-now canvas', modal), cx = cv.getContext('2d'), bar = $('.pl-bar i', modal);
             let lastIdx = L.index, lastStatus = inp.status;
+            // ภาพตัวอย่างในหน้านี้ 15 ครั้ง/วินาทีพอ — วาดทุกเฟรม (ย่อวิดีโอ 1080p / 4K ลง 640 ด้วย CPU) แย่งเวลาจาก Program
+            let drawnAt = 0;
             const tick = () => {
               if (!modal.isConnected) return;
-              drawSource(cx, inp, 640, 360);
+              const now = performance.now();
+              if (now - drawnAt >= 66) { drawnAt = now; drawSource(cx, inp, 640, 360); }
               const it = L.items[L.index], v = inp.el;
               let at = 0, dur = 0;
               if (it && it.kind === 'image') { dur = L.imageSec; at = inp.imgStart ? Math.min(dur, (performance.now() - inp.imgStart) / 1000) : 0; }

@@ -2067,6 +2067,18 @@
     }
   }
 
+  // อัปเดตเฉพาะการ์ดของ Playlist (ปุ่มเล่น / วน / บรรทัดรายการ) — ไม่สร้างการ์ดทั้งหมดใหม่ (renderInputs หนัก ภาพกระตุกได้)
+  function refreshPlaylistCard(inp) {
+    const card = $(`#inputs-grid .card[data-id="${inp.id}"]`);
+    if (!card || !inp.list) { renderInputs(); return; }
+    const play = $('[data-card="pplay"]', card), loop = $('[data-card="ploop"]', card);
+    if (!play === !!inp.list.items.length) { renderInputs(); return; }   // ปุ่มต้องเกิด / หายไป → สร้างใหม่ทั้งการ์ด
+    if (play) { play.classList.toggle('is-on', !!inp.list.playing); play.innerHTML = icon(inp.list.playing ? 'pause' : 'play'); }
+    if (loop) loop.classList.toggle('is-on', !!inp.list.loop);
+    const sub = $('.card-sub', card);
+    if (sub) sub.textContent = cardSub(inp);
+    transport.update();
+  }
   function updateMediaButtons(inp) {
     const btn = $(`#inputs-grid .card[data-id="${inp.id}"] [data-card="play"]`);
     if (btn) btn.innerHTML = icon(inp.el.paused ? 'play' : 'pause');
@@ -2232,6 +2244,32 @@
     const fps = Math.round(+settings.fps || 30), t = Math.floor(s), fr = Math.min(fps - 1, Math.floor((s - t) * fps));
     return `${pad2(Math.floor(t / 3600))}:${pad2(Math.floor(t / 60) % 60)}:${pad2(t % 60)}:${pad2(fr)}`;
   };
+  // เลื่อนตำแหน่งคลิปแบบไม่ซ้อนกัน: ระหว่างตัวถอดรหัสยังหาเฟรมเก่าไม่เสร็จ เก็บแค่ตำแหน่งล่าสุดไว้ แล้วไปต่อเมื่อเสร็จ
+  // (ลากแถบทีละพิกเซลเคยสั่ง seek ทุกครั้งที่ขยับ → คลิป H.264 / HEVC ยาว ๆ ต้องถอดจากคีย์เฟรมซ้ำหลายสิบรอบ ภาพค้าง)
+  // fast = ระหว่างลาก: ใช้ fastSeek (ไปคีย์เฟรมใกล้สุด เร็วมาก) ถ้า webview รองรับ · ปล่อยมือแล้วค่อยไปตำแหน่งตรงเป๊ะ
+  function seekTo(el, t, fast = false) {
+    if (!el || !isFinite(t)) return;
+    if (el.seeking) {
+      el._seekWant = { t, fast };
+      if (!el._seekHook) {
+        el._seekHook = true;
+        const go = () => {
+          const w = el._seekWant;
+          if (!w) { el._seekHook = false; el.removeEventListener('seeked', go); return; }
+          el._seekWant = null;
+          doSeek(el, w.t, w.fast);
+        };
+        el.addEventListener('seeked', go);
+      }
+      return;
+    }
+    doSeek(el, t, fast);
+  }
+  function doSeek(el, t, fast) {
+    try {
+      if (fast && typeof el.fastSeek === 'function') el.fastSeek(t); else el.currentTime = t;
+    } catch (e) { /* ยังไม่มี metadata */ }
+  }
   function clipOf(inp) {
     if (!inp) return null;
     const v = inp.el;
@@ -2396,9 +2434,9 @@
       $('.tp-fill', box).style.width = `${f}%`;
       const h = $('.tp-head', box); if (h) h.style.left = `${f}%`;
     },
-    seek(bus, frac) {
+    seek(bus, frac, fast) {
       const c = clipOf(byId(bus === 'pgm' ? state.programId : state.previewId));
-      if (c && c.el && isFinite(c.el.duration)) c.el.currentTime = clamp(frac, 0, 1) * c.el.duration;
+      if (c && c.el && isFinite(c.el.duration)) seekTo(c.el, clamp(frac, 0, 1) * c.el.duration, fast);
     },
     init() {
       for (const bus of ['pvw', 'pgm']) {
@@ -2410,11 +2448,13 @@
           if (!tr) return;
           e.preventDefault();
           tr.setPointerCapture(e.pointerId);
-          const at = ev => { const r = tr.getBoundingClientRect(); const f = clamp((ev.clientX - r.left) / r.width, 0, 1); this.pos(box, f); this.seek(bus, f); };
+          let f = 0;
+          const at = (ev, fast) => { const r = tr.getBoundingClientRect(); f = clamp((ev.clientX - r.left) / r.width, 0, 1); this.pos(box, f); this.seek(bus, f, fast); };
           box.dataset.drag = '1';
-          at(e);
-          const move = ev => at(ev);
-          const up = () => { delete box.dataset.drag; tr.removeEventListener('pointermove', move); tr.removeEventListener('pointerup', up); tr.removeEventListener('pointercancel', up); };
+          at(e, true);
+          const move = ev => at(ev, true);
+          // ปล่อยมือ: ไปตำแหน่งที่ปล่อยแบบตรงเฟรม
+          const up = ev => { delete box.dataset.drag; tr.removeEventListener('pointermove', move); tr.removeEventListener('pointerup', up); tr.removeEventListener('pointercancel', up); if (ev && ev.type === 'pointerup') at(ev, false); else this.seek(bus, f, false); };
           tr.addEventListener('pointermove', move); tr.addEventListener('pointerup', up); tr.addEventListener('pointercancel', up);
         });
         box.addEventListener('keydown', e => {
@@ -2424,7 +2464,7 @@
           if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
           e.preventDefault(); e.stopPropagation();
           const c = clipOf(byId(bus === 'pgm' ? state.programId : state.previewId));
-          if (c && c.el) c.el.currentTime = clamp(c.el.currentTime + (e.key === 'ArrowRight' ? 5 : -5), 0, c.el.duration || 0);
+          if (c && c.el) seekTo(c.el, clamp((c.el._seekWant ? c.el._seekWant.t : c.el.currentTime) + (e.key === 'ArrowRight' ? 5 : -5), 0, c.el.duration || 0));
         });
       }
     }
@@ -5112,7 +5152,7 @@
           const dur = isFinite(v.duration) ? v.duration : 0;
           if (!dur) return;
           const rc = e.currentTarget.getBoundingClientRect();
-          v.currentTime = clamp((e.clientX - rc.left) / rc.width, 0, 1) * dur;
+          seekTo(v, clamp((e.clientX - rc.left) / rc.width, 0, 1) * dur);
         });
         modal.addEventListener('click', async e => {
           const sp = e.target.closest('[data-spd]');
@@ -5446,7 +5486,8 @@
   /* ---------------------------------------------------- playlist → assets/js/playlist.js */
   const { playlist, addPlaylist } = window.WebMix.createPlaylist({
     inputs, state, pool, audio: () => audio,
-    addInput, setInputStatus, renderInputs, refreshSourceSelects, cardSub, drawSource, autoTransition, pickFiles, dialog
+    addInput, setInputStatus, renderInputs, refreshSourceSelects, cardSub, drawSource, autoTransition, pickFiles, dialog,
+    refreshCard: inp => refreshPlaylistCard(inp), seekTo: (el, t, fast) => seekTo(el, t, fast)
   });
   /* ---------------------------------------------------- data graphics */
   const timerControl = (inp, act) => {
