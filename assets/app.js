@@ -979,7 +979,51 @@
      วาด Program/Preview ด้วยการ์ดจอ: วิดีโอส่งเป็น texture ตรง ๆ, คีย์ฉากเขียว/ครอป/ความทึบทำใน shader ครั้งเดียว
      จึงลื่นกว่า Canvas 2D มากที่ 4K และเมื่อซ้อน Overlay หลายชั้น — ภาพที่ได้คัดลอกไปที่ canvas เดิม
      (บันทึก/สตรีม/หน้าต่าง Output/ภาพนิ่งทำงานเหมือนเดิม) ถ้าเครื่องไม่มี WebGL หรือ GPU ล่ม ใช้ Canvas 2D แทนอัตโนมัติ */
-  const gpu = createGpu();
+  const localGpu = createGpu();
+  let gpu = localGpu;
+
+  // วาดภาพในเธรดแยก (ทดลอง · ตั้งค่า → ทั่วไป): ใช้ตัวแทน gpu-remote.js แทน gpu ในหน้าเว็บ — ล้ม / ค้าง → กลับมาวาดเองทันที
+  const workerRender = {
+    remote: null, starting: false, failed: '',
+    canUse: () => !!(localGpu && window.WebMix.remoteGpuSupported && window.WebMix.remoteGpuSupported() && !(desktop && desktop.mobile)),
+    present(kind, bm) {
+      try {
+        if (gpu === workerRender.remote) {
+          if (kind === 'pgm') pgmCtx.drawImage(bm, 0, 0);
+          else pvwCtx.drawImage(bm, 0, 0);
+        }
+      } finally { bm.close(); }
+    },
+    async apply() {
+      const want = !!settings.workerRender && this.canUse();
+      if (!want) {
+        if (this.remote) { const r = this.remote; this.remote = null; gpu = localGpu; r.dispose(); }
+        return;
+      }
+      if (this.remote || this.starting) return;
+      this.starting = true;
+      const r = await window.WebMix.createRemoteGpu({
+        onPresent: (k, bm) => this.present(k, bm),
+        onFail: reason => {
+          console.warn('[webmix] worker render stopped:', reason);
+          this.failed = reason;
+          if (this.remote === r) { this.remote = null; gpu = localGpu; }
+          toast('วาดภาพในเธรดแยกหยุดทำงาน — กลับไปวาดแบบเดิมแล้ว', 'warn', 6000);
+          updateStatus();
+        }
+      }).catch(() => null);
+      this.starting = false;
+      if (!r) {
+        this.failed = 'unsupported';
+        toast('เครื่องนี้วาดภาพในเธรดแยกไม่ได้ — ใช้แบบเดิม', 'warn', 6000);
+        return;
+      }
+      if (!settings.workerRender) { r.dispose(); return; }
+      this.remote = r; this.failed = '';
+      gpu = r;
+      updateStatus();
+    }
+  };
 
   // ใช้ GPU หรือ Canvas 2D: auto = GPU ถ้ามีการ์ดจอจริง (ไม่ใช่ GPU จำลองด้วยซอฟต์แวร์)
   const renderer = {
@@ -989,7 +1033,7 @@
       this.active = !gpu || !gpu.ok || want === 'cpu' ? 'cpu' : want === 'gpu' ? 'gpu' : gpu.software ? 'cpu' : 'gpu';
       return this.active;
     },
-    label() { return this.active === 'gpu' ? 'GPU' : 'CPU'; }
+    label() { return this.active === 'gpu' ? (gpu.remote ? 'GPU (เธรดแยก)' : 'GPU') : 'CPU'; }
   };
 
   const intersect = (a, b) => {
@@ -1267,6 +1311,8 @@
   function noteCost(inp, ms) { inp._costMs = (inp._costMs || ms) * 0.85 + ms * 0.15; inp._costAt = performance.now(); }
 
   function gpuFrame() {
+    // เธรดแยกยังวาดเฟรมก่อนไม่เสร็จ → ข้ามเฟรมนี้ (ไม่ส่งงานซ้อนกัน)
+    if (gpu.remote && gpu.busy) { gpu.waits++; return; }
     gpu.ensureSize(W, H);
     // Preview ก่อน (พื้นที่เล็ก) แล้วคัดลอกออก จากนั้นวาด Program เต็มขนาด
     // เครื่องทำงานไม่ทัน: วาด Preview ห่างขึ้น (ผู้ชมไม่เห็น Preview) ให้ Program ได้เฟรมเรตเต็ม
@@ -1279,7 +1325,8 @@
         else if (c.staged && byId(c.inputId)) glOverlayChannel(c, PW, PH, 1, true);
       }
       glClassicOverlays(PW, PH);
-      pvwCtx.drawImage(gpu.canvas, 0, 0, PW, PH, 0, 0, PW, PH);
+      if (gpu.remote) gpu.markPreview(PW, PH);
+      else pvwCtx.drawImage(gpu.canvas, 0, 0, PW, PH, 0, 0, PW, PH);
     }
 
     gpu.begin(W, H);
@@ -1292,7 +1339,8 @@
       if (e.frame === frameNo) gpu.quad(e, { x: 0, y: 0, w: W, h: H }, [0, 0, 1, 1]);
     }
     if (ftb.level > 0) gpu.solid({ x: 0, y: 0, w: W, h: H }, [0, 0, 0, 1], ftb.level);
-    pgmCtx.drawImage(gpu.canvas, 0, 0);
+    if (gpu.remote) gpu.flush();
+    else pgmCtx.drawImage(gpu.canvas, 0, 0);
     feedReplay();
   }
 
@@ -2572,7 +2620,8 @@
     if (inp.type === 'replay') replayStop(inp);
     bgStop(inp);
     inp.removed = true;
-    if (gpu) gpu.drop(inp.id);
+    if (localGpu) localGpu.drop(inp.id);
+    if (workerRender.remote) workerRender.remote.drop(inp.id);
     audio.removeForInput(inp.id);
     if (inputs.includes(inp)) inputs.splice(inputs.indexOf(inp), 1);
   }
@@ -9588,6 +9637,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         ${desktop && !desktop.mobile ? sw('ndiDirect', settings.ndiDirect !== false, 'ส่ง NDI / OMT ตรงจาก Program', 'ไม่ผ่านการเข้ารหัส H.264 — เบาเครื่องและดีเลย์ต่ำมาก · ปิดเพื่อกลับไปใช้แบบเดิม (มีผลกับปลายทางที่เริ่มใหม่)') : ''}
         ${desktop && !desktop.mobile ? sw('asyncRead', settings.asyncRead !== false, 'อ่านภาพแบบไม่รอ (NDI / OMT)', 'ส่งภาพเอาต์พุตภายนอกโดยไม่ให้หน้าจอหยุดรอ GPU (ช้ากว่าภาพจริง 1 เฟรม) — ปิดถ้าภาพที่ส่งออกผิดปกติ') : ''}
         ${sw('hqScale', settings.hqScale !== false, 'ย่อภาพคุณภาพสูง', 'ภาพ 4K / 1080p ที่ย่อลง Program คมและไม่สั่นเป็นรอยหยัก — ปิดถ้าเครื่องช้ามาก')}
+        ${workerRender.canUse() ? sw('workerRender', !!settings.workerRender, 'วาดภาพในเธรดแยก (ทดลอง)', 'วาด Program / Preview ด้วยการ์ดจอนอกหน้าจอหลัก — คลิก / เปิดหน้าต่าง / จัดการ Playlist ไม่ทำให้ภาพกระตุก (ช้ากว่าภาพจริง 1 เฟรม) · ใช้เมื่อตัววาดภาพเป็น GPU · มีปัญหาจะกลับไปแบบเดิมเอง') : ''}
         ${sw('cardLive', settings.cardLive !== false, 'การ์ดแสดงวิดีโอสด (เบาเครื่อง)', 'การ์ดกล้อง / วิดีโอแสดงภาพจากตัวเล่นโดยตรงแทนการวาดซ้ำทุกเฟรม — ปิดถ้าการ์ดแสดงผลผิดปกติ')}
         ${sw('pauseAuto', settings.pauseAuto !== false, 'พักคลิปนอกจออัตโนมัติ', `วิดีโอ / Playlist ที่ไม่ได้อยู่บน Program / Preview / Overlay เล่นค้างไว้ได้ไม่เกิน ${OFFAIR_KEEP} คลิป (เครื่องเริ่มไม่ทันเหลือ 1) ตัวอื่นพักไว้ — ลดการใช้เครื่องเมื่อเปิดคลิปเยอะ · ขึ้นจอแล้วเล่นต่อเอง`)}
         ${sw('pauseOffAir', !!settings.pauseOffAir, 'พักวิดีโอที่ไม่ได้ออกอากาศ', 'คลิปที่ไม่ได้อยู่ใน Program / Preview / Overlay หยุดเล่นเอง (ลดภาระเครื่อง) · ขึ้น Program แล้วเล่นต่อจากเฟรมเดิม')}
@@ -9609,7 +9659,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         <h3 class="set-h">ระบบและอัปเดต</h3>
         ${versionRowHtml()}
         ${sw('autoUpdate', settings.autoUpdate !== false, 'ตรวจอัปเดตอัตโนมัติ', desktop ? 'ตอนเปิดแอปและทุก 6 ชั่วโมง' : 'ทุก 30 นาที และเมื่อกลับมาที่หน้านี้ — แจ้งให้โหลดหน้าใหม่เมื่อมีเวอร์ชันใหม่')}
-        ${row('ตัววาดภาพ', `<span>${renderer.active === 'gpu' ? `GPU (WebGL) · ${esc(gpu.rendererName || '')}` : 'CPU (Canvas 2D)'}</span>`)}
+        ${row('ตัววาดภาพ', `<span>${renderer.active === 'gpu' ? `GPU (WebGL) · ${esc(gpu.rendererName || '')}${gpu.remote ? ' · เธรดแยก' : ''}` : 'CPU (Canvas 2D)'}</span>`)}
         ${desktop ? row('ตัวเข้ารหัส', `<span>${esc(ENCODER_LABEL[info.encoder] || info.encoder || 'libx264')}</span>`) : ''}
         ${row('ข้อมูลในเครื่องนี้', '<button type="button" class="btn btn-sm" data-x-act="export">ส่งออกโชว์เป็นไฟล์</button>')}
       </div>`;
@@ -9662,6 +9712,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       else if (k === 'pauseAuto') { settings.pauseAuto = e.target.checked; saveSettings(); }
       else if (k === 'cardLive') { settings.cardLive = e.target.checked; saveSettings(); }
       else if (k === 'hqScale') { settings.hqScale = e.target.checked; saveSettings(); }
+      else if (k === 'workerRender') { settings.workerRender = e.target.checked; saveSettings(); workerRender.apply(); }
       else if (k === 'asyncRead') { settings.asyncRead = e.target.checked; saveSettings(); }
       else if (k === 'ndiDirect') { settings.ndiDirect = e.target.checked; saveSettings(); }
       else if (k === 'vcam' || k === 'vcamSize') {
@@ -11485,6 +11536,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     ticker.init();
     applyResolution();
     renderer.resolve();
+    workerRender.apply();
 
     // เปิดโชว์ที่บันทึกไว้ครั้งก่อน — ถ้าไม่มี เริ่มด้วยแหล่งภาพพื้นฐาน
     const savedShow = store.get('show', null);
@@ -11540,7 +11592,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, gpu, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop };
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop };
   }
 
   boot();

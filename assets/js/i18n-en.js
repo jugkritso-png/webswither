@@ -2837,5 +2837,11 @@
     "NDI / OMT / LiveLan ใช้ได้กับ Gateway ในแอปเดสก์ท็อป WebMix Pro (ต้องอยู่ในวง LAN เดียวกับแหล่งสัญญาณ) — Gateway บนเซิร์ฟเวอร์ใช้ไม่ได้": "NDI / OMT / LiveLan work with the Gateway in the WebMix Pro desktop app (on the same LAN as the source) — not with a server Gateway",
     "{}ลิงก์ดู": "{1}Viewer link",
     "{}คัดลอก": "{1}Copy",
+    "วาดภาพในเธรดแยก (ทดลอง)": "Render in a background thread (experimental)",
+    "วาด Program / Preview ด้วยการ์ดจอนอกหน้าจอหลัก — คลิก / เปิดหน้าต่าง / จัดการ Playlist ไม่ทำให้ภาพกระตุก (ช้ากว่าภาพจริง 1 เฟรม) · ใช้เมื่อตัววาดภาพเป็น GPU · มีปัญหาจะกลับไปแบบเดิมเอง": "Draws Program / Preview on the GPU off the main thread — clicks, dialogs and playlist editing don't stutter the picture (1 frame behind) · works when the renderer is GPU · falls back by itself on problems",
+    "วาดภาพในเธรดแยกหยุดทำงาน — กลับไปวาดแบบเดิมแล้ว": "Background-thread rendering stopped — back to normal rendering",
+    "เครื่องนี้วาดภาพในเธรดแยกไม่ได้ — ใช้แบบเดิม": "This device can't render in a background thread — using normal rendering",
+    "· เธรดแยก": "· background thread",
+    "GPU (เธรดแยก)": "GPU (background thread)",
   });
 })(window.WebMix = window.WebMix || {});
