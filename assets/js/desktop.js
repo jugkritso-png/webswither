@@ -276,6 +276,30 @@
         const rp = await Promise.race([WM.renderProbe(), wait(20000).then(() => ({ ok: false, checks: [{ name: 'timeout', ok: false, detail: 'over 20 s' }] }))]);
         for (const c of rp.checks) add(`r7-${c.name}`, c.ok, c.detail, false);
         add('r7-worker-render', rp.ok, rp.ok ? 'Program can render in a worker' : 'worker rendering not usable — main-thread path stays', false);
+        // ลองสวิตช์ “วาดภาพในเธรดแยก” ของจริง 3 วินาที (บังคับใช้ GPU ชั่วคราว) แล้วคืนค่าเดิม — ดูว่าเครื่องนี้ใช้ได้และเร็วแค่ไหน
+        const w = window.webmix;
+        if (w && w.workerRender && w.workerRender.canUse()) {
+          progress.step = 'worker-render';
+          const prevR = w.settings.renderer, prevW = w.settings.workerRender;
+          try {
+            w.setRenderer('gpu');
+            await wait(1500);
+            const f0 = w.perf().frameNo, t0 = performance.now(); await wait(2000);
+            const mainFps = (w.perf().frameNo - f0) / ((performance.now() - t0) / 1000);
+            w.settings.workerRender = true;
+            await w.workerRender.apply();
+            const g = w.gpu;
+            if (g && g.remote) {
+              await wait(1000);
+              const n0 = g.frames, t1 = performance.now(); await wait(3000);
+              const wfps = (g.frames - n0) / ((performance.now() - t1) / 1000);
+              add('r7-worker-live', wfps > 5 && w.gpu === g, `worker ${wfps.toFixed(1)} fps (page GPU ${mainFps.toFixed(1)} fps) · ${g.lastMs.toFixed(1)} ms round trip · ${g.rendererName}`, false);
+            } else add('r7-worker-live', false, `did not start: ${w.workerRender.failed || 'unknown'}`, false);
+          } catch (e) { add('r7-worker-live', false, e, false); }
+          w.settings.workerRender = prevW;
+          await w.workerRender.apply();
+          w.setRenderer(prevR);
+        }
       } catch (e) { add('r7-worker-render', false, e, false); }
     }
     if (info.selftestStream && info.gateway) { progress.step = 'สตรีม'; await streamTest(info, add, wait); }
