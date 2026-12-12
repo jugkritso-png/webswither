@@ -100,6 +100,7 @@
             if (e.results[i].isFinal) {
               const entry = { text: t, at: Date.now() };
               r.lines.push(t); r.log.push(entry); if (r.lines.length > 20) r.lines.shift();
+              if (r.log.length > 20000) r.log.splice(0, r.log.length - 20000); // ~10+ ชั่วโมง — กันโตไม่จำกัดเมื่อเปิดทิ้งไว้หลายวัน
               if (inp.cap.tr) capTranslate(inp, entry);
             }
             else interim += (interim ? ' ' : '') + t;

@@ -144,9 +144,17 @@
         this.go(inp, L.index + 1, false);
       },
       // ความยาวของแต่ละไฟล์ (อ่านจาก metadata ครั้งเดียว เก็บไว้กับโชว์)
-      async durations(inp, onDone) {
-        for (const it of inp.list.items) {
-          if (it.kind === 'image' || it.dur) continue;
+      // มีงานวัดความยาวงานเดียวต่อ Playlist (เปิดหน้าจัดการ / เพิ่มไฟล์ซ้ำ ไม่เริ่มงานซ้อน) · onDone(it) เรียกทุกไฟล์ที่วัดได้
+      durations(inp, onDone) {
+        if (onDone) (inp._durCbs || (inp._durCbs = new Set())).add(onDone);
+        if (!inp._durJob) inp._durJob = this._measure(inp).finally(() => { inp._durJob = null; });
+        return inp._durJob;
+      },
+      async _measure(inp) {
+        const tried = new WeakSet();
+        for (let it; (it = inp.list.items.find(x => x.kind !== 'image' && !x.dur && !tried.has(x)));) {
+          tried.add(it);
+          if (inp.removed) return;
           const u = await this.url(inp, it);
           if (!u) continue;
           // อ่านความยาวแล้วปล่อยตัวถอดรหัสทันที (ไม่ค้าง <video> ไว้ทีละหลายตัวเมื่อ Playlist ยาว)
@@ -158,7 +166,7 @@
             v.src = u;
           });
           this.trim(inp);
-          onDone && onDone();
+          for (const cb of inp._durCbs || []) cb(it);
         }
       },
       reorder(inp, from, to) {
@@ -188,7 +196,7 @@
         }
         if (inp.list.items.length && inp.status !== 'live') this.go(inp, inp.list.index);
         else this.preload(inp);
-        renderInputs();
+        refreshCard(inp);
       },
       remove(inp, i) {
         const [item] = inp.list.items.splice(i, 1);
@@ -260,13 +268,21 @@
             modal.classList.add('pl-modal');
             const list = $('.pl-list', modal);
             const redraw = () => { list.innerHTML = rows(); $('[data-pl-total]', modal).textContent = tc(total()); $('[data-pl-count]', modal).textContent = L.items.length; };
-            playlist.durations(inp, () => modal.isConnected && redraw());
+            // ได้ความยาวไฟล์ไหน แก้เฉพาะแถวนั้น + ยอดรวม (เดิมสร้างรายการใหม่ทั้งหมดทุกไฟล์ — 200 รายการ = สร้างแถว ~40,000 ครั้ง)
+            let totalSoon = 0;
+            const durDone = it => {
+              if (!modal.isConnected) { inp._durCbs && inp._durCbs.delete(durDone); return; }
+              const cell = $(`.pl-row[data-i="${L.items.indexOf(it)}"] .pl-dur`, list);
+              if (cell) cell.textContent = tc(durOf(it));
+              if (!totalSoon) totalSoon = requestAnimationFrame(() => { totalSoon = 0; $('[data-pl-total]', modal).textContent = tc(total()); });
+            };
+            playlist.durations(inp, durDone);
             const after = () => { redraw(); refreshCard(inp); };
             modal.addEventListener('click', e => {
               const b = e.target.closest('[data-pl]');
               if (!b) return;
               const act = b.dataset.pl, i = +(b.closest('[data-i]')?.dataset.i ?? -1);
-              if (act === 'add') { pickFiles('video/*,image/*,audio/*', files => playlist.addFiles(inp, files).then(() => { playlist.durations(inp, redraw); redraw(); })); return; }
+              if (act === 'add') { pickFiles('video/*,image/*,audio/*', files => playlist.addFiles(inp, files).then(() => { redraw(); playlist.durations(inp, durDone); })); return; }
               if (act === 'up' || act === 'down') playlist.move(inp, i, act === 'up' ? -1 : 1);
               else if (act === 'del') playlist.remove(inp, i);
               else if (act === 'play') { L.playing = true; playlist.go(inp, i, true); }
@@ -282,7 +298,7 @@
             modal.addEventListener('drop', e => {
               e.preventDefault();
               const files = [...(e.dataTransfer?.files || [])];
-              if (files.length) { playlist.addFiles(inp, files).then(() => { playlist.durations(inp, redraw); redraw(); }); return; }
+              if (files.length) { playlist.addFiles(inp, files).then(() => { redraw(); playlist.durations(inp, durDone); }); return; }
               const r = e.target.closest('.pl-row');
               if (r && from >= 0) { playlist.reorder(inp, from, +r.dataset.i); after(); }
             });

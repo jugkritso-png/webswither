@@ -278,7 +278,7 @@
         add('r7-worker-render', rp.ok, rp.ok ? 'Program can render in a worker' : 'worker rendering not usable — main-thread path stays', false);
         // ลองสวิตช์ “วาดภาพในเธรดแยก” ของจริง 3 วินาที (บังคับใช้ GPU ชั่วคราว) แล้วคืนค่าเดิม — ดูว่าเครื่องนี้ใช้ได้และเร็วแค่ไหน
         const w = window.webmix;
-        if (w && w.workerRender && w.workerRender.canUse()) {
+        if (rp.ok && w && w.workerRender && w.workerRender.canUse()) {
           progress.step = 'worker-render';
           const prevR = w.settings.renderer, prevW = w.settings.workerRender;
           try {

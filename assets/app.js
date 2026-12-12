@@ -344,7 +344,7 @@
     ctx.drawImage(e.c, 0, 0, w, h);
   }
   function drawGraphic(ctx, inp, w, h) {
-    if (inp.type === 'title') cachedDraw(ctx, 't:' + inp.id, JSON.stringify(inp.title) + '|' + titleAnim(inp), w, h, (c, ww, hh) => drawTitleInput(c, inp, ww, hh));
+    if (inp.type === 'title') cachedDraw(ctx, 't:' + inp.id, stampJson('ti:' + inp.id, inp.title) + '|' + titleAnim(inp), w, h, (c, ww, hh) => drawTitleInput(c, inp, ww, hh));
     else if (inp.type === 'timer') drawTimer(ctx, w, h, inp);
     else if (inp.type === 'score') drawScore(ctx, w, h, inp, scoreClockText(inp));
     else if (inp.type === 'ticker') drawTicker(ctx, w, h, inp);
@@ -707,7 +707,7 @@
         ctx.strokeRect(r.x, r.y, r.w, r.h);
       }
     }
-    if (overlays.title.anim > 0) cachedDraw(ctx, 'ovl-title', JSON.stringify(settings.title) + '|' + overlays.title.anim, w, h, (c, ww, hh) => drawTitle(c, ww, hh, overlays.title.anim, settings.title));
+    if (overlays.title.anim > 0) cachedDraw(ctx, 'ovl-title', stampJson('title:main', settings.title) + '|' + overlays.title.anim, w, h, (c, ww, hh) => drawTitle(c, ww, hh, overlays.title.anim, settings.title));
   }
 
 
@@ -751,6 +751,12 @@
   try {
     new PerformanceObserver(l => { for (const e of l.getEntries()) pstat.busyAcc += e.duration; }).observe({ type: 'longtask', buffered: false });
   } catch (e) { /* เบราว์เซอร์นี้ไม่มี long task */ }
+  // สร้างการ์ดใหม่ครั้งเดียวต่อเฟรม เมื่อหลายอย่างขอพร้อมกัน (เช่น เปิดโชว์ที่มีหลายคลิป)
+  let renderSoon = 0;
+  function renderInputsSoon() {
+    if (renderSoon) return;
+    renderSoon = requestAnimationFrame(() => { renderSoon = 0; renderInputs(); });
+  }
   function liveSet() {
     if (usedAt === frameNo) return usedSet;
     const s = new Set();
@@ -1045,6 +1051,22 @@
     return { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h };
   };
 
+  // ข้อมูลกราฟิก (CG / Title / Timer …) เป็นข้อความสำหรับเช็กว่าเปลี่ยนไหม — แปลงใหม่ไม่เกิน 4 ครั้ง/วินาที ต่อชิ้น
+  // (CG ที่มีรูปฝังยาวหลาย MB เคยแปลงทุกเฟรม ทั้ง Preview และ Program) · ถ้าเปลี่ยนทั้ง object ใหม่ แปลงทันที
+  const jsonStamps = new Map();
+  function stampJson(key, obj) {
+    const now = performance.now();
+    let c = jsonStamps.get(key);
+    if (!c || c.obj !== obj || now - c.at > 250) { c = { at: now, obj, json: JSON.stringify(obj) }; jsonStamps.set(key, c); }
+    return c.json;
+  }
+  // ลบแหล่งภาพ: คืนภาพพักหน้าจอ / กราฟิก และข้อความเทียบของแหล่งนั้น (เคยค้างไว้ตลอด ใบละสูงสุด ~8 MB)
+  function dropGenerated(id) {
+    const tail = ':' + id;
+    for (const [k, c] of genCanvases) if (k.endsWith(tail)) { c.width = c.height = 0; genCanvases.delete(k); }
+    for (const k of jsonStamps.keys()) if (k.endsWith(tail)) jsonStamps.delete(k);
+  }
+
   // แหล่งภาพที่วาดด้วย 2D (Bars, Slate, นาฬิกา, Title, NO SIGNAL) วาดใหม่เฉพาะเมื่อเนื้อหาเปลี่ยน แล้วส่งขึ้น GPU
   const genCanvases = new Map();
   function genTexture(key, stamp, w, h, draw) {
@@ -1080,7 +1102,7 @@
         return { e };
       }
       case 'widget':
-        return { e: genTexture('wd:' + inp.id, `${inp.wd?.stamp}|${JSON.stringify(inp.widget)}|${window.WebMix.i18n?.lang}`, W, H, (c, w, h) => drawWidget(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('wd:' + inp.id, `${inp.wd?.stamp}|${stampJson('wd:' + inp.id, inp.widget)}|${window.WebMix.i18n?.lang}`, W, H, (c, w, h) => drawWidget(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
       case 'vset':
         return { e: genTexture('vs:' + inp.id, frameNo, GW, GH, (c, w, h) => drawVset(c, inp, w, h)), full: true };
       case 'lottie': {
@@ -1102,12 +1124,12 @@
       case 'slate': case 'clock':
         return { e: genTexture('g:' + inp.id, `${inp.text}|${sec}`, GW, GH, (c, w, h) => drawSource(c, inp, w, h)), full: true };
       case 'title':
-        return { e: genTexture('g:' + inp.id, JSON.stringify(inp.title) + (inp.title?.anim ? titleAnim(inp).toFixed(2) : ''), W, H, (c, w, h) => drawTitleInput(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('g:' + inp.id, stampJson('ti:' + inp.id, inp.title) + (inp.title?.anim ? titleAnim(inp).toFixed(2) : ''), W, H, (c, w, h) => drawTitleInput(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
       case 'cg': {
         const renderSceneId = cgSceneId || inp.cg.onAirSceneId || inp.cg.design.activeSceneId;
         const renderScene = inp.cg.design.scenes?.find(scene => scene.id === renderSceneId) || inp.cg.design.scenes?.[0];
         const animated = renderScene?.elements?.some(element => element.type === 'ticker' && element.visible);
-        const stamp = `${renderSceneId}|${window.WebMixCG.assetRevision}|${JSON.stringify(inp.cg.design)}|${animated ? Math.floor(performance.now() / 33) : 'static'}`;
+        const stamp = `${renderSceneId}|${window.WebMixCG.assetRevision}|${stampJson('cg:' + inp.id, inp.cg.design)}|${animated ? Math.floor(performance.now() / 33) : 'static'}`;
         return { e: genTexture('cg:' + inp.id, stamp, W, H, (c, w, h) => {
           const fallback = inp.cg.onAirSnapshot && cgSceneId === inp.cg.onAirSceneId && !inp.cg.design.scenes.some(scene => scene.id === cgSceneId) ? inp.cg.onAirSnapshot : null;
           const design = fallback ? { ...inp.cg.design, scenes: [fallback], activeSceneId: fallback.id } : inp.cg.design;
@@ -1116,15 +1138,15 @@
       }
       case 'timer': {
         // วาดใหม่เมื่อตัวเลขเปลี่ยน (ทุกวินาที) หรือช่วงกะพริบตอนหมดเวลา
-        const tt = timerText(inp.timer), stamp = `${tt.text}|${tt.done ? Math.floor(Date.now() / 500) % 2 : ''}|${JSON.stringify(inp.timer)}`;
+        const tt = timerText(inp.timer), stamp = `${tt.text}|${tt.done ? Math.floor(Date.now() / 500) % 2 : ''}|${stampJson('tm:' + inp.id, inp.timer)}`;
         return { e: genTexture('g:' + inp.id, stamp, W, H, (c, w, h) => drawTimer(c, w, h, inp)), full: true, under: transparent ? null : [0, 0, 0, 1] };
       }
       case 'score':
-        return { e: genTexture('g:' + inp.id, `${scoreClockText(inp)}|${JSON.stringify(inp.score)}`, W, H, (c, w, h) => drawScore(c, w, h, inp, scoreClockText(inp))), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('g:' + inp.id, `${scoreClockText(inp)}|${stampJson('sc:' + inp.id, inp.score)}`, W, H, (c, w, h) => drawScore(c, w, h, inp, scoreClockText(inp))), full: true, under: transparent ? null : [0, 0, 0, 1] };
       case 'visualizer':
         return { e: genTexture('g:' + inp.id, frameNo, GW, GH, (c, w, h) => drawViz(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
       case 'captions':
-        return { e: genTexture('g:' + inp.id, `${captionText(inp)}|${captionTr(inp)}|${JSON.stringify(inp.cap)}`, W, H, (c, w, h) => drawGraphic(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('g:' + inp.id, `${captionText(inp)}|${captionTr(inp)}|${stampJson('cp:' + inp.id, inp.cap)}`, W, H, (c, w, h) => drawGraphic(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
       case 'chat': {
         const a = chatAnim();
         return { e: genTexture('g:' + inp.id, `${chatFeed.shown?.id}|${a.toFixed(3)}|${inp.chat.style}`, W, H, (c, w, h) => drawGraphic(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
@@ -1290,7 +1312,7 @@
       }
     }
     if (overlays.title.anim > 0) {
-      const e = genTexture('title:main', `${overlays.title.anim.toFixed(3)}|${JSON.stringify(settings.title)}`, W, H, (c, cw, ch) => drawTitle(c, cw, ch, overlays.title.anim, settings.title));
+      const e = genTexture('title:main', `${overlays.title.anim.toFixed(3)}|${stampJson('title:main', settings.title)}`, W, H, (c, cw, ch) => drawTitle(c, cw, ch, overlays.title.anim, settings.title));
       gpu.quad(e, full, [0, 0, 1, 1]);
     }
   }
@@ -1576,7 +1598,7 @@
      ใช้ความยาววิดีโอเป็นความยาวทรานซิชัน · เลื่อน T-Bar เองจะสลับที่จุดตัดโดยไม่เล่นวิดีโอ */
   const stinger = { el: null, url: '', ready: false, stallMs: 3000 };
   function loadStinger(file) {
-    if (stinger.el) stinger.el.pause();
+    if (stinger.el) { stinger.el.pause(); stinger.el.removeAttribute('src'); stinger.el.load(); }
     if (stinger.url) URL.revokeObjectURL(stinger.url);
     const v = document.createElement('video');
     v.muted = true; v.playsInline = true; v.preload = 'auto';
@@ -2617,10 +2639,11 @@
     if (inp.ring) inp.ring.length = 0;
     if (forget && (inp.type === 'imgseq' || inp.type === 'photos')) for (let i = 0; i < (inp.storedCount || 0); i++) mediaStore.del(stillKey(inp, i));
     if (inp.type === 'playlist') playlist.dispose(inp, forget);
-    if (inp.type === 'replay') replayStop(inp);
+    if (inp.type === 'replay') { replayStop(inp); if (forget) replayFree(inp); }
     bgStop(inp);
     inp.removed = true;
     if (localGpu) localGpu.drop(inp.id);
+    dropGenerated(inp.id);
     if (workerRender.remote) workerRender.remote.drop(inp.id);
     audio.removeForInput(inp.id);
     if (inputs.includes(inp)) inputs.splice(inputs.indexOf(inp), 1);
@@ -2939,7 +2962,7 @@
     if (file.name && file.name !== inp.id) inp.fileName = file.name;
     inp.missing = false;
     if (inp.type === 'image') {
-      inp.el.onload = () => { setInputStatus(inp, 'live'); renderInputs(); };
+      inp.el.onload = () => { setInputStatus(inp, 'live'); renderInputsSoon(); };
       inp.el.onerror = () => {
         toast(`เปิดรูป “${inp.fileName || inp.name}” ไม่ได้`, 'error');
         if (isNew) { disposeInput(inp, true); resetAfterRemoval(inp.id); renderInputs(); refreshSourceSelects(); }
@@ -2949,7 +2972,10 @@
     } else {
       inp.el.src = inp.url;
       inp.status = 'live';
-      inp.el.play().catch(() => {});
+      // เปิดโชว์เดิม + เปิด “พักคลิปนอกจอ”: เล่นเฉพาะคลิปที่ออกอากาศ ที่เหลือพักไว้ (ขึ้นจอแล้วเล่นต่อเอง)
+      // — เดิมเล่นทุกคลิปพร้อมกันแล้วค่อยพักทีหลัง ตัวถอดรหัสทำงานพร้อมกันหลายสิบตัวช่วงเปิดโปรแกรม
+      if (!isNew && !store && (settings.pauseAuto !== false || settings.pauseOffAir) && !inUse(inp)) inp._autoPaused = true;
+      else inp.el.play().catch(() => {});
     }
     if (store) mediaStore.put(inp.id, file).then(ok => {
       if (!ok && !inp.removed) toast(`พื้นที่ในเบราว์เซอร์ไม่พอเก็บ “${inp.fileName || inp.name}” — เปิดหน้าใหม่แล้วต้องเลือกไฟล์นี้อีกครั้ง`, 'warn', 7000);
@@ -2975,7 +3001,8 @@
     let last = 0;
     const job = desktop.convertVideo(file, outH, p => {
       inp.convert.pct = p.stage === 'copy' ? p.pct * 0.1 : p.stage === 'convert' ? 0.1 + p.pct * 0.85 : 0.95 + p.pct * 0.05;
-      if (performance.now() - last > 700) { last = performance.now(); renderInputs(); }
+      // อัปเดตเฉพาะข้อความในการ์ดนี้ (เดิมสร้างการ์ดทั้งหมดใหม่ทุก 0.7 วินาทีตลอดการแปลง — ภาพย่อกะพริบ ภาพตก)
+      if (performance.now() - last > 700) { last = performance.now(); const sub = $(`#inputs-grid .card[data-id="${inp.id}"] .card-sub`); if (sub) sub.textContent = cardSub(inp); }
     });
     inp.convert = { pct: 0, h, job };
     renderInputs();
@@ -4997,6 +5024,12 @@
     if (rb.stop) rb.stop();
     for (const rec of rb.recs) { try { rec.r.stop(); } catch (e) {} rec.chunks = []; }
     if (inp.rbProgram) { inp.rbProgram = false; replayFeed.users = Math.max(0, replayFeed.users - 1); }
+  }
+  // ลบแหล่ง Replay: คืนหน่วยความจำของคลิปที่จับไว้ (สูงสุด 6 คลิป)
+  function replayFree(inp) {
+    for (const c of inp.clips || []) if (c.url) URL.revokeObjectURL(c.url);
+    if (inp.url && !(inp.clips || []).some(c => c.url === inp.url)) URL.revokeObjectURL(inp.url);
+    inp.clips = []; inp.url = null;
   }
   // ทำให้ WebM จาก MediaRecorder (ยังไม่จบ) เลื่อนตำแหน่งเล่นได้: เติมความยาว + Cues
   async function seekableClip(blob, type) {
@@ -8712,7 +8745,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       if (s.acc.length >= s.step) { s.all.push(s.acc.reduce((a, b) => a + b, 0) / s.acc.length); s.acc = []; }
       if (s.all.length > 900) { s.all = s.all.reduce((o, v, i, a) => (i % 2 ? o : o.concat((v + (a[i + 1] ?? v)) / 2)), []); s.step *= 2; }
       const f = streamer.encoder?.fps || (streamer.state === 'live' ? fps : 0);
-      if (f) s.fps.push(f);
+      if (f) { s.fps.push(f); if (s.fps.length > 900) s.fps = s.fps.filter((_, i) => i % 2 === 0); }
       if (streamer.reconnecting && !s.wasReconnecting) { s.reconnects++; s.events.push({ at: Date.now(), text: 'เน็ตหลุด — ต่อใหม่อัตโนมัติ' }); }
       s.wasReconnecting = !!streamer.reconnecting;
       for (const [id, st] of streamer.dests) {
@@ -10684,10 +10717,11 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
   }
 
   /* -------------------------------------------------------- status bar */
+  // เขียนเฉพาะเมื่อค่าเปลี่ยน (เรียกทุกวินาที — เขียนค่าเดิมซ้ำทำให้เบราว์เซอร์คำนวณหน้าใหม่และระบบแปลภาษาทำงานเปล่า ๆ)
   function setStat(id, text, cls = '') {
-    const el = $(id);
-    el.className = `stat ${cls}`;
-    el.querySelector('b').textContent = text;
+    const el = $(id), c = `stat ${cls}`, b = el.querySelector('b');
+    if (el.className !== c) el.className = c;
+    if (b.textContent !== text) b.textContent = text;
   }
 
   // การใช้เครื่อง (แอปเดสก์ท็อป): ดูได้ว่า CPU / RAM เต็มหรือยัง และ WebMix กับ ffmpeg ใช้ไปเท่าไร
@@ -10783,8 +10817,8 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
   }
   function updateCardResolutions() {
     for (const inp of inputs) {
-      const card = $(`#inputs-grid .card[data-id="${inp.id}"] .card-sub`);
-      if (card) card.textContent = cardSub(inp);
+      const card = $(`#inputs-grid .card[data-id="${inp.id}"] .card-sub`), t = card && cardSub(inp);
+      if (card && card.textContent !== t) card.textContent = t;
     }
   }
 
@@ -10839,8 +10873,13 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     const head = $('#title-headline'), sub = $('#title-subtitle');
     head.value = settings.title.headline;
     sub.value = settings.title.subtitle;
-    head.addEventListener('input', () => { settings.title.headline = head.value; saveSettings(); renderTitlePresets(); });
-    sub.addEventListener('input', () => { settings.title.subtitle = sub.value; saveSettings(); renderTitlePresets(); });
+    // พิมพ์: บันทึก / วาดรายการพรีเซ็ตใหม่ หลังหยุดพิมพ์ 300 ms (เดิมทุกตัวอักษร)
+    let typing = 0;
+    const typed = () => { clearTimeout(typing); typing = setTimeout(() => { saveSettings(); renderTitlePresets(); }, 300); };
+    head.addEventListener('input', () => { settings.title.headline = head.value; typed(); });
+    sub.addEventListener('input', () => { settings.title.subtitle = sub.value; typed(); });
+    head.addEventListener('change', () => { clearTimeout(typing); saveSettings(); renderTitlePresets(); });
+    sub.addEventListener('change', () => { clearTimeout(typing); saveSettings(); renderTitlePresets(); });
     const sw = $('#title-colors');
     sw.innerHTML = TITLE_COLORS.map(c => `<button class="swatch" style="background:${c}" data-color="${c}" title="${c}"></button>`).join('');
     const paintSwatch = () => $$('.swatch', sw).forEach(b => b.classList.toggle('is-active', b.dataset.color === settings.title.color));
@@ -11082,7 +11121,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       const json = JSON.stringify(data);
       if (json === this.last && !force) return;
       this.last = json;
-      store.set('show', data);
+      store.setRaw('webmix:show', json);
       this.savedAt = Date.now();
     },
 
@@ -11221,7 +11260,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
           return mediaStore.get(base.id).then(file => {
             if (inp.removed) return;
             if (file) setInputFile(inp, file, false, false);
-            renderInputs();
+            renderInputsSoon();
           });
         }
         case 'camera': {
@@ -11559,11 +11598,14 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     }
     show.ready = true;
     show.autosave(true);
-    setInterval(() => show.autosave(), 1500);
+    // บันทึกกันพลาดทุก 5 วินาที ตอนเครื่องว่าง (เดิม 1.5 วินาทีกลางลูปวาดภาพ) — การแก้ส่วนใหญ่สั่งบันทึกทันทีอยู่แล้ว
+    const idle = window.requestIdleCallback ? fn => requestIdleCallback(fn, { timeout: 2000 }) : fn => setTimeout(fn, 0);
+    setInterval(() => idle(() => show.autosave()), 5000);
     // กล้องเสมือนเปิดค้างไว้ครั้งก่อน → เริ่มเองเมื่อเปิดแอป (ไม่สำเร็จ = แจ้งครั้งเดียว ไม่เปิดค้างไว้)
     if (desktop && !desktop.mobile && settings.vcam?.on) desktop.ready.then(() => vcamStart(settings.vcam.size || '1280x720'))
       .catch(e => { settings.vcam.on = false; saveSettings(); toast(`กล้องเสมือนเริ่มเองไม่ได้: ${e && e.message || e}`, 'warn', 7000); });
     addEventListener('pagehide', () => show.autosave());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) show.autosave(); });
     mediaStore.prune(new Set(['stinger', ...inputs.filter(i => i.type === 'media' || i.type === 'image' || i.type === 'slides' || i.type === 'lottie').map(i => i.id),
       ...inputs.filter(i => i.type === 'vset').map(i => i.id + '-bg'),
       ...inputs.filter(i => i.type === 'imgseq' || i.type === 'photos').flatMap(i => Array.from({ length: i.storedCount || 0 }, (_, k) => stillKey(i, k))), ...playlist.keys(), ...audioSourceKeys(), ...library.keys()]));
@@ -11592,7 +11634,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop };
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop };
   }
 
   boot();

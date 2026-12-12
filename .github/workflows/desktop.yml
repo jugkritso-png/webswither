@@ -259,9 +259,10 @@ jobs:
             "$BF" -hide_banner -version | head -1
           fi
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "$EXE" & else "$EXE" & fi
-          for i in $(seq 1 120); do [ -s "$WEBMIX_SELFTEST_OUT" ] && break; sleep 1; done
+          # รอนานกว่าตัวจับค้างในแอป (150 วินาที) เพื่อให้ได้รายงานว่าค้างที่ขั้นไหน
+          for i in $(seq 1 180); do [ -s "$WEBMIX_SELFTEST_OUT" ] && break; sleep 1; done
           sleep 2
-          test -s "$WEBMIX_SELFTEST_OUT" || { echo "แอปไม่ส่งผลทดสอบภายใน 120 วินาที"; exit 1; }
+          test -s "$WEBMIX_SELFTEST_OUT" || { echo "แอปไม่ส่งผลทดสอบภายใน 180 วินาที"; exit 1; }
           node -e '
             const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
             console.log(r.ua || "");
