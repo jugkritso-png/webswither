@@ -31,7 +31,7 @@ self.onmessage = ev => {
         case 'z': pw = c[1]; ph = c[2]; fit(); break;
         case 'h': core.hq = c[1]; break;
         case 'b':
-          // c[3] = ส่วน Preview (วาดก่อน Program ในเฟรมเดียวกัน จึงเปลี่ยนขนาด canvas ได้โดยไม่ลบภาพ Program)
+          // c[3] = Preview part (drawn before Program in the same frame, so resizing the canvas never erases Program)
           if (c[3]) { if (vw !== c[1] || vh !== c[2]) { vw = c[1]; vh = c[2]; fit(); } core.begin(c[1], c[2], ph); }
           else core.begin(c[1], c[2], 0);
           break;

@@ -11580,9 +11580,18 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
   }
 
   // preset ป้ายชื่อ: เก็บหัวข้อ/ข้อความรอง/สีไว้หลายชุด แตะเพื่อใช้ (ถ้าป้ายขึ้นจออยู่ จะเปลี่ยนทันที)
+  // รายการพรีเซ็ตเดิม → แค่สลับไฮไลต์ (ไม่แทน DOM — ไม่งั้นปุ่มที่กำลังถูกคลิกหายไประหว่าง mousedown/click ตอนช่องพิมพ์ blur)
+  let titlePresetSig = '';
   function renderTitlePresets() {
     const box = $('#title-presets');
     const t = settings.title;
+    const sig = JSON.stringify(settings.titlePresets);
+    const isOn = p => p.headline === t.headline && p.subtitle === t.subtitle && p.color === t.color;
+    if (sig === titlePresetSig && box.firstChild) {
+      $$('.preset', box).forEach((el, i) => { const p = settings.titlePresets[i]; if (p) el.classList.toggle('is-active', isOn(p)); });
+      return;
+    }
+    titlePresetSig = sig;
     box.innerHTML = settings.titlePresets.map((p, i) => `
       <span class="preset ${p.headline === t.headline && p.subtitle === t.subtitle && p.color === t.color ? 'is-active' : ''}">
         <button type="button" class="preset-use" data-preset="${i}" title="${esc(p.headline)}${p.subtitle ? ' — ' + esc(p.subtitle) : ''}"><i class="preset-dot" style="background:${p.color}"></i><span>${esc(p.headline || p.subtitle || '—')}</span></button>
