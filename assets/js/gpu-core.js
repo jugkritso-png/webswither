@@ -66,6 +66,7 @@
       canvas, rendererName,
       software: /swiftshader|llvmpipe|softpipe|software|basic render/i.test(rendererName),
       get ok() { return !lost && !gl.isContextLost(); },
+      get textureCount() { return textures.size; },
       ensureSize(w, h) { if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } },
       // เริ่มวาดลงพื้นที่ w×h มุมซ้ายบนของ canvas (ล้างทั้ง canvas)
       // oy = เริ่มที่แถว oy จากขอบบน แทน: ล้างเฉพาะพื้นที่นั้น (ใช้วาด Program + Preview ลง canvas เดียวกันใน Worker)
