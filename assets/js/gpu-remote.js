@@ -6,8 +6,11 @@
 (function (WM) {
   'use strict';
 
+  // Worker วาด Program (แถวบน, pw×ph) และ Preview (ใต้ Program, กว้าง vw สูง vh) ลง canvas เดียวกัน
+  // แล้วส่งกลับเป็นภาพเดียว (transferToImageBitmap ไม่ต้องคัดลอก) — หน้าเว็บครอปแต่ละส่วนไปวางเอง
   const WORKER_SRC = `'use strict';
-let core = null, gl = null, canvas = null, pvw = null, pctx = null;
+let core = null, gl = null, canvas = null, pw = 0, ph = 0, vw = 0, vh = 0;
+const fit = () => core.ensureSize(Math.max(pw, vw, 1), Math.max(ph + vh, 1));
 self.onmessage = ev => {
   const m = ev.data;
   if (m.init) {
@@ -17,44 +20,44 @@ self.onmessage = ev => {
       gl = canvas.getContext('webgl', { alpha: false, antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
       core = gl && self.WebMixGpuCore(gl, canvas);
       if (!core) throw new Error('webgl unavailable in worker');
-      pvw = new OffscreenCanvas(16, 16); pctx = pvw.getContext('2d');
       self.postMessage({ ready: true, rendererName: core.rendererName, software: core.software });
     } catch (e) { self.postMessage({ fail: String(e && e.message || e) }); }
     return;
   }
-  const out = { id: m.id }, transfer = [];
+  const t0 = performance.now(), out = { id: m.id }, transfer = [], fr = m.frames || [];
   try {
-    const fr = m.frames;
     for (const c of m.cmds) {
       switch (c[0]) {
-        case 'z': core.ensureSize(c[1], c[2]); break;
+        case 'z': pw = c[1]; ph = c[2]; fit(); break;
         case 'h': core.hq = c[1]; break;
-        case 'b': core.begin(c[1], c[2]); break;
-        case 'u': { const f = fr[c[2]]; core.upload(core.entry(c[1]), f, c[3], c[4]); f.close(); break; }
+        case 'b':
+          // c[3] = ส่วน Preview (วาดก่อน Program ในเฟรมเดียวกัน จึงเปลี่ยนขนาด canvas ได้โดยไม่ลบภาพ Program)
+          if (c[3]) { if (vw !== c[1] || vh !== c[2]) { vw = c[1]; vh = c[2]; fit(); } core.begin(c[1], c[2], ph); }
+          else core.begin(c[1], c[2], 0);
+          break;
+        case 'u': { const f = fr[c[2]]; try { core.upload(core.entry(c[1]), f, c[3], c[4]); } finally { f.close(); } break; }
         case 'q': core.quad(core.entry(c[1]), c[2], c[3], c[4], c[5], c[6]); break;
         case 's': core.solid(c[1], c[2], c[3]); break;
         case 'd': core.drop(c[1]); break;
-        case 'p': {
-          if (pvw.width !== c[1] || pvw.height !== c[2]) { pvw.width = c[1]; pvw.height = c[2]; }
-          pctx.drawImage(canvas, 0, 0, c[1], c[2], 0, 0, c[1], c[2]);
-          out.pvw = pvw.transferToImageBitmap(); transfer.push(out.pvw);
-          break;
-        }
+        case 'p': out.pvw = [0, ph, c[1], c[2]]; break;
         case 'x': { const end = Date.now() + c[1]; while (Date.now() < end) { /* test hook: simulate a hung worker */ } break; }
-        case 'g': out.pgm = canvas.transferToImageBitmap(); transfer.push(out.pgm); break;
+        case 'g': out.pgm = [0, 0, pw, ph]; break;
       }
     }
+    if (out.pvw || out.pgm) { out.bm = canvas.transferToImageBitmap(); transfer.push(out.bm); }
     if (!core.ok) out.fail = 'webgl context lost';
+    out.ms = performance.now() - t0;
   } catch (e) { out.fail = String(e && e.message || e); }
-  for (const f of m.frames) { try { f.close(); } catch (e) {} }
-  self.postMessage(out, transfer);
+  finally { for (const f of fr) { try { f.close(); } catch (e) {} } }
+  try { self.postMessage(out, transfer); } catch (e) { self.postMessage({ id: m.id, fail: String(e && e.message || e) }); }
 };`;
 
   const supported = () => typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && typeof VideoFrame === 'function'
     && typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function';
 
   // สร้างตัววาดในเธรดแยก → Promise<api | null>
-  // opts.onPresent(kind 'pvw' | 'pgm', ImageBitmap) — วางภาพที่ได้ (ต้อง close เอง) · opts.onFail(reason)
+  // opts.onPresent(ImageBitmap, { pgm, pvw }) — วางภาพที่ได้ (ต้อง close เอง) · pgm / pvw = [sx, sy, sw, sh] ส่วนที่ต้องครอป
+  //   (ไม่มี = เฟรมนั้นไม่ได้วาดส่วนนั้น) · opts.onFail(reason)
   function createRemoteGpu(opts) {
     if (!supported()) return Promise.resolve(null);
     let worker, url;
@@ -64,14 +67,17 @@ self.onmessage = ev => {
     } catch (e) { if (url) URL.revokeObjectURL(url); return Promise.resolve(null); }
 
     const entries = new Map();
-    let cmds = [], frames = [], nextId = 1, inflight = 0, sentAt = 0, dead = false, hq = true, size = [0, 0];
+    // ส่งงานซ้อนได้ MAX_INFLIGHT เฟรม — เวลารอไปกลับ (~20 ms) ไม่กินงบเวลาเฟรมทั้งหมด
+    const MAX_INFLIGHT = 2;
+    let cmds = [], frames = [], nextId = 1, dead = false, hq = true, size = [0, 0];
+    let sentAt = [], shownId = 0; // เวลาส่งของงานที่ยังไม่ได้ภาพกลับ (เก่าสุดก่อน) · id ของภาพล่าสุดที่วางแล้ว
     let watchdog = 0;
+    const closePending = () => { for (const f of frames) { try { f.close(); } catch (e) {} } frames = []; cmds = []; sentAt = []; };
     const kill = reason => {
       if (dead) return;
       dead = true;
       clearInterval(watchdog);
-      for (const f of frames) { try { f.close(); } catch (e) {} }
-      frames = []; cmds = [];
+      closePending();
       try { worker.terminate(); } catch (e) {}
       URL.revokeObjectURL(url);
       opts.onFail && opts.onFail(reason);
@@ -82,10 +88,11 @@ self.onmessage = ev => {
       hq: true,
       canvas: null,
       rendererName: '', software: false,
-      frames: 0, waits: 0, lastMs: 0,
+      frames: 0, waits: 0, stale: 0, lastMs: 0, workerMs: 0,
       get ok() { return !dead; },
-      // ยังรอภาพเฟรมก่อนอยู่ → ข้ามเฟรมนี้ (ไม่ส่งงานซ้อน, ภาพบนจอค้างเฟรมเดิม 1 เฟรม)
-      get busy() { return inflight > 0; },
+      // งานค้างอยู่ใน Worker ครบ MAX_INFLIGHT เฟรม → ข้ามเฟรมนี้ (ภาพบนจอค้างเฟรมเดิม)
+      get busy() { return sentAt.length >= MAX_INFLIGHT; },
+      get inflight() { return sentAt.length; },
       ensureSize(w, h) { if (size[0] !== w || size[1] !== h) { size = [w, h]; cmds.push(['z', w, h]); } },
       begin(w, h) {
         if (api.hq !== hq) { hq = api.hq; cmds.push(['h', hq]); }
@@ -117,10 +124,13 @@ self.onmessage = ev => {
       drop(id) {
         for (const k of [...entries.keys()]) if (k.endsWith(':' + id)) entries.delete(k);
         cmds.push(['d', id]);
-        if (!inflight) api.flush(false);
+        if (!sentAt.length) api.flush(false);
       },
-      // จบส่วน Preview (พื้นที่ w×h มุมซ้ายบน) — ส่งกลับเป็นภาพแยก
-      markPreview(w, h) { cmds.push(['p', w, h]); },
+      // จบส่วน Preview (พื้นที่ w×h ที่เพิ่ง begin) — Worker วาดส่วนนี้ใต้ Program ใน canvas เดียวกัน
+      markPreview(w, h) {
+        for (let i = cmds.length - 1; i >= 0; i--) if (cmds[i][0] === 'b') { cmds[i][3] = 1; break; }
+        cmds.push(['p', w, h]);
+      },
       // ส่งงานทั้งเฟรมไปวาด · program = ส่งภาพ Program กลับด้วย
       flush(program = true) {
         if (dead || !cmds.length) return;
@@ -128,13 +138,12 @@ self.onmessage = ev => {
         const msg = { id: nextId++, cmds, frames };
         try { worker.postMessage(msg, frames); } catch (e) { kill('post failed: ' + (e && e.message || e)); return; }
         cmds = []; frames = [];
-        inflight++;
-        sentAt = performance.now();
+        sentAt.push(performance.now());
       },
       // ใช้ในชุดทดสอบ: ให้ Worker ค้าง ms มิลลิวินาทีในเฟรมถัดไป
       debugHang(ms) { cmds.push(['x', ms]); },
       // เลิกใช้ (ปิดสวิตช์)
-      dispose() { if (!dead) { dead = true; clearInterval(watchdog); try { worker.terminate(); } catch (e) {} URL.revokeObjectURL(url); } }
+      dispose() { if (!dead) { dead = true; clearInterval(watchdog); closePending(); try { worker.terminate(); } catch (e) {} URL.revokeObjectURL(url); } }
     };
 
     worker.onerror = e => { e.preventDefault && e.preventDefault(); kill('worker error: ' + (e.message || 'unknown')); };
@@ -142,10 +151,18 @@ self.onmessage = ev => {
       const m = ev.data;
       if (m.fail && !m.id) return; // init failure handled by the ready promise
       if (m.ready) return;
-      inflight = Math.max(0, inflight - 1);
-      api.lastMs = performance.now() - sentAt;
-      if (m.pvw) opts.onPresent('pvw', m.pvw);
-      if (m.pgm) { api.frames++; opts.onPresent('pgm', m.pgm); }
+      const t = sentAt.shift();
+      if (t !== undefined) api.lastMs = performance.now() - t;
+      if (m.ms !== undefined) api.workerMs = api.workerMs * 0.9 + m.ms * 0.1;
+      if (m.bm) {
+        // ภาพเก่ากว่าภาพที่วางไปแล้ว → ทิ้ง (ภาพบนจอไม่ย้อนกลับ)
+        if (dead || m.id < shownId) { api.stale++; m.bm.close(); }
+        else {
+          shownId = m.id;
+          if (m.pgm) api.frames++;
+          opts.onPresent(m.bm, { pgm: m.pgm || null, pvw: m.pvw || null });
+        }
+      }
       if (m.fail) kill(m.fail);
     };
 
@@ -158,8 +175,8 @@ self.onmessage = ev => {
         clearTimeout(t);
         if (m.fail) { dead = true; try { worker.terminate(); } catch (e) {} URL.revokeObjectURL(url); resolve(null); return; }
         api.rendererName = m.rendererName; api.software = m.software;
-        // ไม่ได้ภาพกลับเกิน 2 วินาที = Worker ค้าง → กลับไปวาดในหน้าเว็บ
-        watchdog = setInterval(() => { if (inflight && performance.now() - sentAt > 2000) kill('worker stalled'); }, 500);
+        // งานเก่าสุดที่ส่งไปยังไม่ได้ภาพกลับเกิน 2 วินาที = Worker ค้าง → กลับไปวาดในหน้าเว็บ
+        watchdog = setInterval(() => { if (sentAt.length && performance.now() - sentAt[0] > 2000) kill('worker stalled'); }, 500);
         resolve(api);
       };
       worker.addEventListener('message', first);

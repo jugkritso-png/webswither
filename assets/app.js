@@ -992,11 +992,12 @@
   const workerRender = {
     remote: null, starting: false, failed: '',
     canUse: () => !!(localGpu && window.WebMix.remoteGpuSupported && window.WebMix.remoteGpuSupported() && !(desktop && desktop.mobile)),
-    present(kind, bm) {
+    // ภาพเดียวจาก Worker: ครอปส่วน Program / Preview ([sx, sy, sw, sh]) ไปวางที่ canvas ของแต่ละจอ
+    present(bm, r) {
       try {
         if (gpu === workerRender.remote) {
-          if (kind === 'pgm') pgmCtx.drawImage(bm, 0, 0);
-          else pvwCtx.drawImage(bm, 0, 0);
+          if (r.pvw) pvwCtx.drawImage(bm, r.pvw[0], r.pvw[1], r.pvw[2], r.pvw[3], 0, 0, r.pvw[2], r.pvw[3]);
+          if (r.pgm) pgmCtx.drawImage(bm, r.pgm[0], r.pgm[1], r.pgm[2], r.pgm[3], 0, 0, r.pgm[2], r.pgm[3]);
         }
       } finally { bm.close(); }
     },
@@ -1009,7 +1010,7 @@
       if (this.remote || this.starting) return;
       this.starting = true;
       const r = await window.WebMix.createRemoteGpu({
-        onPresent: (k, bm) => this.present(k, bm),
+        onPresent: (bm, r) => this.present(bm, r),
         onFail: reason => {
           console.warn('[webmix] worker render stopped:', reason);
           this.failed = reason;
@@ -1333,7 +1334,7 @@
   function noteCost(inp, ms) { inp._costMs = (inp._costMs || ms) * 0.85 + ms * 0.15; inp._costAt = performance.now(); }
 
   function gpuFrame() {
-    // เธรดแยกยังวาดเฟรมก่อนไม่เสร็จ → ข้ามเฟรมนี้ (ไม่ส่งงานซ้อนกัน)
+    // เธรดแยกมีงานค้างครบ 2 เฟรม → ข้ามเฟรมนี้ (ไม่ส่งงานสะสม)
     if (gpu.remote && gpu.busy) { gpu.waits++; return; }
     gpu.ensureSize(W, H);
     // Preview ก่อน (พื้นที่เล็ก) แล้วคัดลอกออก จากนั้นวาด Program เต็มขนาด

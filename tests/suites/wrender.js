@@ -40,6 +40,10 @@ const until = async (fn, ms = 10000) => { const end = Date.now() + ms; while (Da
   for (const [, fn] of scenes) { await p.evaluate(fn); await p.waitForTimeout(400); ref.push({ pgm: await sample('#pgm-canvas'), pvw: await sample('#pvw-canvas') }); }
   await p.evaluate(() => { const w = window.webmix; w.toggleInputOverlay(w.ids.green, 0); w.ovl[0].anim = 0; });
 
+  // อัตราเฟรมของการวาดในหน้าเว็บ (ค่าอ้างอิง) — ฉากเดียวกับที่วัดเธรดแยกด้านล่าง
+  await p.waitForTimeout(500);
+  const pageFps = await p.evaluate(async () => { const a = window.webmix.perf().frameNo, t = performance.now(); await new Promise(r => setTimeout(r, 3000)); return (window.webmix.perf().frameNo - a) * 1000 / (performance.now() - t); });
+
   // เปิดสวิตช์จากหน้าตั้งค่า
   await p.click('[data-action=settings]');
   const sw = await p.$('.modal [data-x=workerRender]');
@@ -53,6 +57,9 @@ const until = async (fn, ms = 10000) => { const end = Date.now() + ms; while (Da
   await p.waitForTimeout(1500);
   const f1 = await p.evaluate(() => window.webmix.gpu.frames);
   ok('worker returns Program frames', f1 - f0 > 10, `${f1 - f0} frames in 1.5s`);
+  // ส่งงานซ้อนได้ 2 เฟรม → เฟรมเรตต้องใกล้การวาดในหน้าเว็บ (ไม่ต่ำกว่า 85%)
+  const wk = await p.evaluate(async () => { const g = window.webmix.gpu, a = g.frames, w0 = g.waits, t = performance.now(); await new Promise(r => setTimeout(r, 3000)); return { fps: (g.frames - a) * 1000 / (performance.now() - t), waits: g.waits - w0, ms: g.lastMs, wms: g.workerMs }; });
+  ok('worker frame rate within 15% of page rendering', wk.fps >= pageFps * 0.85, `worker ${wk.fps.toFixed(1)} fps vs page ${pageFps.toFixed(1)} fps · ${wk.waits} skipped · round trip ${wk.ms.toFixed(1)} ms · worker ${(wk.wms || 0).toFixed(1)} ms/frame`);
 
   for (let i = 0; i < scenes.length; i++) {
     await p.evaluate(scenes[i][1]); await p.waitForTimeout(500);

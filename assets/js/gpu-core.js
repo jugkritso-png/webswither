@@ -67,11 +67,14 @@
       software: /swiftshader|llvmpipe|softpipe|software|basic render/i.test(rendererName),
       get ok() { return !lost && !gl.isContextLost(); },
       ensureSize(w, h) { if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } },
-      // เริ่มวาดลงพื้นที่ w×h มุมซ้ายบนของ canvas
-      begin(w, h) {
-        gl.viewport(0, canvas.height - h, w, h);
+      // เริ่มวาดลงพื้นที่ w×h มุมซ้ายบนของ canvas (ล้างทั้ง canvas)
+      // oy = เริ่มที่แถว oy จากขอบบน แทน: ล้างเฉพาะพื้นที่นั้น (ใช้วาด Program + Preview ลง canvas เดียวกันใน Worker)
+      begin(w, h, oy) {
+        const y = canvas.height - (oy || 0) - h;
+        gl.viewport(0, y, w, h);
         gl.uniform2f(U.res, w, h);
-        gl.disable(gl.SCISSOR_TEST);
+        if (oy === undefined) gl.disable(gl.SCISSOR_TEST);
+        else { gl.enable(gl.SCISSOR_TEST); gl.scissor(0, y, w, h); }
         gl.clearColor(0, 0, 0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
       },
