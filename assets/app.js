@@ -641,6 +641,7 @@
   const keySrcCtx = keySrc.getContext('2d');
   const keyOut = document.createElement('canvas');
   const keyOutCtx = keyOut.getContext('2d');
+  const readback = window.WebMix.readback;
 
   function updateKeyFrame() {
     overlays.key.ready = false;
@@ -651,11 +652,13 @@
       const kw = Math.min(W, 1920), kh = Math.round(kw * H / W);
       if (keySrc.width !== kw) { keySrc.width = kw; keySrc.height = kh; }
       drawSource(keySrcCtx, src, kw, kh);
+      readback.count('upload');
       if (keyer.run(keySrc, settings.key)) {
         // คัดลอกออกมา เพราะ Overlay ที่เปิดคีย์ใช้ตัวคีย์ WebGL ตัวเดียวกันในเฟรมเดียวกัน
         if (keyOut.width !== kw || keyOut.height !== kh) { keyOut.width = kw; keyOut.height = kh; }
         keyOutCtx.clearRect(0, 0, kw, kh);
         keyOutCtx.drawImage(keyer.canvas, 0, 0);
+        readback.count('copy');
         overlays.key.canvas = keyOut;
         overlays.key.ready = true;
         return;
@@ -663,6 +666,7 @@
     }
     drawSource(keyCtx, src, 640, 360);
     const img = keyCtx.getImageData(0, 0, 640, 360);
+    readback.count('getImageData');
     const d = img.data;
     const hard = settings.key.tolerance, soft = hard * 0.5;
     const blue = settings.key.color === 'blue';
@@ -906,10 +910,13 @@
     if (out.width !== kw || out.height !== kh) { out.width = kw; out.height = kh; }
     const octx = out.getContext('2d');
     octx.clearRect(0, 0, kw, kh);
+    if (keyer) readback.count('upload');
     if (keyer && keyer.run(keyWork, { tolerance: L.tolerance, color: L.key })) {
       octx.drawImage(keyer.canvas, 0, 0);
+      readback.count('copy');
     } else {
       const img = keyWorkCtx.getImageData(0, 0, kw, kh), d = img.data;
+      readback.count('getImageData');
       const hard = L.tolerance, soft = hard * 0.5, blue = L.key === 'blue';
       for (let i = 0; i < d.length; i += 4) {
         const k = blue ? d[i + 2] : d[i + 1], o = blue ? Math.max(d[i], d[i + 1]) : Math.max(d[i], d[i + 2]), diff = k - o;
@@ -1355,7 +1362,7 @@
       }
       glClassicOverlays(PW, PH);
       if (gpu.remote) gpu.markPreview(PW, PH);
-      else pvwCtx.drawImage(gpu.canvas, 0, 0, PW, PH, 0, 0, PW, PH);
+      else { pvwCtx.drawImage(gpu.canvas, 0, 0, PW, PH, 0, 0, PW, PH); readback.count('copy'); }
     }
 
     gpu.begin(W, H);
@@ -1369,7 +1376,7 @@
     }
     if (ftb.level > 0) gpu.solid({ x: 0, y: 0, w: W, h: H }, C_BLACK, ftb.level);
     if (gpu.remote) gpu.flush();
-    else pgmCtx.drawImage(gpu.canvas, 0, 0);
+    else { pgmCtx.drawImage(gpu.canvas, 0, 0); readback.count('copy'); }
     feedReplay();
   }
 
@@ -1482,6 +1489,7 @@
     const tOut = performance.now();
     pfeedTick();
     if (extout) extout.tick(now, frameNo);
+    readback.frame();
     const tEnd = performance.now();
     pstat.add({ pgm: tThumbs - t0, thumbs: tAudio - tThumbs, out: tEnd - tOut, total: tEnd - t0 });
     pstat.roll(now);
@@ -8003,6 +8011,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     try {
       gl.bindTexture(gl.TEXTURE_2D, pfeed.tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pgmCanvas);
+      readback.count('upload');
       gl.viewport(0, 0, ow, h);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       // อ่านแบบไม่รอ (PBO + fence): สั่งอ่านเฟรมนี้ แล้วส่งเฟรมก่อนหน้าที่อ่านเสร็จแล้ว — เธรดหลักไม่หยุดรอ GPU
@@ -8027,6 +8036,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pb.b[i]);
         if (pb.n[i] !== n) { gl.bufferData(gl.PIXEL_PACK_BUFFER, n, gl.STREAM_READ); pb.n[i] = n; }
         gl.readPixels(0, 0, ow, h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+        readback.count('readPixels');
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
         pb.s[i] = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); pb.m[i] = { w, h }; pb.i = i ^ 1;
         gl.flush();
@@ -8036,6 +8046,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         return;
       }
       gl.readPixels(0, 0, ow, h, gl.RGBA, gl.UNSIGNED_BYTE, pfeed.buf);
+      readback.count('readPixels');
     } catch (e) { return; }
     pfeed.busy = true;
     desktop.programFrame(pfeed.buf, w, h).then(() => { pfeed.sent++; }, () => {}).finally(() => { pfeed.busy = false; });

@@ -76,6 +76,7 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
       gl.useProgram(bgra ? pk.bgra : pk.uyvy);
       gl.bindTexture(gl.TEXTURE_2D, pk.tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+      if (WM.readback) WM.readback.count('upload');
       gl.viewport(0, 0, ow, h);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
@@ -87,6 +88,7 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
       if (!r.buf || r.buf.length !== n) r.buf = new Uint8Array(n);
       convert(gl, src, ow, h, bgra);
       gl.readPixels(0, 0, ow, h, gl.RGBA, gl.UNSIGNED_BYTE, r.buf);
+      if (WM.readback) WM.readback.count('readPixels');
       return n;
     }
     /* แบบไม่รอ (PBO + fence): สั่งอ่านภาพเข้าบัฟเฟอร์บน GPU แล้วไปต่อทันที — เฟรมถัดไปค่อยหยิบผลที่เสร็จแล้ว
@@ -102,6 +104,7 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pb.b[i]);
       if (pb.n[i] !== n) { gl.bufferData(gl.PIXEL_PACK_BUFFER, n, gl.STREAM_READ); pb.n[i] = n; }
       gl.readPixels(0, 0, ow, h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+      if (WM.readback) WM.readback.count('readPixels');
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
       pb.s[i] = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       pb.m[i] = { w, h, bgra };
