@@ -39,7 +39,9 @@ const until = async (fn, ms = 8000) => { const end = Date.now() + ms; while (Dat
   const box = await p.locator(`${pv} .tp-track`).boundingBox();
   await p.mouse.move(box.x + box.width * 0.5, box.y + box.height / 2); await p.mouse.down();
   await p.mouse.move(box.x + box.width * 0.75, box.y + box.height / 2, { steps: 4 }); await p.mouse.up();
-  const v = await vid();
+  // ระหว่างลากใช้ fastSeek และรวมคำสั่ง seek (1.1.45) — ตำแหน่งสุดท้ายลงหลัง seek ก่อนหน้าเสร็จ จึงรอสักครู่
+  let v = await vid();
+  await until(async () => Math.abs((v = await vid()).t - 15) < 1.5, 3000);
   ok('dragging the track seeks the clip', Math.abs(v.t - 15) < 1.5, JSON.stringify(v));
   ok('elapsed / remaining follow the position', await until(async () => /^00:00:1[456]:\d\d$/.test((await p.textContent(`${pv} .tp-cur`)).trim()) && /^-00:00:0[3-6]:\d\d$/.test((await p.textContent(`${pv} .tp-rem`)).trim())), `${await p.textContent(`${pv} .tp-cur`)} ${await p.textContent(`${pv} .tp-rem`)}`);
   ok('under 5 s left the remaining time turns red', await until(() => p.evaluate(s => document.querySelector(s + ' .tp-rem').dataset.level === 'crit', pv), 4000));
