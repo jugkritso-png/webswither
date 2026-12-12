@@ -139,9 +139,9 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
     }
 
     /* ---- วาดภาพของเอาต์พุต ---- */
+    const canvasOf = r => { if (!r.canvas) { r.canvas = document.createElement('canvas'); r.ctx = r.canvas.getContext('2d', { alpha: true }); } return r.canvas; };
     function draw(o, r, w, h) {
-      if (!r.canvas) { r.canvas = document.createElement('canvas'); r.ctx = r.canvas.getContext('2d', { alpha: true }); }
-      const c = r.canvas, g = r.ctx;
+      const c = canvasOf(r), g = r.ctx;
       if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
       const alpha = o.alpha && canAlpha(o);
       g.imageSmoothingQuality = S.settings.hqScale !== false ? 'high' : 'low';
@@ -227,6 +227,7 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
         } catch (e) { r.err = String(e && e.message || e); S.toast(`Output ${o.id.slice(1)}: ${r.err}`, 'error', 7000); }
       }
       tap(o, r);
+      if (!o.on && S.gpuOut) S.gpuOut.drop(o.id);
       // จอภายนอก
       const wantWin = o.on && o.display;
       if (wantWin && !(r.win && !r.win.closed)) {
@@ -241,6 +242,38 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
     function applyAll() { for (const o of list()) apply(o); }
 
     /* ---- ทุกเฟรมที่วาด ---- */
+    const send = (o, r, f) => {
+      r.busy = true; f.refs++;
+      desktop.outFrame(o.id, f.data, f.w, f.h, f.bgra ? 'bgra-alpha' : 'uyvy').then(() => { r.sent++; }, () => {}).finally(() => { r.busy = false; f.refs--; });
+    };
+    /* ช่องที่ใช้การ์ดจอได้ (S.gpuOut ในหน้าหลัก) · คืน false = ใช้ Canvas 2D แบบเดิม
+       Program ขนาดเท่าต้นฉบับ: ใช้ภาพ Program ที่อ่านกลับแล้วร่วมกับ NDI ตรง / ช่องอื่น (อ่านครั้งเดียวต่อเฟรม)
+       แหล่งอื่น (Program ย่อขยาย / Clean / Preview / กราฟิก / แหล่งภาพ) ตอน Program วาดด้วย GPU: วาดด้วย texture ชุดเดียวกับ Program */
+    function gpuTick(o, r, w, h, bgra, win, net) {
+      const gx = S.gpuOut;
+      if (!gx) return false;
+      try {
+        if (o.src === 'program' && !bgra && S.pgmCanvas.width === w && S.pgmCanvas.height === h && gx.canProgram()) {
+          if (win) draw(o, r, w, h);
+          if (r.pbo) dropPbo(r);
+          const f = net && gx.program(w, h);
+          if (f) send(o, r, f);
+          return true;
+        }
+        if (!gx.ready()) return false;
+        if (!win && !net) return true;
+        const e = gx.render(o, w, h, bgra);
+        if (!e) return false;
+        if (win && !gx.show(e, canvasOf(r), w, h)) draw(o, r, w, h);
+        if (r.pbo) dropPbo(r);
+        const f = net && gx.pack(o, e, w, h, bgra);
+        if (f) send(o, r, f);
+        return true;
+      } catch (e) {
+        console.warn('[webmix] GPU output failed — using Canvas 2D', e);
+        return false;
+      }
+    }
     function tick(now, frameNo) {
       for (const o of S.settings.outputs || []) {
         if (!active(o)) continue;
@@ -248,14 +281,16 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
         if (o.display && r.win && r.win.closed) { r.win = null; o.display = false; S.save(); apply(o); continue; }
         if (o.half && frameNo % 2) continue;
         const { w, h } = sizeOf(o);
-        // Program ขนาดเท่าต้นฉบับ ไม่มีจอ → ใช้ภาพ Program โดยตรง ไม่ต้องคัดลอกอีกรอบ
-        const c = o.src === 'program' && !(o.display && r.win) && S.pgmCanvas.width === w && S.pgmCanvas.height === h ? S.pgmCanvas : draw(o, r, w, h);
         if (!r.fpsAt) r.fpsAt = now;
         r.fpsN++;
         if (now - r.fpsAt >= 1000) { r.fps = r.fpsN * 1000 / (now - r.fpsAt || 1000); r.fpsN = 0; r.fpsAt = now; }
-        if (!r.key) { if (r.pbo) dropPbo(r); continue; }
+        const bgra = o.alpha && canAlpha(o), win = !!(o.display && r.win);
+        if (!r.key && r.pbo) dropPbo(r);
+        if (gpuTick(o, r, w, h, bgra, win, !!r.key && !r.busy)) continue;
+        // Program ขนาดเท่าต้นฉบับ ไม่มีจอ → ใช้ภาพ Program โดยตรง ไม่ต้องคัดลอกอีกรอบ
+        const c = o.src === 'program' && !win && S.pgmCanvas.width === w && S.pgmCanvas.height === h ? S.pgmCanvas : draw(o, r, w, h);
+        if (!r.key) continue;
         if (r.busy) continue;
-        const bgra = o.alpha && canAlpha(o);
         if (asyncOk()) {
           const got = collect(r);
           if (got) { r.busy = true; desktop.outFrame(o.id, r.buf, got.w, got.h, got.bgra ? 'bgra-alpha' : 'uyvy').then(() => { r.sent++; }, () => {}).finally(() => { r.busy = false; }); }

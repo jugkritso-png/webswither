@@ -20,6 +20,7 @@
       const src = studio.pgmCanvas;
       g.drawImage(src, 0, 0, cv.width, cv.height);
       const px = g.getImageData(0, 0, cv.width, cv.height).data;
+      if (WM.readback) WM.readback.count('getImageData');
       busy = true;
       desktop().vcamFrame(new Uint8Array(px.buffer, px.byteOffset, px.byteLength))
         .then(alive => { vcam.sent++; if (alive === false) stop(); })

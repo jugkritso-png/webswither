@@ -82,6 +82,10 @@ const MOCK = () => {
   console.log('BENCH ' + fmt(gpu));
   ok('GPU renderer active for the GPU run', gpu.renderer === 'gpu');
   ok('readbacks measured', gpu.frames > 10 && cpu.frames > 10, `${fmt(cpu)} | ${fmt(gpu)}`);
+  // GPU: ไม่มีการส่ง canvas ข้ามบริบท WebGL เลย · NDI ตรง + เอาต์พุต Program ขนาดเดียวกันอ่านภาพกลับครั้งเดียวร่วมกัน
+  ok('GPU: no cross-context canvas uploads', gpu.avg.upload === 0, JSON.stringify(gpu.avg));
+  ok('GPU: Program read back once for feed + Program output (≤ 1 per output)', gpu.avg.readPixels <= outs.length + 0.01, JSON.stringify(gpu.avg));
+  ok('CPU: Program shared between feed and Program output too', cpu.avg.readPixels <= outs.length + 0.01, JSON.stringify(cpu.avg));
   ok('direct feed keeps flowing on both renderers', cpu.feed > 10 && gpu.feed > 10, `${cpu.feed} / ${gpu.feed}`);
 
   // ---- ภาพของแต่ละช่อง: GPU ต้องตรงกับ CPU (เทียบค่า Y ของ UYVY เป็นตาราง 16×9 จุด) ----

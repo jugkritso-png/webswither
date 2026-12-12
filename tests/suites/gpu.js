@@ -92,7 +92,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
 
   // GPU dies (driver reset) → falls back to CPU without a black frame
   await p.evaluate(() => window.webmix.setRenderer('gpu')); await p.waitForTimeout(300);
-  await p.evaluate(() => window.webmix.gpu.canvas.getContext('webgl').getExtension('WEBGL_lose_context').loseContext());
+  await p.evaluate(() => (c => c.getContext('webgl2') || c.getContext('webgl'))(window.webmix.gpu.canvas).getExtension('WEBGL_lose_context').loseContext());
   await p.waitForTimeout(800);
   ok('context loss → automatic CPU fallback', await p.evaluate(() => window.webmix.renderer.active) === 'cpu' && /สลับไปใช้ CPU/.test(await p.textContent('#toasts')));
   const px = await p.evaluate(() => Array.from(document.querySelector('#pgm-canvas').getContext('2d').getImageData(10, 10, 1, 1).data));

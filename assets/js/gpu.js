@@ -6,9 +6,16 @@
   const createGpu = () => {
     const canvas = document.createElement('canvas');
     let gl = null;
-    try { gl = canvas.getContext('webgl', { alpha: false, antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' }); } catch (e) {}
+    // WebGL2 ก่อน (อ่านภาพกลับแบบไม่รอด้วย PBO + fence สำหรับเอาต์พุตเสริม / NDI) — ไม่มี → WebGL1 (shader ชุดเดียวกัน)
+    const opts = { alpha: false, antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' };
+    for (const kind of ['webgl2', 'webgl']) {
+      try { gl = canvas.getContext(kind, opts); } catch (e) { gl = null; }
+      if (gl) break;
+    }
     if (!gl) return null;
-    return window.WebMixGpuCore(gl, canvas);
+    const api = window.WebMixGpuCore(gl, canvas);
+    if (api) api.onRead = () => readback.count('readPixels');
+    return api;
   };
 
   /* นับการคัดลอกภาพข้าม GPU ↔ CPU ต่อเฟรม (WebMix.readback.snap()) — ใช้ดูว่าเอาต์พุตเสริม / NDI / คีย์ทำให้อ่านภาพกลับกี่ครั้ง

@@ -1354,13 +1354,7 @@
     // เครื่องทำงานไม่ทัน: วาด Preview ห่างขึ้น (ผู้ชมไม่เห็น Preview) ให้ Program ได้เฟรมเรตเต็ม
     if (previewNeeded(performance.now()) && previewTurn()) {
       gpu.begin(PW, PH);
-      const pfull = { x: 0, y: 0, w: PW, h: PH };
-      glDrawInput(byId(state.previewId), pfull, pfull);
-      for (const c of ovl) {
-        if (c.anim > 0) glOverlayChannel(c, PW, PH, c.anim, true);
-        else if (c.staged && byId(c.inputId)) glOverlayChannel(c, PW, PH, 1, true);
-      }
-      glClassicOverlays(PW, PH);
+      glPreviewScene(PW, PH);
       if (gpu.remote) gpu.markPreview(PW, PH);
       else { pvwCtx.drawImage(gpu.canvas, 0, 0, PW, PH, 0, 0, PW, PH); readback.count('copy'); }
     }
@@ -1376,9 +1370,88 @@
     }
     if (ftb.level > 0) gpu.solid({ x: 0, y: 0, w: W, h: H }, C_BLACK, ftb.level);
     if (gpu.remote) gpu.flush();
-    else { pgmCtx.drawImage(gpu.canvas, 0, 0); readback.count('copy'); }
+    else {
+      pgmCtx.drawImage(gpu.canvas, 0, 0); readback.count('copy');
+      // มีเอาต์พุตเสริม / NDI ตรง → เก็บภาพ Program เป็น texture (คัดลอกบน GPU) ให้แปลง + อ่านกลับครั้งเดียวต่อเฟรม
+      if (gpuOut.wanted()) { gpu.grab('grab:pgm', W, H); gpuOut.grabbed = frameNo; }
+    }
     feedReplay();
   }
+  // Preview + Overlay ที่เตรียมไว้ + KEY/PIP/TITLE (จอ Preview และเอาต์พุตเสริมแบบ Preview)
+  function glPreviewScene(w, h) {
+    const full = { x: 0, y: 0, w, h };
+    glDrawInput(byId(state.previewId), full, full);
+    for (const c of ovl) {
+      if (c.anim > 0) glOverlayChannel(c, w, h, c.anim, true);
+      else if (c.staged && byId(c.inputId)) glOverlayChannel(c, w, h, 1, true);
+    }
+    glClassicOverlays(w, h);
+  }
+
+  /* ---- เอาต์พุตเสริม (assets/js/extout.js) + NDI ตรง ด้วยการ์ดจอ ----
+     Program วาดด้วย GPU ในหน้าเว็บ: แต่ละช่องวาดด้วย texture ชุดเดียวกับ Program (ไม่วาดซ้ำด้วย Canvas 2D / คีย์ด้วย CPU)
+     แล้วแปลง UYVY / BGRA + อ่านกลับในบริบท WebGL เดียวกัน (PBO ไม่รอ GPU) · ภาพ Program อ่านกลับครั้งเดียว ใช้ร่วมกันทุกผู้ใช้
+     วาดด้วย CPU / เธรดแยก: ภาพ Program ส่งขึ้น GPU ครั้งเดียวต่อเฟรม แล้วใช้ร่วมกันเหมือนกัน · ไม่มีผู้ใช้ภาพ → ไม่อ่านกลับเลย */
+  const gpuOut = {
+    grabbed: -1, uploaded: -1,
+    wanted: () => (pfeed.on && pfeedWanted()) || (settings.outputs || []).some(o => o.on),
+    async: () => settings.asyncRead !== false,
+    // วาดเอาต์พุตบน GPU ได้ (Program เฟรมนี้วาดด้วย GPU ในหน้าเว็บ)
+    ready() { return this.grabbed === frameNo && renderer.active === 'gpu' && gpu === localGpu && !!localGpu && localGpu.ok && localGpu.packOk; },
+    canProgram() { return this.ready() || !!(localGpu && localGpu.ok && localGpu.packOk); },
+    // ภาพ Program แบบ UYVY ขนาด w×h · คืน { data, w, h, refs } (ผู้ส่ง refs++ ระหว่างส่ง) หรือ null
+    program(w, h) {
+      const g = localGpu;
+      let src;
+      if (this.ready()) src = g.entry('grab:pgm');
+      else {
+        src = g.entry('up:pgm');
+        if (this.uploaded !== frameNo) {
+          if (!g.uploadFlipped(src, pgmCanvas, pgmCanvas.width, pgmCanvas.height)) return null;
+          readback.count('upload');
+          this.uploaded = frameNo;
+        }
+      }
+      if (w > src.w || h > src.h) return null;
+      return g.packRead(`pgm:${w}x${h}`, src, w, h, false, this.async(), frameNo);
+    },
+    // วาดเอาต์พุต o ขนาด w×h ลง texture ของช่องนั้น · คืน texture หรือ null (ให้ใช้ CPU แทน)
+    render(o, w, h, alpha) {
+      const inp = o.src === 'input' ? byId(o.input) : null;
+      if (o.src === 'input' && !inp) return null;
+      const full = { x: 0, y: 0, w, h };
+      const e = gpu.target('xo:' + o.id, w, h, alpha);
+      try {
+        switch (o.src) {
+          case 'program': gpu.quad(gpu.entry('grab:pgm'), full, gpu.FLIP); break;
+          case 'clean': glProgramBase(w, h); break;
+          case 'preview': glPreviewScene(w, h); break;
+          case 'gfx':
+            for (const c of ovl) if (c.anim > 0) glOverlayChannel(c, w, h, c.anim, false);
+            glClassicOverlays(w, h);
+            break;
+          case 'input':
+            if (alpha) glDrawInput(inp, full, full, 1, { transparent: true });
+            else glDrawInput(inp, full, full);
+            break;
+          default: return null;
+        }
+      } finally { gpu.endTarget(); }
+      return e;
+    },
+    // ภาพของช่องลง canvas 2D (หน้าต่างจอภายนอก) — คัดลอกบน GPU · canvas ของ GPU เล็กกว่า → false
+    show(e, canvas, w, h) {
+      if (!gpu.show(e, w, h)) return false;
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      const g = canvas.getContext('2d');
+      g.clearRect(0, 0, w, h);
+      g.drawImage(gpu.canvas, 0, 0, w, h, 0, 0, w, h);
+      readback.count('copy');
+      return true;
+    },
+    pack(o, e, w, h, bgra) { return gpu.packRead('xo:' + o.id, e, w, h, bgra, this.async(), frameNo); },
+    drop(id) { if (localGpu) localGpu.dropOut('xo:' + id); }
+  };
 
   function keepAudioAwake() {
     const ctx = audio.ctx;
@@ -8003,6 +8076,15 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     const now = performance.now();
     if (now - pfeed.checkAt > 1000) { pfeed.checkAt = now; if (!netRunning() || !pfeedWanted()) { pfeedStop(); return; } }
     if (pfeed.busy) { pfeed.drops++; return; }
+    // ภาพ Program ที่อ่านกลับแล้ว (ใช้ร่วมกับเอาต์พุตเสริม) — ไม่มีการ์ดจอในหน้าเว็บ → แปลงเองแบบเดิม
+    if (gpuOut.canProgram()) {
+      let f = null;
+      try { f = gpuOut.program(W & ~1, H); } catch (e) { f = null; }
+      if (!f) return;
+      pfeed.busy = true; f.refs++;
+      desktop.programFrame(f.data, f.w, f.h).then(() => { pfeed.sent++; }, () => {}).finally(() => { pfeed.busy = false; f.refs--; });
+      return;
+    }
     const gl = pfeedGl();
     if (!gl) return;
     const w = W & ~1, h = H, ow = w >> 1;
@@ -9510,7 +9592,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
   extout = window.WebMix.createExtOut({
     desktop, esc, settings, pgmCanvas, state, audio, byId, toast,
     size: () => ({ W, H }), fps: () => settings.fps, inputs: () => inputs,
-    drawSource, drawOverlayChannels, drawOverlays, drawProgramBase, drawGraphic,
+    drawSource, drawOverlayChannels, drawOverlays, drawProgramBase, drawGraphic, gpuOut,
     save: saveSettings, onChange: () => updateExtStat(),
     openWindow: o => openOutputWindow(o)
   });
