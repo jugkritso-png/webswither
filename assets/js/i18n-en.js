@@ -816,6 +816,8 @@
 "ป้ายอยู่ใน Preview แล้ว": "The lower third is in Preview",
 "{}: เล่นไฟล์ “{}” ไม่ได้ — ข้ามไปรายการถัดไป": "{1}: can't play “{2}” — skipping to the next item",
 "{}: เปิดภาพ “{}” ไม่ได้ — ข้ามไปรายการถัดไป": "{1}: can't open image “{2}” — skipping to the next item",
+"เน็ตส่งไม่ทันนานเกินไป — เชื่อมต่อสตรีมใหม่ (ทิ้งภาพที่ค้าง ไม่ให้ดีเลย์สะสม)": "Network too slow for too long — reconnecting the stream (dropping the backlog so delay does not build up)",
+"ข้อมูลค้างส่งเกินกำหนด": "Send backlog over the limit",
 "{}: ไม่พบไฟล์ “{}” ในเครื่องนี้ — ข้ามไป (เพิ่มไฟล์ใหม่ในหน้าแก้ไข Playlist)": "{1}: file “{2}” not found on this device — skipped (add the file again in the playlist editor)",
 "ข้ามไฟล์ “{}” (ไม่ใช่วิดีโอหรือรูป)": "Skipped “{1}” (not a video or picture)",
 "รายการปัจจุบัน": "Current item",

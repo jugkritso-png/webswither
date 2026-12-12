@@ -1544,9 +1544,16 @@
 
   // จอ Preview มองไม่เห็น (มือถือแสดงแค่ Program / หน้าอื่นบังอยู่) และไม่มีใครใช้ภาพ Preview → ข้ามการวาด ลดงานเกือบครึ่ง
   // ยังวาดเมื่อ: แหล่งภาพ “ภาพ Preview” · Multiview เปิดอยู่ · รีโมตต่ออยู่ (ส่งภาพย่อ Preview)
-  let pvwSeen = true, pvwSeenAt = 0;
+  let pvwSeen = true, pvwSeenAt = 0, pvwIO = null;
+  // U9: ให้เบราว์เซอร์แจ้งเมื่อจอ Preview เข้า/ออกจากจอ (ไม่ต้องอ่าน layout กลางลูปวาดภาพ) — ไม่มี IntersectionObserver ค่อยเช็กเองทุก 500 ms
+  if (typeof IntersectionObserver === 'function') {
+    try {
+      pvwIO = new IntersectionObserver(es => { const e = es[es.length - 1]; pvwSeen = e.isIntersecting && e.boundingClientRect.width > 4 && e.boundingClientRect.height > 4; }, { threshold: [0, 0.01] });
+      pvwIO.observe(pvwCanvas);
+    } catch (e) { pvwIO = null; }
+  }
   function previewNeeded(now) {
-    if (now - pvwSeenAt > 500) {
+    if (!pvwIO && now - pvwSeenAt > 500) {
       pvwSeenAt = now;
       const r = pvwCanvas.getBoundingClientRect();
       pvwSeen = pvwCanvas.offsetParent !== null && r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight;
@@ -1611,9 +1618,13 @@
     });
   }
   const stingerOn = () => tr.stinger && stinger.el && stinger.el.readyState >= 2 && !stinger.el.ended;
+  // M10: กรอกลับต้นรอไว้ตั้งแต่จบรอบ — กด AUTO ครั้งถัดไปเฟรมแรกพร้อมทันที (ไม่ต้องรอ seek)
   function stopStinger() {
     tr.stinger = false;
-    if (stinger.el) stinger.el.pause();
+    const v = stinger.el;
+    if (!v) return;
+    v.pause();
+    if (v.currentTime !== 0) try { v.currentTime = 0; } catch (e) { /* ยังไม่มี metadata */ }
   }
   async function openStingerDialog() {
     let picked = null;
@@ -1671,7 +1682,7 @@
       tr.stinger = true;
       tr.stVt = -1;
       tr.from = 0;
-      stinger.el.currentTime = 0;
+      if (stinger.el.currentTime !== 0) stinger.el.currentTime = 0;
       stinger.el.play().catch(() => {});
     } else tr.from = tr.progress;
     goingOn(state.previewId);
@@ -8314,8 +8325,20 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     ws.onopen = () => {
       ws.send(JSON.stringify({ type: 'start', destinations: streamer.queue.map(destPayload) }));
       streamer.queue = [];
+      // S9: เน็ตขาด/ช้ามากแต่ socket ยังไม่ปิด → ข้อมูลค้างส่งโตไม่จำกัด (ดีเลย์ + หน่วยความจำ)
+      // ข้อมูลเป็นไฟล์ต่อเนื่อง ทิ้งกลางทางไม่ได้ → ค้างเกิน ~15 วินาที (≥ 8 MB) ให้เชื่อมต่อใหม่ เริ่มสตรีมสะอาดที่เฟรมหลัก
+      const upCap = Math.max(8e6, (streamKbps() + 160) * 1000 / 8 * 15);
       r.ondataavailable = e => {
-        if (e.data.size && ws.readyState === WebSocket.OPEN) { ws.send(e.data); streamer.sent += e.data.size; }
+        if (!e.data.size || ws.readyState !== WebSocket.OPEN) return;
+        if (ws.bufferedAmount > upCap && streamer.ws === ws) {
+          streamer.upDrops = (streamer.upDrops || 0) + 1;
+          streamer.abrSwitch = true;
+          toast('เน็ตส่งไม่ทันนานเกินไป — เชื่อมต่อสตรีมใหม่ (ทิ้งภาพที่ค้าง ไม่ให้ดีเลย์สะสม)', 'warn', 6000);
+          handleDisconnect(ws, 4005, 'ข้อมูลค้างส่งเกินกำหนด');
+          try { ws.close(); } catch (err) {}
+          return;
+        }
+        ws.send(e.data); streamer.sent += e.data.size;
       };
       r.start(200); // ส่งถี่ ๆ ปลายทาง NDI/OMT ได้ภาพสม่ำเสมอ ไม่มาเป็นก้อนทุก 1 วินาที
       streamer.lastMsgAt = Date.now();
@@ -11690,7 +11713,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop };
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop };
   }
 
   boot();

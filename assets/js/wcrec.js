@@ -344,7 +344,10 @@
       proc.connect(sink);
       sink.connect(actx.destination);
       const srcRate = actx.sampleRate, dstRate = ainfo.sampleRate;
-      let rsPos = 0, rsPrev = [0, 0];
+      let rsPos = 0, rsPrev0 = 0, rsPrev1 = 0;
+      // S10: ใช้บัฟเฟอร์ซ้ำทุกรอบ (เดิมจองใหม่ 3 ก้อน ~10 ครั้ง/วินาที) — AudioData คัดลอกข้อมูลตอนสร้างอยู่แล้ว จึงใช้ซ้ำได้ปลอดภัย
+      let bufL = null, bufR = null, bufP = null;
+      const need = m => { if (!bufP || bufP.length < m * 2) { const c = Math.max(m, 4096) + 64; bufL = new Float32Array(c); bufR = new Float32Array(c); bufP = new Float32Array(c * 2); } };
       proc.onaudioprocess = e => {
         if (rec.state !== 'recording') return;
         const ib = e.inputBuffer, n = ib.length;
@@ -355,20 +358,22 @@
           // แปลงอัตราสุ่มแบบเชิงเส้น (เช่น 44.1 → 48 kHz)
           const step = srcRate / dstRate;
           m = Math.floor((n - rsPos) / step);
-          L = new Float32Array(m); R = new Float32Array(m);
+          need(m);
+          L = bufL; R = bufR;
           for (let i = 0; i < m; i++) {
             const x = rsPos + i * step, k = Math.floor(x), f = x - k;
-            const l0 = k - 1 < 0 ? rsPrev[0] : l[k - 1], r0 = k - 1 < 0 ? rsPrev[1] : r[k - 1];
+            const l0 = k - 1 < 0 ? rsPrev0 : l[k - 1], r0 = k - 1 < 0 ? rsPrev1 : r[k - 1];
             L[i] = l0 + (l[Math.min(k, n - 1)] - l0) * f;
             R[i] = r0 + (r[Math.min(k, n - 1)] - r0) * f;
           }
           rsPos = rsPos + m * step - n;
-          rsPrev = [l[n - 1], r[n - 1]];
+          rsPrev0 = l[n - 1]; rsPrev1 = r[n - 1];
         }
         if (!m) return;
-        const planar = new Float32Array(m * 2);
-        planar.set(L.subarray ? L.subarray(0, m) : L, 0);
-        planar.set(R.subarray ? R.subarray(0, m) : R, m);
+        need(m);
+        const planar = m * 2 === bufP.length ? bufP : bufP.subarray(0, m * 2);
+        planar.set(L.subarray(0, m), 0);
+        planar.set(R.subarray(0, m), m);
         const ad = new AudioData({ format: 'f32-planar', sampleRate: dstRate, numberOfFrames: m, numberOfChannels: 2,
           timestamp: Math.round(aStart + aFrames / dstRate * 1e6), data: planar });
         aFrames += m;
