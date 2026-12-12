@@ -27,16 +27,16 @@ pub mod netvideo;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, Command};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
@@ -54,6 +54,104 @@ const EBML_MAGIC: [u8; 4] = [0x1A, 0x45, 0xDF, 0xA3];
 const WEBM_CLUSTER: [u8; 4] = [0x1F, 0x43, 0xB6, 0x75];
 /// ส่วนหัว WebM ยาวเกินนี้ = ไม่ใช่สตรีมแบบที่รู้จัก ไม่เก็บไว้
 const HEAD_MAX: usize = 1 << 20;
+/// Input the encoder may lag behind before the WebSocket reader stops reading (backpressure),
+/// in seconds of the incoming stream at the configured bitrate.
+const INPUT_BACKLOG_SECS: usize = 3;
+/// Cap used when the input bitrate is unknown (kbps = 0).
+const INPUT_BACKLOG_FALLBACK: usize = 24 << 20;
+/// Lower bound so a few large MediaRecorder chunks still fit at very low bitrates.
+const INPUT_BACKLOG_MIN: usize = 512 << 10;
+/// Longest a single backpressure wait may block the WebSocket reader. If ffmpeg is wedged
+/// (alive but not reading stdin) the reader still makes slow progress, so control messages
+/// such as "stop" and the socket close are not starved forever.
+const INPUT_STALL: Duration = Duration::from_secs(5);
+
+/// Bytes of the incoming stream (browser audio ~160 kbps on top of the video bitrate)
+/// allowed to queue in front of the encoder.
+fn input_backlog_cap(kbps: u32) -> usize {
+    if kbps == 0 {
+        return INPUT_BACKLOG_FALLBACK;
+    }
+    ((kbps as usize + 160) * 1000 / 8 * INPUT_BACKLOG_SECS).max(INPUT_BACKLOG_MIN)
+}
+
+/// Bytes queued for the encoder's stdin but not yet written to it.
+/// Raw input is a container stream (WebM / MPEG-TS) so bytes are never dropped:
+/// when over the cap the WebSocket reader waits instead (TCP backpressure to the browser).
+#[derive(Default)]
+struct InputBacklog {
+    bytes: AtomicUsize,
+    closed: AtomicBool,
+    room: Notify,
+}
+
+impl InputBacklog {
+    fn queued(&self) -> usize {
+        self.bytes.load(Ordering::Relaxed)
+    }
+    fn add(&self, n: usize) {
+        self.bytes.fetch_add(n, Ordering::Relaxed);
+    }
+    fn take(&self, n: usize) {
+        let _ = self
+            .bytes
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |b| {
+                Some(b.saturating_sub(n))
+            });
+        self.room.notify_waiters();
+    }
+    /// The encoder went away (restart / close / stdin broken): nobody will drain, stop waiting.
+    fn close(&self) {
+        self.closed.store(true, Ordering::Relaxed);
+        self.room.notify_waiters();
+    }
+    /// Wait until the backlog is at or below `cap`, the encoder is gone, or `stall` passes.
+    /// Returns false when it gave up because of `stall`.
+    async fn wait_room(&self, cap: usize, stall: Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + stall;
+        loop {
+            let notified = self.room.notified();
+            tokio::pin!(notified);
+            // register before checking so a take() between the check and the await is not missed
+            notified.as_mut().enable();
+            if self.closed.load(Ordering::Relaxed) || self.queued() <= cap {
+                return true;
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return false;
+            }
+        }
+    }
+}
+
+/// Encoder writer task: feed queued chunks to ffmpeg's stdin, releasing backlog as each is written.
+async fn feed_encoder<W: AsyncWrite + Unpin>(
+    mut rx: mpsc::UnboundedReceiver<Vec<u8>>,
+    backlog: Arc<InputBacklog>,
+    mut stdin: W,
+) {
+    while let Some(chunk) = rx.recv().await {
+        let ok = stdin.write_all(&chunk).await.is_ok();
+        backlog.take(chunk.len());
+        if !ok {
+            break;
+        }
+    }
+    backlog.close();
+}
+
+/// Sender side of the encoder input, owned by `State`. Dropping it (restart, close)
+/// closes stdin once drained and releases any reader waiting on backpressure.
+struct EncoderInput {
+    tx: mpsc::UnboundedSender<Vec<u8>>,
+    backlog: Arc<InputBacklog>,
+}
+
+impl Drop for EncoderInput {
+    fn drop(&mut self) {
+        self.backlog.close();
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -557,7 +655,10 @@ async fn handle_conn(
 
     while let Some(msg) = source.next().await {
         match msg {
-            Ok(Message::Binary(data)) => session.write_input(data.to_vec()),
+            Ok(Message::Binary(data)) => {
+                session.write_input(data.to_vec());
+                session.wait_input_room().await;
+            }
             Ok(Message::Text(text)) => {
                 let Ok(v) = serde_json::from_str::<Value>(&text) else {
                     continue;
@@ -862,7 +963,7 @@ struct Dest {
 
 struct State {
     dests: Vec<Dest>,
-    encoder_tx: Option<mpsc::UnboundedSender<Vec<u8>>>,
+    encoder_tx: Option<EncoderInput>,
     encoder_started: bool,
     encoder_stats: Option<(f64, f64)>,
     /// ตัวเข้ารหัสภาพแนวตั้ง (แบบ, ช่องส่ง MPEG-TS ของ Program เข้าไป)
@@ -907,6 +1008,8 @@ struct Session {
     /// ไบต์ที่รับจากไคลเอนต์ในช่วงล่าสุด → kbps (ทดสอบอัปโหลดก่อนไลฟ์)
     rx_bytes: Arc<AtomicU64>,
     rx_kbps: Arc<AtomicU64>,
+    /// Backpressure threshold for the encoder input, bytes (see `input_backlog_cap`).
+    input_cap: usize,
 }
 
 impl Session {
@@ -959,6 +1062,7 @@ impl Session {
             last_tick: Arc::new(Mutex::new(Instant::now())),
             rx_bytes: Arc::new(AtomicU64::new(0)),
             rx_kbps: Arc::new(AtomicU64::new(0)),
+            input_cap: input_backlog_cap(kbps),
         }
     }
 
@@ -981,8 +1085,15 @@ impl Session {
         let encoder = st
             .encoder_stats
             .map(|(speed, fps)| json!({ "speed": speed, "fps": fps }));
+        let backlog = st.encoder_tx.as_ref().map_or(0, |e| e.backlog.queued()) as u64;
         drop(st);
-        self.send(json!({ "type": "status", "destinations": dests, "encoder": encoder, "rx": self.rx_kbps.load(Ordering::Relaxed) }));
+        // input_backlog = input waiting for the encoder, ms of stream (same unit as destination lag)
+        self.send(json!({
+            "type": "status", "destinations": dests, "encoder": encoder,
+            "rx": self.rx_kbps.load(Ordering::Relaxed),
+            "input_backlog": backlog * 8 / (self.kbps as u64 + 160),
+            "input_backlog_bytes": backlog,
+        }));
     }
 
     fn tick_kbps(&self) {
@@ -1005,7 +1116,13 @@ impl Session {
     fn write_input(&self, data: Vec<u8>) {
         self.rx_bytes
             .fetch_add(data.len() as u64, Ordering::Relaxed);
-        let tx = self.st.lock().unwrap().encoder_tx.clone();
+        let tx = self
+            .st
+            .lock()
+            .unwrap()
+            .encoder_tx
+            .as_ref()
+            .map(|e| (e.tx.clone(), e.backlog.clone()));
         let mut data = data;
         {
             let mut h = self.input_head.lock().unwrap();
@@ -1038,8 +1155,38 @@ impl Session {
                 h.resync = false;
             }
         }
-        if let Some(tx) = tx {
-            let _ = tx.send(data);
+        if let Some((tx, backlog)) = tx {
+            let n = data.len();
+            backlog.add(n);
+            if tx.send(data).is_err() {
+                backlog.take(n);
+            }
+        }
+    }
+
+    /// Backpressure: wait while the encoder's input backlog is over the cap.
+    /// Called by the WebSocket reader after each binary frame, so a slow ffmpeg slows reading
+    /// (and, via TCP, the browser's upload) instead of piling input up in RAM.
+    async fn wait_input_room(&self) {
+        let Some(backlog) = self
+            .st
+            .lock()
+            .unwrap()
+            .encoder_tx
+            .as_ref()
+            .map(|e| e.backlog.clone())
+        else {
+            return;
+        };
+        if backlog.queued() <= self.input_cap {
+            return;
+        }
+        if !backlog.wait_room(self.input_cap, INPUT_STALL).await {
+            eprintln!(
+                "{} encoder input stalled ({} KiB queued)",
+                self.tag,
+                backlog.queued() >> 10
+            );
         }
     }
 
@@ -1193,19 +1340,17 @@ impl Session {
                 return;
             }
         };
-        let mut stdin = child.stdin.take().unwrap();
+        let stdin = child.stdin.take().unwrap();
         let mut stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
-        let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
-        self.st.lock().unwrap().encoder_tx = Some(tx);
-        tokio::spawn(async move {
-            while let Some(chunk) = rx.recv().await {
-                if stdin.write_all(&chunk).await.is_err() {
-                    break;
-                }
-            }
-            // ปิด stdin → ffmpeg เขียนส่วนท้ายแล้วจบเอง
+        let (tx, rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let backlog = Arc::new(InputBacklog::default());
+        self.st.lock().unwrap().encoder_tx = Some(EncoderInput {
+            tx,
+            backlog: backlog.clone(),
         });
+        // ปิด stdin (เมื่อ encoder_tx ถูกทิ้ง) → ffmpeg เขียนส่วนท้ายแล้วจบเอง
+        tokio::spawn(feed_encoder(rx, backlog, stdin));
         // อ่านความเร็วการเข้ารหัสจากบรรทัดสถานะของ ffmpeg (speed=1.0x คือทันเวลาจริง)
         {
             let s = self.clone();
@@ -2231,6 +2376,78 @@ pub fn hw_decoder(ffmpeg: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_backlog_cap_is_three_seconds_of_input() {
+        assert_eq!(input_backlog_cap(4500), (4500 + 160) * 1000 / 8 * 3);
+        assert_eq!(input_backlog_cap(0), INPUT_BACKLOG_FALLBACK);
+        assert_eq!(input_backlog_cap(1), INPUT_BACKLOG_MIN);
+    }
+
+    #[tokio::test]
+    async fn input_backpressure_bounds_backlog_with_slow_encoder() {
+        // ffmpeg stand-in that reads 4 KiB every 2 ms (~2 MB/s) through a tiny pipe
+        let (stdin, mut ffmpeg) = tokio::io::duplex(1024);
+        let (tx, rx) = mpsc::unbounded_channel::<Vec<u8>>();
+        let backlog = Arc::new(InputBacklog::default());
+        let writer = tokio::spawn(feed_encoder(rx, backlog.clone(), stdin));
+        let reader = tokio::spawn(async move {
+            let mut buf = vec![0u8; 4096];
+            let mut total = 0usize;
+            loop {
+                match ffmpeg.read(&mut buf).await {
+                    Ok(0) | Err(_) => return total,
+                    Ok(n) => total += n,
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        });
+        // the browser pushes much faster than that: 400 × 16 KiB frames as fast as possible
+        let (cap, chunk, frames) = (64 * 1024, 16 * 1024, 400);
+        let mut peak = 0;
+        let mut waited = false;
+        for _ in 0..frames {
+            backlog.add(chunk);
+            tx.send(vec![7u8; chunk]).unwrap();
+            peak = peak.max(backlog.queued());
+            if backlog.queued() > cap {
+                waited = true;
+                assert!(backlog.wait_room(cap, Duration::from_secs(10)).await);
+            }
+        }
+        assert!(waited, "backpressure never engaged");
+        // never more than the cap plus the frame that crossed it
+        assert!(peak <= cap + chunk, "peak {peak}");
+        drop(tx);
+        writer.await.unwrap();
+        assert_eq!(backlog.queued(), 0);
+        assert_eq!(
+            reader.await.unwrap(),
+            chunk * frames,
+            "no input bytes dropped"
+        );
+    }
+
+    #[tokio::test]
+    async fn input_backpressure_releases_when_encoder_goes_away() {
+        let backlog = Arc::new(InputBacklog::default());
+        backlog.add(1 << 20);
+        let b = backlog.clone();
+        let w = tokio::spawn(async move { b.wait_room(1024, Duration::from_secs(10)).await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        drop(EncoderInput {
+            tx: mpsc::unbounded_channel().0,
+            backlog: backlog.clone(),
+        });
+        assert!(
+            w.await.unwrap(),
+            "waiter released by encoder drop, not by the stall timeout"
+        );
+        // a wedged encoder only stalls the reader for the stall timeout
+        let stuck = InputBacklog::default();
+        stuck.add(1 << 20);
+        assert!(!stuck.wait_room(1024, Duration::from_millis(20)).await);
+    }
 
     #[test]
     fn explains_ffmpeg_errors() {
