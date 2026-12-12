@@ -97,7 +97,9 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await card(title).hover(); await card(title).locator('[data-card=rename]').click();
   await p.waitForSelector('.modal [name=style]'); await p.check('.modal [name=style][value=live]'); await p.click('.modal-foot .btn-primary');
   await p.waitForTimeout(200);
-  ok('title style change shows immediately (LIVE badge top-right)', !near(await pgm(0.93, 0.08), [0, 0, 0], 20) && near(await titlePx(), [0, 0, 0], 10), JSON.stringify(await pgm(0.93, 0.08)));
+  // ป้าย LIVE (แดง) ชิดขวาบน — ตำแหน่ง x ขึ้นกับความกว้างฟอนต์ของข้อความ จึงไล่หาตามแถวบน
+  const liveRow = []; for (let x = 0.03; x <= 0.97; x += 0.02) liveRow.push(await pgm(x, 0.08));
+  ok('title style change shows immediately (LIVE badge top-right)', liveRow.some(c => c[0] > 150 && c[1] < 110 && c[2] < 110) && near(await titlePx(), [0, 0, 0], 10), JSON.stringify(liveRow));
 
   // --- AFV follows overlays
   fc = p.waitForEvent('filechooser'); await p.click('[data-action=add-menu]'); await p.click('.menu button:has-text("ไฟล์วิดีโอ")'); await (await fc).setFiles(S + '/clip.webm');

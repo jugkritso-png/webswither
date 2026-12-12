@@ -88,9 +88,11 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   ok('stinger file and effect remembered after reload', await p.evaluate(() => window.webmix.stinger.ready && window.webmix.settings.transition === 'stinger' && window.webmix.settings.stinger.cutAt === 0.5));
   await p.click('#seg-transition [data-value=stinger]');
   ok('pressing STING again opens its settings', await p.isVisible('[data-st-pick]'));
-  await p.screenshot({ path: S + '/stinger-dialog.png' });
+  // ภาพประกอบเท่านั้น (ไม่ใช่การตรวจ): headless Chromium หลัง reload บางครั้งจับภาพไม่ได้ — ไม่ให้ชุดทดสอบล้ม
+  const shot = name => p.screenshot({ path: S + '/' + name, timeout: 8000 }).catch(() => console.log('  (skip screenshot ' + name + ')'));
+  await shot('stinger-dialog.png');
   await p.click('.modal-foot button:has-text("ยกเลิก")');
-  await p.screenshot({ path: S + '/transitions.png' });
+  await shot('transitions.png');
   ok('no page errors', errs.length === 0, JSON.stringify(errs));
   console.log(results.join('\n'));
   await b.close();
