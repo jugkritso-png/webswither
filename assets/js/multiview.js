@@ -9,7 +9,7 @@
   // สลับภาพจาก Multiview ได้: แตะแหล่งภาพครั้งแรก = Preview (กรอบเขียว) · แตะแหล่งภาพเดิมอีกครั้ง = ขึ้น Program (กรอบแดง)
   // แตะจอ PREVIEW ใหญ่ = ขึ้น Program · คีย์บอร์ด: 1–9 เลือก Preview, Space = Cut, Enter = Auto
   const createMultiview = ctx => (ctx.meterPct && (ctx_meterPct = ctx.meterPct), {
-    canvas: null, ctx: null, win: null, track: null, timer: null, hover: -1, flash: null, inline: null,
+    canvas: null, ctx: null, win: null, track: null, timer: null, hover: -1, flash: null, inline: null, tiles: new Map(), skipped: 0,
     W: 1920, H: 1080,
     ensureCanvas() {
       if (this.canvas) return;
@@ -47,6 +47,8 @@
       this.win = win;
       this.startTimer(() => {
         if (!this.win || this.win.closed) { this.close(); return; }
+        // หน้าต่าง Multiview ถูกย่อ / ซ่อน → ไม่ต้องวาด (วาดต่อทันทีเมื่อกลับมาเห็น)
+        if (this.win.document.hidden) { this.skipped++; return; }
         this.draw();
       });
     },
@@ -111,7 +113,7 @@
       // คีย์ลัดอื่น (1–9, Space, Enter) ใช้ของหน้าหลักอยู่แล้ว — ผูกเฉพาะการแตะ
       this.bindControls(null, this.canvas);
       setTimeout(() => el.querySelector('.mv-hint')?.classList.add('is-hidden'), 5000);
-      this.startTimer(() => this.draw());
+      this.startTimer(() => { if (document.hidden) { this.skipped++; return; } this.draw(); });
     },
     // จับเวลาด้วย Worker: หน้าหลักถูกบัง/อยู่เบื้องหลัง (หน้าต่าง Multiview ทับ หรือเปิดเป็นแท็บใหม่บนแท็บเล็ต)
     // เบราว์เซอร์จะชะลอ setInterval ของหน้าหลักเหลือ ≤ 1 ครั้ง/วินาที — ภาพ Multiview จะไม่อัปเดตหลังแตะสลับ
@@ -131,6 +133,7 @@
       if (this.track) this.track.stop();
       this.track = null;
       this.win = null;
+      this.tiles.clear();
     },
     // ตามดีไซน์: แถบบน 54 · Preview/Program ครึ่งจอ · แหล่งภาพเต็มพื้นที่ที่เหลือ (อย่างน้อย 2 แถว × 4 ช่อง)
     layout(n) {
@@ -145,8 +148,24 @@
       const th = Math.min(gridH / Math.max(2, rows), tw * 9 / 16);
       return { top, mainH, gridTop, cols, tw, th };
     },
+    // ภาพของแหล่งภาพในช่อง: ภาพที่ไม่ขยับ (คีย์จาก ctx.tileKey เดิม) ใช้ภาพที่วาดเก็บไว้ ไม่วาดแหล่งภาพใหม่ทุกรอบ (15 ครั้ง/วินาที)
+    drawTile(g, inp, w, h) {
+      const key = ctx.tileKey ? ctx.tileKey(inp) : '';
+      if (!key) { this.tiles.delete(inp.id); ctx.drawSource(g, inp, w, h); return; }
+      const cw = Math.round(w), chh = Math.round(h), k = `${key}|${cw}x${chh}`;
+      let t = this.tiles.get(inp.id);
+      if (!t) { t = { c: document.createElement('canvas'), k: '', n: 0 }; this.tiles.set(inp.id, t); }
+      if (t.k !== k) {
+        t.c.width = cw; t.c.height = chh;
+        ctx.drawSource(t.c.getContext('2d'), inp, cw, chh);
+        t.k = k; t.n++;
+      }
+      g.drawImage(t.c, 0, 0, w, h);
+    },
     draw() {
       const g = this.ctx, Wm = this.W, Hm = this.H;
+      // ลบภาพเก็บของแหล่งภาพที่ถูกลบไปแล้ว
+      if (this.tiles.size > ctx.inputs.length) { const ids = new Set(ctx.inputs.map(i => i.id)); for (const id of this.tiles.keys()) if (!ids.has(id)) this.tiles.delete(id); }
       const L = this.layout(ctx.inputs.length);
       const C = { pgm: '#E5484D', pvw: '#2EA36B', pgmTag: '#C8323A', pvwTag: '#18794E', idle: '#1A1F28', mute: '#9AA4B2', amber: '#F0B44C' };
       g.fillStyle = '#000'; g.fillRect(0, 0, Wm, Hm);
@@ -199,7 +218,7 @@
         // ภาพเต็มกว้าง 16:9 ตรงกลางช่อง (ช่องเตี้ยกว่า 16:9 → ครอบตัดบน/ล่าง)
         g.save(); g.beginPath(); g.rect(tx, ty, tw, th); g.clip();
         const ih = tw * 9 / 16; g.translate(tx, ty + (th - ih) / 2);
-        ctx.drawSource(g, inp, tw, ih);
+        this.drawTile(g, inp, tw, ih);
         g.restore();
         const isPgm = inp.id === ctx.state.programId, ov = ctx.ovl.findIndex(c => c.on && c.inputId === inp.id), isPvw = inp.id === ctx.state.previewId;
         const color = isPgm || ov >= 0 ? C.pgm : isPvw ? C.pvw : C.idle;

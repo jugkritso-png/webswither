@@ -8870,7 +8870,13 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     get inputs() { return inputs; }, get state() { return state; }, get ovl() { return ovl; }, get streamer() { return streamer; }, get rec() { return rec; },
     get audio() { return audio; }, get H() { return H; }, get fps() { return settings.fps; }, pvwCanvas, pgmCanvas, byId, drawSource, meterPct, formatTag,
     setPreview, cut, auto: autoTransition,
-    onAirText: () => $('#onair-timer').textContent
+    onAirText: () => $('#onair-timer').textContent,
+    // คีย์ของภาพช่องแหล่งภาพที่ไม่ขยับ (ภาพนิ่ง / สีพื้น / แถบสี / วิดีโอที่หยุดอยู่) — คีย์เดิม = ใช้ภาพที่วาดไว้แล้ว · '' = วาดใหม่ทุกรอบ
+    tileKey: inp => {
+      const v = inp.el instanceof HTMLVideoElement && !HEAVY_THUMBS.has(inp.type) && inp.status === 'live' && !bgFrame(inp) && !(inp.type === 'playlist' && inp.showImg) ? inp.el : null;
+      const k = v ? (v.paused ? `v${v.currentTime}|${v.readyState}|${v.videoWidth}` : '') : staticThumbKey(inp);
+      return k && k + '|' + stampJson('cl:' + inp.id, inp.color || '');
+    }
   });
 
   function toggleFullscreen() {

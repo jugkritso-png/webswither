@@ -75,6 +75,11 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.waitForTimeout(300);
   const L2 = await p.evaluate(() => window.webmix.multiview.layout(window.webmix.inputs.length));
   ok('grid adapts to many inputs (23 tiles fit)', L2.gridTop + Math.ceil(23 / L2.cols) * L2.th <= 1080, JSON.stringify({ cols: L2.cols, n: 23 }));
+  // ภาพนิ่ง (Black / แถบสี) ไม่ต้องวาดแหล่งภาพใหม่ทุกรอบ — ใช้ภาพที่เก็บไว้ (วาดใหม่เฉพาะเมื่อขนาดช่อง / ภาพเปลี่ยน)
+  const tileN = () => p.evaluate(() => { const w = window.webmix, m = w.multiview; return w.inputs.filter(i => i.type === 'black' || i.type === 'bars').map(i => m.tiles.get(i.id)?.n ?? -1); });
+  await p.waitForTimeout(500);
+  const t1 = await tileN(); await p.waitForTimeout(1200); const t2 = await tileN();
+  ok('static tiles are cached, not redrawn every refresh', t1.length > 5 && t1.every(n => n >= 1) && JSON.stringify(t1) === JSON.stringify(t2), JSON.stringify([t1, t2]));
   // ปิดหน้าต่าง → หยุดวาด
   await win.close(); await p.waitForTimeout(500);
   ok('closing the window stops multiview rendering', await p.evaluate(() => window.webmix.multiview.timer === null && window.webmix.multiview.track === null));
