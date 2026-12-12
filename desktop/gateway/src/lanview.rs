@@ -1,14 +1,15 @@
 //! LiveLan: ดู Program ในเบราว์เซอร์จากเครื่องอื่นในวง LAN เดียวกัน (มือถือ / แท็บเล็ต / คอม)
 //!
 //! ปลายทาง `lan://<key>?name=<ชื่อ>` = ffmpeg ตัดสตรีม H.264/AAC ที่เข้ารหัสแล้วเป็น HLS (ไม่เข้ารหัสซ้ำ)
-//! ลงโฟลเดอร์ชั่วคราว แล้วเซิร์ฟเวอร์ HTTP ในเครื่องนี้ (ทุกการ์ดเครือข่าย พอร์ต 8090–8099) ส่งให้เบราว์เซอร์:
+//! เก็บไว้ในหน่วยความจำ (ไม่เขียนดิสก์ — ไม่บล็อกงานส่งต่อสตรีม) แล้วเซิร์ฟเวอร์ HTTP ในเครื่องนี้ (ทุกการ์ดเครือข่าย พอร์ต 8090–8099) ส่งให้เบราว์เซอร์:
 //! `http://<ip-ในวง-LAN>:<พอร์ต>/v/<key>/` — Safari / iPhone เล่น HLS เอง · เบราว์เซอร์อื่นใช้ hls.js ที่ฝังมากับแอป
 //! key สุ่มจากแอป: คนในวงเดียวกันที่ไม่มีลิงก์ดูไม่ได้
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use bytes::{Bytes, BytesMut};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -19,8 +20,63 @@ const PORT_LAST: u16 = 8099;
 
 struct Server {
     port: u16,
-    /// key → (โฟลเดอร์ HLS, ชื่อที่แสดง, เลขการลงทะเบียน)
-    streams: HashMap<String, (PathBuf, String, u64)>,
+    /// key → (HLS ในหน่วยความจำ, ชื่อที่แสดง, เลขการลงทะเบียน)
+    streams: HashMap<String, (HlsStore, String, u64)>,
+}
+
+/// Segments kept for viewers: the playlist (`LIST_SIZE`) + 3 that just left it, so a slow
+/// device that loaded an older playlist can still fetch them (same as the old on-disk files).
+const KEEP_SEGS: usize = LIST_SIZE + 3;
+/// Byte cap for those extra (no longer listed) segments. Listed segments are never evicted,
+/// otherwise a player holding the current playlist would get 404s.
+const KEEP_BYTES: usize = 64 << 20;
+
+/// One LiveLan round's HLS output, kept in memory and served straight from there.
+/// `Bytes` = the HTTP server answers with a refcounted clone, never a copy, and never touches disk.
+#[derive(Default)]
+pub struct Hls {
+    playlist: Option<Bytes>,
+    /// (sequence number, segment) — oldest first
+    segs: VecDeque<(u64, Bytes)>,
+    bytes: usize,
+}
+
+pub type HlsStore = Arc<Mutex<Hls>>;
+
+impl Hls {
+    /// Add a finished segment and the playlist that now lists it. `first_listed` = the oldest
+    /// sequence number in that playlist.
+    fn publish(&mut self, seq: u64, seg: Bytes, playlist: Bytes, first_listed: u64) {
+        self.bytes += seg.len();
+        self.segs.push_back((seq, seg));
+        self.playlist = Some(playlist);
+        while let Some(&(old, ref data)) = self.segs.front() {
+            let over_count = self.segs.len() > KEEP_SEGS;
+            let over_bytes = self.bytes > KEEP_BYTES && old < first_listed;
+            if !over_count && !over_bytes {
+                break;
+            }
+            self.bytes -= data.len();
+            self.segs.pop_front();
+        }
+    }
+
+    /// The file `f` (already checked by `is_media_name`) if it is still kept.
+    fn get(&self, f: &str) -> Option<Bytes> {
+        if f == "index.m3u8" {
+            return self.playlist.clone();
+        }
+        let digits = f.strip_prefix("seg")?.strip_suffix(".ts")?;
+        let n: u64 = digits.parse().ok()?;
+        // only the exact names the playlist uses ("seg000012.ts", not "seg12.ts")
+        if format!("{n:06}") != digits {
+            return None;
+        }
+        self.segs
+            .iter()
+            .find(|(s, _)| *s == n)
+            .map(|(_, d)| d.clone())
+    }
 }
 
 fn server() -> &'static Mutex<Option<Server>> {
@@ -82,29 +138,28 @@ pub fn lan_ip() -> IpAddr {
         .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
 }
 
-/// การลงทะเบียนหนึ่งครั้ง: โฟลเดอร์ของตัวเอง (ไม่ใช้ร่วมกับรอบอื่น) · ใช้ตอนยกเลิกให้ลบเฉพาะของตัวเอง
+/// การลงทะเบียนหนึ่งครั้ง: ที่เก็บ HLS ของตัวเอง (ไม่ใช้ร่วมกับรอบอื่น) · ใช้ตอนยกเลิกให้เลิกส่งเฉพาะของตัวเอง
 pub struct Reg {
     pub key: String,
-    pub dir: PathBuf,
+    pub store: HlsStore,
     pub url: String,
     token: u64,
 }
 
 /// เปิดเซิร์ฟเวอร์ (ครั้งแรก) แล้วลงทะเบียนสตรีม
-/// แต่ละรอบใช้โฟลเดอร์ใหม่ — รอบเก่าที่ปิดช้า (เชื่อมต่อใหม่ / เริ่มใหม่เร็ว ๆ) จะไม่ลบไฟล์ของรอบใหม่
+/// แต่ละรอบใช้ที่เก็บใหม่ — รอบเก่าที่ปิดช้า (เชื่อมต่อใหม่ / เริ่มใหม่เร็ว ๆ) จะไม่ลบของรอบใหม่
 pub fn register(key: &str, name: &str) -> Result<Reg, String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let port = ensure_server()?;
     let token = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("webmix-lan-{key}-{}-{token}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("สร้างโฟลเดอร์ชั่วคราวไม่ได้: {e}"))?;
+    let store = HlsStore::default();
     if let Some(s) = server().lock().unwrap().as_mut() {
         s.streams
-            .insert(key.to_string(), (dir.clone(), name.to_string(), token));
+            .insert(key.to_string(), (store.clone(), name.to_string(), token));
     }
     Ok(Reg {
         key: key.to_string(),
-        dir,
+        store,
         url: viewer_url(lan_ip(), port, key),
         token,
     })
@@ -117,7 +172,7 @@ pub fn viewer_url(ip: IpAddr, port: u16, key: &str) -> String {
     }
 }
 
-/// หยุดสตรีม: ลบโฟลเดอร์ของรอบนี้ · เลิกส่งไฟล์ถ้ายังไม่มีรอบใหม่มาแทน
+/// หยุดสตรีม: เลิกส่งไฟล์ถ้ายังไม่มีรอบใหม่มาแทน (หน่วยความจำของรอบนี้คืนเมื่อไม่มีใครถือ)
 /// (เบราว์เซอร์ที่เปิดอยู่จะขึ้น "รอสัญญาณ" และต่อเองเมื่อเริ่มใหม่)
 pub fn unregister(reg: &Reg) {
     if let Some(s) = server().lock().unwrap().as_mut() {
@@ -125,7 +180,6 @@ pub fn unregister(reg: &Reg) {
             s.streams.remove(&reg.key);
         }
     }
-    let _ = std::fs::remove_dir_all(&reg.dir);
 }
 
 /// พอร์ตของเซิร์ฟเวอร์ที่เปิดอยู่ (None = ยังไม่เปิด)
@@ -155,14 +209,16 @@ fn ensure_server() -> Result<u16, String> {
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let listener = TcpListener::from_std(listener).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    // โฟลเดอร์ที่ค้างจากครั้งก่อน (แอปปิดกะทันหัน)
-    if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
-        for e in rd.flatten() {
-            if e.file_name().to_string_lossy().starts_with("webmix-lan-") {
-                let _ = std::fs::remove_dir_all(e.path());
+    // โฟลเดอร์ที่ค้างจากรุ่นก่อน (ที่เคยเขียน HLS ลงดิสก์ แล้วแอปปิดกะทันหัน) — ทำในเธรดแยก ไม่บล็อกงาน async
+    tokio::task::spawn_blocking(|| {
+        if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().starts_with("webmix-lan-") {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
             }
         }
-    }
+    });
     *s = Some(Server {
         port,
         streams: HashMap::new(),
@@ -205,17 +261,23 @@ async fn serve(mut stream: TcpStream) -> std::io::Result<()> {
     if method != "GET" && !head_only {
         return respond(&mut stream, 405, "text/plain", b"method not allowed", false).await;
     }
-    let (status, ctype, body): (u16, &str, Vec<u8>) = route(path);
+    let (status, ctype, body): (u16, &str, Bytes) = route(path);
     respond(&mut stream, status, ctype, &body, head_only).await
 }
 
-fn route(path: &str) -> (u16, &'static str, Vec<u8>) {
-    let not_found = || (404, "text/plain; charset=utf-8", b"not found".to_vec());
+fn route(path: &str) -> (u16, &'static str, Bytes) {
+    let not_found = || {
+        (
+            404,
+            "text/plain; charset=utf-8",
+            Bytes::from_static(b"not found"),
+        )
+    };
     if path == "/" {
         return (
             200,
             "text/html; charset=utf-8",
-            INDEX_HTML.as_bytes().to_vec(),
+            Bytes::from_static(INDEX_HTML.as_bytes()),
         );
     }
     let Some(rest) = path.strip_prefix("/v/") else {
@@ -236,23 +298,26 @@ fn route(path: &str) -> (u16, &'static str, Vec<u8>) {
             (
                 200,
                 "text/html; charset=utf-8",
-                VIEWER_HTML
-                    .replace("{{TITLE}}", &html_escape(&title))
-                    .into_bytes(),
+                Bytes::from(VIEWER_HTML.replace("{{TITLE}}", &html_escape(&title))),
             )
         }
-        "hls.js" => (200, "text/javascript; charset=utf-8", HLS_JS.to_vec()),
+        "hls.js" => (
+            200,
+            "text/javascript; charset=utf-8",
+            Bytes::from_static(HLS_JS),
+        ),
         f if is_media_name(f) => {
-            let dir = server()
+            let store = server()
                 .lock()
                 .unwrap()
                 .as_ref()
-                .and_then(|s| s.streams.get(key).map(|(d, _, _)| d.clone()));
-            let Some(dir) = dir else {
+                .and_then(|s| s.streams.get(key).map(|(h, _, _)| h.clone()));
+            let Some(store) = store else {
                 return not_found();
             };
-            match std::fs::read(dir.join(f)) {
-                Ok(b) => (
+            let file = store.lock().unwrap().get(f);
+            match file {
+                Some(b) => (
                     200,
                     if f.ends_with(".m3u8") {
                         "application/vnd.apple.mpegurl"
@@ -261,7 +326,7 @@ fn route(path: &str) -> (u16, &'static str, Vec<u8>) {
                     },
                     b,
                 ),
-                Err(_) => not_found(),
+                None => not_found(),
             }
         }
         _ => not_found(),
@@ -367,8 +432,10 @@ html,body{margin:0;height:100%;background:#000;color:#e8eaf0;font:15px system-ui
 
 /// ตัด MPEG-TS (H.264 + AAC ที่เข้ารหัสแล้ว) เป็นไฟล์ HLS เอง — ไม่ต้องใช้ ffmpeg (ffmpeg ที่ฝังมากับแอปไม่มีตัวทำ HLS)
 /// ตัดที่คีย์เฟรม (random access indicator ของแพ็กเก็ตภาพ) ช่วงละ ≥ 1.8 วินาที · ทุกไฟล์ขึ้นต้นด้วย PAT + PMT ล่าสุด
+/// ไฟล์ที่ตัดเสร็จเก็บใน `HlsStore` (หน่วยความจำ) — ไม่มี I/O ดิสก์บนเส้นทางส่งต่อสตรีม
 pub struct Segmenter {
-    dir: PathBuf,
+    store: HlsStore,
+    /// A partial packet (or unsynced bytes) left over from the previous chunk.
     rest: Vec<u8>,
     psi: TsPsi,
     cur: Vec<u8>,
@@ -376,7 +443,7 @@ pub struct Segmenter {
     last_pts: Option<u64>,
     seq: u64,
     /// (ลำดับ, ความยาววินาที) ของไฟล์ในเพลย์ลิสต์
-    list: std::collections::VecDeque<(u64, f64)>,
+    list: VecDeque<(u64, f64)>,
 }
 
 pub(crate) const TS: usize = 188;
@@ -389,9 +456,9 @@ fn pts_diff(a: u64, b: u64) -> u64 {
 }
 
 impl Segmenter {
-    pub fn new(dir: PathBuf) -> Self {
+    pub fn new(store: HlsStore) -> Self {
         Self {
-            dir,
+            store,
             rest: Vec::new(),
             psi: TsPsi::default(),
             cur: Vec::new(),
@@ -407,26 +474,40 @@ impl Segmenter {
         self.seq
     }
 
-    pub fn feed(&mut self, data: &[u8]) -> std::io::Result<()> {
-        self.rest.extend_from_slice(data);
+    /// Feed the next chunk. Packets are read in place from `data`; only a trailing partial packet
+    /// is copied (and the gateway's chunks are whole packets, so normally nothing is).
+    pub fn feed(&mut self, data: &[u8]) {
+        if self.rest.is_empty() {
+            let used = self.scan(data);
+            self.rest.extend_from_slice(&data[used..]);
+        } else {
+            let mut buf = std::mem::take(&mut self.rest);
+            buf.extend_from_slice(data);
+            let used = self.scan(&buf);
+            buf.drain(..used);
+            self.rest = buf;
+        }
+    }
+
+    /// Process every whole packet in `buf` (resyncing on 0x47); returns the bytes consumed.
+    fn scan(&mut self, buf: &[u8]) -> usize {
         let mut i = 0;
-        while self.rest.len() >= i + TS {
-            if self.rest[i] != 0x47 {
+        while buf.len() >= i + TS {
+            if buf[i] != 0x47 {
                 i += 1;
                 continue;
             }
-            let pkt: [u8; TS] = self.rest[i..i + TS].try_into().unwrap();
+            let pkt: &[u8; TS] = buf[i..i + TS].try_into().unwrap();
             i += TS;
-            self.packet(&pkt)?;
+            self.packet(pkt);
         }
-        self.rest.drain(..i);
-        Ok(())
+        i
     }
 
-    fn packet(&mut self, p: &[u8; TS]) -> std::io::Result<()> {
+    fn packet(&mut self, p: &[u8; TS]) {
         let k = self.psi.inspect(p);
         if k.table {
-            return Ok(());
+            return;
         }
         let pid = k.pid;
         if k.video_start {
@@ -445,7 +526,7 @@ impl Segmenter {
             };
             if let (true, Some(now)) = (due, pts) {
                 if let Some(a) = self.cur_pts {
-                    self.finish(pts_diff(a, now) as f64 / 90_000.0)?;
+                    self.finish(pts_diff(a, now) as f64 / 90_000.0);
                 }
                 self.cur.clear();
                 if let Some((pat, pmt)) = self.psi.tables() {
@@ -459,38 +540,30 @@ impl Segmenter {
         if self.cur_pts.is_some() && pid != 0 && Some(pid) != self.psi.pmt_pid {
             self.cur.extend_from_slice(p);
         }
-        Ok(())
     }
 
-    fn finish(&mut self, dur: f64) -> std::io::Result<()> {
-        let name = format!("seg{:06}.ts", self.seq);
-        // โฟลเดอร์ถูกลบไป (โปรแกรมล้างไฟล์ชั่วคราว ฯลฯ) → สร้างใหม่แล้วเขียนต่อ
-        if !self.dir.is_dir() {
-            std::fs::create_dir_all(&self.dir)?;
-        }
-        let tmp = self.dir.join(format!("{name}.tmp"));
-        std::fs::write(&tmp, &self.cur)?;
-        std::fs::rename(&tmp, self.dir.join(&name))?;
-        self.list.push_back((self.seq, dur));
+    fn finish(&mut self, dur: f64) {
+        // hand the segment buffer over without copying; size the next one like this one
+        let next = Vec::with_capacity(self.cur.len() + self.cur.len() / 8);
+        let data = Bytes::from(std::mem::replace(&mut self.cur, next));
+        let seq = self.seq;
+        self.list.push_back((seq, dur));
         self.seq += 1;
         while self.list.len() > LIST_SIZE {
-            let (old, _) = self.list.pop_front().unwrap();
-            // เก็บไฟล์ที่เพิ่งหลุดจากเพลย์ลิสต์ไว้อีก 3 ช่วง ให้เครื่องที่โหลดช้ายังดึงทัน
-            if old >= 3 {
-                let _ = std::fs::remove_file(self.dir.join(format!("seg{:06}.ts", old - 3)));
-            }
+            self.list.pop_front();
         }
+        let first = self.list.front().map(|x| x.0).unwrap_or(0);
         let target = self.list.iter().map(|x| x.1).fold(2.0f64, f64::max).ceil() as u64;
         let mut m = format!(
-            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:{}\n#EXT-X-INDEPENDENT-SEGMENTS\n",
-            self.list.front().map(|x| x.0).unwrap_or(0)
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:{first}\n#EXT-X-INDEPENDENT-SEGMENTS\n"
         );
         for (n, d) in &self.list {
             m.push_str(&format!("#EXTINF:{d:.3},\nseg{n:06}.ts\n"));
         }
-        let tmp = self.dir.join("index.m3u8.tmp");
-        std::fs::write(&tmp, m)?;
-        std::fs::rename(&tmp, self.dir.join("index.m3u8"))
+        self.store
+            .lock()
+            .unwrap()
+            .publish(seq, data, Bytes::from(m), first);
     }
 }
 
@@ -604,8 +677,23 @@ pub(crate) struct Cut {
 }
 
 pub(crate) struct TsChunk {
-    pub data: Vec<u8>,
+    /// A refcounted slice of the read buffer: cloning it for every output costs no copy.
+    pub data: Bytes,
     pub cut: Cut,
+}
+
+/// Size of one read buffer for `TsChunker::read_buf`.
+pub(crate) const READ_BUF: usize = TS * 700;
+/// Allocate a fresh read buffer once less than this is left in the current one.
+const READ_MIN: usize = TS * 16;
+
+/// A chunk being assembled: a byte range of the read buffer (plus earlier ranges only if
+/// unsynced bytes were skipped inside it — never with ffmpeg's output).
+struct Span {
+    start: usize,
+    end: usize,
+    cut: Cut,
+    parts: Vec<(usize, usize)>,
 }
 
 /// Re-cuts an MPEG-TS byte stream (arbitrary pipe reads) into whole-packet chunks and starts a new
@@ -613,10 +701,13 @@ pub(crate) struct TsChunk {
 /// `cut.start` chunk up to a `cut.key` chunk never leaves a truncated frame behind.
 /// A chunk also ends where a read ends (no added latency); the next one is then a continuation.
 /// A partial trailing packet waits for the next read.
+///
+/// Zero-copy: the pipe is read straight into `rest` (`read_buf`), and the chunks are `Bytes`
+/// slices of that buffer, shared by every output.
 #[derive(Default)]
 pub(crate) struct TsChunker {
     psi: TsPsi,
-    rest: Vec<u8>,
+    rest: BytesMut,
 }
 
 impl TsChunker {
@@ -624,39 +715,75 @@ impl TsChunker {
         &self.psi
     }
 
+    /// Buffer to read the next pipe read into (appending), then call `chunks`.
+    pub(crate) fn read_buf(&mut self) -> &mut BytesMut {
+        if self.rest.capacity() - self.rest.len() < READ_MIN {
+            // the old buffer stays alive only as long as chunks queued for outputs refer to it
+            self.rest.reserve(READ_BUF);
+        }
+        &mut self.rest
+    }
+
+    /// Copy `data` in and cut it (tests / callers that do not read into `read_buf`).
+    #[cfg(test)]
     pub(crate) fn push(&mut self, data: &[u8]) -> Vec<TsChunk> {
         self.rest.extend_from_slice(data);
-        let mut out = Vec::new();
-        let mut cur: Vec<u8> = Vec::with_capacity(self.rest.len());
-        let mut cut = Cut::default();
+        self.chunks()
+    }
+
+    /// Cut the whole packets now in the buffer into chunks.
+    pub(crate) fn chunks(&mut self) -> Vec<TsChunk> {
+        let mut spans: Vec<Span> = Vec::new();
+        let mut cur: Option<Span> = None;
+        let buf = &self.rest[..];
         let mut i = 0;
-        while self.rest.len() >= i + TS {
-            if self.rest[i] != 0x47 {
+        while buf.len() >= i + TS {
+            if buf[i] != 0x47 {
                 i += 1;
                 continue;
             }
-            let pkt: [u8; TS] = self.rest[i..i + TS].try_into().unwrap();
+            let pkt: &[u8; TS] = buf[i..i + TS].try_into().unwrap();
+            let k = self.psi.inspect(pkt);
+            if k.pes_start {
+                spans.extend(cur.take());
+            }
+            match &mut cur {
+                Some(c) if c.end == i => c.end = i + TS,
+                Some(c) => {
+                    c.parts.push((c.start, c.end));
+                    (c.start, c.end) = (i, i + TS);
+                }
+                None => {
+                    cur = Some(Span {
+                        start: i,
+                        end: i + TS,
+                        cut: Cut {
+                            key: k.video_start && k.rai,
+                            start: k.pes_start || k.table,
+                        },
+                        parts: Vec::new(),
+                    })
+                }
+            }
             i += TS;
-            let k = self.psi.inspect(&pkt);
-            if k.pes_start && !cur.is_empty() {
-                out.push(TsChunk {
-                    data: std::mem::take(&mut cur),
-                    cut,
-                });
-            }
-            if cur.is_empty() {
-                cut = Cut {
-                    key: k.video_start && k.rai,
-                    start: k.pes_start || k.table,
+        }
+        spans.extend(cur);
+        let done = self.rest.split_to(i).freeze();
+        spans
+            .into_iter()
+            .map(|sp| {
+                let data = if sp.parts.is_empty() {
+                    done.slice(sp.start..sp.end)
+                } else {
+                    let mut v = Vec::new();
+                    for (a, b) in sp.parts.iter().chain([&(sp.start, sp.end)]) {
+                        v.extend_from_slice(&done[*a..*b]);
+                    }
+                    Bytes::from(v)
                 };
-            }
-            cur.extend_from_slice(&pkt);
-        }
-        self.rest.drain(..i);
-        if !cur.is_empty() {
-            out.push(TsChunk { data: cur, cut });
-        }
-        out
+                TsChunk { data, cut: sp.cut }
+            })
+            .collect()
     }
 }
 
@@ -717,12 +844,8 @@ mod tests {
     async fn old_round_does_not_delete_new_round() {
         let a = register("tokentest1", "A").unwrap();
         let b = register("tokentest1", "B").unwrap();
-        assert_ne!(a.dir, b.dir);
+        assert!(!Arc::ptr_eq(&a.store, &b.store));
         unregister(&a);
-        assert!(
-            b.dir.is_dir(),
-            "new round's folder must survive the old round's cleanup"
-        );
         let served = server()
             .lock()
             .unwrap()
@@ -731,19 +854,176 @@ mod tests {
             .streams
             .get("tokentest1")
             .map(|x| x.0.clone());
-        assert_eq!(served, Some(b.dir.clone()));
+        assert!(
+            served.is_some_and(|h| Arc::ptr_eq(&h, &b.store)),
+            "new round must survive the old round's cleanup"
+        );
         unregister(&b);
-        assert!(!b.dir.exists());
+        assert!(!server()
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .streams
+            .contains_key("tokentest1"));
     }
 
     #[test]
-    fn segmenter_recreates_missing_folder() {
-        let dir = std::env::temp_dir().join(format!("webmix-segtest-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut sg = Segmenter::new(dir.clone());
-        sg.cur = vec![0x47; TS];
-        sg.finish(2.0).unwrap();
-        assert!(dir.join("seg000000.ts").is_file() && dir.join("index.m3u8").is_file());
-        let _ = std::fs::remove_dir_all(&dir);
+    fn segment_ring_keeps_playlist_plus_three() {
+        let store = HlsStore::default();
+        let mut sg = Segmenter::new(store.clone());
+        for i in 0..20u8 {
+            sg.cur = vec![i; TS];
+            sg.finish(2.0);
+        }
+        let h = store.lock().unwrap();
+        assert_eq!(h.segs.len(), KEEP_SEGS);
+        assert_eq!(h.bytes, KEEP_SEGS * TS);
+        // 0..=10 evicted, 11..=13 kept past the playlist, 14..=19 listed
+        assert!(h.get("seg000010.ts").is_none());
+        assert_eq!(h.get("seg000011.ts").unwrap()[0], 11);
+        assert_eq!(h.get("seg000019.ts").unwrap()[0], 19);
+        assert!(h.get("seg19.ts").is_none() && h.get("seg_000019.ts").is_none());
+        let m = String::from_utf8(h.get("index.m3u8").unwrap().to_vec()).unwrap();
+        assert!(m.contains("#EXT-X-MEDIA-SEQUENCE:14\n"), "{m}");
+        assert_eq!(m.matches(".ts").count(), LIST_SIZE);
+        assert!(m.contains("seg000014.ts\n") && m.contains("seg000019.ts\n"));
+    }
+
+    #[test]
+    fn segment_ring_byte_cap_spares_listed_segments() {
+        let mut h = Hls::default();
+        let big = KEEP_BYTES / 4;
+        for seq in 0..9u64 {
+            let first = seq.saturating_sub(LIST_SIZE as u64 - 1);
+            h.publish(seq, Bytes::from(vec![0u8; big]), Bytes::new(), first);
+        }
+        // the cap only trims segments that left the playlist: all 6 listed ones stay
+        assert_eq!(h.segs.len(), LIST_SIZE);
+        assert_eq!(h.segs.front().unwrap().0, 3);
+        assert_eq!(h.bytes, LIST_SIZE * big);
+        assert!(
+            Hls::default().get("index.m3u8").is_none(),
+            "no playlist yet = 404"
+        );
+    }
+
+    /// 188-byte TS packet with the given PID; `pts` = starts a PES with that PTS.
+    fn pkt(pid: u16, pts: Option<u64>, key: bool) -> [u8; TS] {
+        let mut p = [0xffu8; TS];
+        p[0] = 0x47;
+        p[1] = (if pts.is_some() { 0x40 } else { 0 }) | (pid >> 8) as u8;
+        p[2] = pid as u8;
+        let mut at = 4;
+        if key {
+            p[3] = 0x30;
+            p[4] = 1;
+            p[5] = 0x40;
+            at = 6;
+        } else {
+            p[3] = 0x10;
+        }
+        if let Some(t) = pts {
+            let h = [
+                0,
+                0,
+                1,
+                0xe0,
+                0,
+                0,
+                0x80,
+                0x80,
+                5,
+                0x21 | ((t >> 29) & 0x0e) as u8,
+                (t >> 22) as u8,
+                0x01 | ((t >> 14) & 0xfe) as u8,
+                (t >> 7) as u8,
+                0x01 | ((t << 1) & 0xfe) as u8,
+            ];
+            p[at..at + h.len()].copy_from_slice(&h);
+        }
+        p
+    }
+
+    fn psi_packets() -> Vec<u8> {
+        // PAT: program 1 → PMT PID 0x100 · PMT: H.264 on PID 0x101
+        let mut pat = [0xffu8; TS];
+        pat[..4].copy_from_slice(&[0x47, 0x40, 0x00, 0x10]);
+        let sec = [
+            0, 0x00, 0xb0, 13, 0, 1, 0xc1, 0, 0, 0, 1, 0xe1, 0x00, 0, 0, 0, 0,
+        ];
+        pat[4..4 + sec.len()].copy_from_slice(&sec);
+        let mut pmt = [0xffu8; TS];
+        pmt[..4].copy_from_slice(&[0x47, 0x41, 0x00, 0x10]);
+        let sec = [
+            0, 0x02, 0xb0, 18, 0, 1, 0xc1, 0, 0, 0xe1, 0x01, 0xf0, 0, 0x1b, 0xe1, 0x01, 0xf0, 0, 0,
+            0, 0, 0,
+        ];
+        pmt[4..4 + sec.len()].copy_from_slice(&sec);
+        [pat, pmt].concat()
+    }
+
+    #[test]
+    fn segmenter_cuts_at_keyframes_from_unaligned_chunks() {
+        let store = HlsStore::default();
+        let mut sg = Segmenter::new(store.clone());
+        let mut stream = psi_packets();
+        // 1 frame / 0.5 s, keyframe every 4 frames (2 s), 3 packets per frame
+        for f in 0..20u64 {
+            stream.extend_from_slice(&pkt(0x101, Some(f * 45_000), f % 4 == 0));
+            stream.extend_from_slice(&pkt(0x101, None, false));
+            stream.extend_from_slice(&pkt(0x101, None, false));
+        }
+        // whole-packet chunks (fast path) and odd-sized ones (partial packet carried over)
+        let (a, b) = stream.split_at(TS * 7);
+        sg.feed(a);
+        for c in b.chunks(1000) {
+            sg.feed(c);
+        }
+        assert_eq!(sg.segments(), 4);
+        let h = store.lock().unwrap();
+        let s0 = h.get("seg000000.ts").unwrap();
+        // PAT + PMT + 4 frames × 3 packets
+        assert_eq!(s0.len(), TS * (2 + 12));
+        assert_eq!(&s0[..2 * TS], &psi_packets()[..]);
+        let m = String::from_utf8(h.get("index.m3u8").unwrap().to_vec()).unwrap();
+        assert!(m.contains("#EXTINF:2.000,\nseg000000.ts\n"), "{m}");
+    }
+
+    #[test]
+    fn chunker_slices_share_the_read_buffer() {
+        let mut stream = psi_packets();
+        for f in 0..6u64 {
+            stream.extend_from_slice(&pkt(0x101, Some(f * 3000), f == 0));
+            stream.extend_from_slice(&pkt(0x101, None, false));
+        }
+        let mut ts = TsChunker::default();
+        let n = stream.len() - 100; // trailing partial packet waits
+        ts.read_buf().extend_from_slice(&stream[..n]);
+        let base = ts.rest.as_ptr() as usize;
+        let chunks = ts.chunks();
+        // PAT + PMT, then one chunk per frame (PES start); the partial last packet waits
+        assert_eq!(chunks.len(), 1 + 6);
+        assert_eq!(chunks[0].data.len(), 2 * TS);
+        assert!(chunks[1].cut.key && chunks[1].cut.start && !chunks[2].cut.key);
+        assert_eq!(chunks[6].data.len(), TS, "partial packet not emitted");
+        for c in &chunks {
+            let at = c.data.as_ptr() as usize;
+            assert!(at >= base && at < base + n, "chunk is a slice, not a copy");
+        }
+        let joined: Vec<u8> = chunks.iter().flat_map(|c| c.data.to_vec()).collect();
+        assert_eq!(&joined[..], &stream[..joined.len()]);
+        ts.read_buf().extend_from_slice(&stream[n..]);
+        let tail = ts.chunks();
+        assert_eq!(tail.len(), 1);
+        assert_eq!(&tail[0].data[..], &stream[stream.len() - TS..]);
+        // garbage between packets is skipped and the chunk still comes out whole
+        let mut g = TsChunker::default();
+        let mut bad = pkt(0x101, Some(0), true).to_vec();
+        bad.extend_from_slice(&[0u8; 5]);
+        bad.extend_from_slice(&pkt(0x101, None, false));
+        let out = g.push(&bad);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].data.len(), 2 * TS);
     }
 }

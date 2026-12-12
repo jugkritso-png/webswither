@@ -31,6 +31,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
@@ -126,12 +127,12 @@ impl OutGate {
     /// PES start), `queued` = bytes already waiting for the output, `cap` = limit in bytes.
     fn admit(
         &mut self,
-        chunk: &Arc<Vec<u8>>,
+        chunk: &Bytes,
         cut: lanview::Cut,
         queued: u64,
         cap: u64,
         psi: &lanview::TsPsi,
-    ) -> Option<Arc<Vec<u8>>> {
+    ) -> Option<Bytes> {
         let n = chunk.len() as u64;
         if self.dropping {
             // no video PID known (not TS / tables not seen yet) → keyframes cannot be found, resume anywhere
@@ -149,7 +150,7 @@ impl OutGate {
                 v.extend_from_slice(pat);
                 v.extend_from_slice(pmt);
                 v.extend_from_slice(chunk);
-                return Some(Arc::new(v));
+                return Some(Bytes::from(v));
             }
             return Some(chunk.clone());
         }
@@ -171,9 +172,9 @@ impl OutGate {
     /// Admit and queue `chunk`; returns the bytes queued (0 = dropped).
     fn offer(
         &mut self,
-        tx: &mpsc::Sender<Arc<Vec<u8>>>,
+        tx: &mpsc::Sender<Bytes>,
         queued: &AtomicU64,
-        chunk: &Arc<Vec<u8>>,
+        chunk: &Bytes,
         cut: lanview::Cut,
         cap: u64,
         psi: &lanview::TsPsi,
@@ -209,10 +210,49 @@ fn release(queued: &AtomicU64, n: usize) {
     }
 }
 
+/// Recycled raw-frame buffers for NDI / OMT output from ffmpeg (a 4K UYVY frame is ~16 MB).
+/// The reader takes a buffer, fills it and hands it to the sender thread, which puts it back
+/// after the (synchronous) send — so steady state allocates nothing.
+struct FramePool {
+    size: usize,
+    /// Buffers kept for reuse at most (more = freed, so a burst does not pin memory forever).
+    keep: usize,
+    free: Mutex<Vec<Vec<u8>>>,
+    /// Buffers allocated so far (diagnostics / tests).
+    allocated: AtomicUsize,
+}
+
+impl FramePool {
+    fn new(size: usize, keep: usize) -> Self {
+        Self {
+            size,
+            keep,
+            free: Mutex::new(Vec::new()),
+            allocated: AtomicUsize::new(0),
+        }
+    }
+
+    /// A buffer of `size` bytes (contents unspecified: the caller overwrites all of it).
+    fn take(&self) -> Vec<u8> {
+        if let Some(b) = self.free.lock().unwrap().pop() {
+            return b;
+        }
+        self.allocated.fetch_add(1, Ordering::Relaxed);
+        vec![0u8; self.size]
+    }
+
+    fn put(&self, b: Vec<u8>) {
+        let mut free = self.free.lock().unwrap();
+        if b.len() == self.size && free.len() < self.keep {
+            free.push(b);
+        }
+    }
+}
+
 /// Vertical (9:16) encoder fed with the Program MPEG-TS.
 struct VerticalFeed {
     mode: String,
-    tx: mpsc::Sender<Arc<Vec<u8>>>,
+    tx: mpsc::Sender<Bytes>,
     queued: Arc<AtomicU64>,
     gate: OutGate,
 }
@@ -1100,7 +1140,7 @@ struct Dest {
     /// "" = แนวนอนตาม Program · "crop" / "fit" = รับภาพจากตัวเข้ารหัสแนวตั้งแบบนั้น
     vertical: String,
     /// ช่องส่งข้อมูลไปยัง ffmpeg ของปลายทางนี้ (None = ไม่ได้ทำงาน)
-    tx: Option<mpsc::Sender<Arc<Vec<u8>>>>,
+    tx: Option<mpsc::Sender<Bytes>>,
     /// ไบต์ที่รอส่งให้ ffmpeg ของปลายทางนี้ — เพิ่มขึ้นเรื่อย ๆ = เน็ตขาออกไปปลายทางไม่พอ
     queued: Arc<AtomicU64>,
     /// Backlog limit / keyframe-aligned dropping for this destination (`drops`, `dropped_ms` in status)
@@ -1537,19 +1577,19 @@ impl Session {
         {
             let s = self.clone();
             tokio::spawn(async move {
-                let mut buf = vec![0u8; 188 * 700];
                 let mut ts = lanview::TsChunker::default();
                 let cap = dest_backlog_cap(s.kbps);
                 loop {
-                    match stdout.read(&mut buf).await {
+                    // read straight into the chunker's buffer; chunks are shared slices of it
+                    match stdout.read_buf(ts.read_buf()).await {
                         Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            let pieces = ts.push(&buf[..n]);
+                        Ok(_) => {
+                            let pieces = ts.chunks();
                             let psi = ts.psi();
                             let mut st = s.st.lock().unwrap();
                             let st = &mut *st;
                             for piece in pieces {
-                                let (chunk, cut) = (Arc::new(piece.data), piece.cut);
+                                let (chunk, cut) = (piece.data, piece.cut);
                                 for v in st.verticals.iter_mut() {
                                     v.gate.offer(&v.tx, &v.queued, &chunk, cut, cap, psi);
                                 }
@@ -1655,7 +1695,7 @@ impl Session {
                 return;
             }
         };
-        let (tx, mut rx) = mpsc::channel::<Arc<Vec<u8>>>(DEST_QUEUE);
+        let (tx, mut rx) = mpsc::channel::<Bytes>(DEST_QUEUE);
         let queued = Arc::new(AtomicU64::new(0));
         self.st.lock().unwrap().verticals.push(VerticalFeed {
             mode: mode.to_string(),
@@ -1689,18 +1729,18 @@ impl Session {
             let s = self.clone();
             let mode = mode.to_string();
             tokio::spawn(async move {
-                let mut buf = vec![0u8; 188 * 700];
                 let mut ts = lanview::TsChunker::default();
                 let cap = dest_backlog_cap(s.kbps);
                 loop {
-                    match stdout.read(&mut buf).await {
+                    // read straight into the chunker's buffer; chunks are shared slices of it
+                    match stdout.read_buf(ts.read_buf()).await {
                         Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            let pieces = ts.push(&buf[..n]);
+                        Ok(_) => {
+                            let pieces = ts.chunks();
                             let psi = ts.psi();
                             let mut st = s.st.lock().unwrap();
                             for piece in pieces {
-                                let (chunk, cut) = (Arc::new(piece.data), piece.cut);
+                                let (chunk, cut) = (piece.data, piece.cut);
                                 for d in st.dests.iter_mut().filter(|d| d.vertical == mode) {
                                     if let Some(tx) = &d.tx {
                                         d.bytes +=
@@ -1959,7 +1999,7 @@ impl Session {
                 return;
             }
         };
-        let (tx, mut rx) = mpsc::channel::<Arc<Vec<u8>>>(DEST_QUEUE);
+        let (tx, mut rx) = mpsc::channel::<Bytes>(DEST_QUEUE);
         let queued = Arc::new(AtomicU64::new(0));
         {
             let mut st = self.st.lock().unwrap();
@@ -2102,13 +2142,13 @@ impl Session {
         }
     }
 
-    /// LiveLan: รับ MPEG-TS ของ Program → ตัดเป็น HLS ลงโฟลเดอร์ชั่วคราว → เซิร์ฟเวอร์ในวง LAN ส่งให้เบราว์เซอร์
+    /// LiveLan: รับ MPEG-TS ของ Program → ตัดเป็น HLS เก็บในหน่วยความจำ → เซิร์ฟเวอร์ในวง LAN ส่งให้เบราว์เซอร์
     fn run_lan(&self, id: &str, generation: u64, key: String, title: String, name: String) {
         let reg = match lanview::register(&key, &title) {
             Ok(v) => v,
             Err(e) => return self.dest_failed(id, &e),
         };
-        let (tx, mut rx) = mpsc::channel::<Arc<Vec<u8>>>(DEST_QUEUE);
+        let (tx, mut rx) = mpsc::channel::<Bytes>(DEST_QUEUE);
         let queued = Arc::new(AtomicU64::new(0));
         {
             let mut st = self.st.lock().unwrap();
@@ -2127,24 +2167,12 @@ impl Session {
         let s = self.clone();
         let id = id.to_string();
         tokio::spawn(async move {
-            let mut seg = lanview::Segmenter::new(reg.dir.clone());
-            let mut err = String::new();
-            let mut fails = 0u32;
+            // segments go to memory (lanview::HlsStore): no disk I/O on this async task
+            let mut seg = lanview::Segmenter::new(reg.store.clone());
             while let Some(chunk) = rx.recv().await {
                 release(&queued, chunk.len());
                 let before = seg.segments();
-                // เขียนไม่ได้ชั่วคราว (ดิสก์ยุ่ง / โฟลเดอร์ถูกลบ) = ข้ามช่วงนั้นแล้วเขียนต่อ · ล้มเหลวติดกันนานจึงหยุด
-                match seg.feed(&chunk) {
-                    Ok(()) => fails = 0,
-                    Err(e) => {
-                        fails += 1;
-                        eprintln!("{} LiveLan write: {e}", s.tag);
-                        if fails >= 20 {
-                            err = format!("เขียนไฟล์ดูในวง LAN ไม่ได้: {e}");
-                            break;
-                        }
-                    }
-                }
+                seg.feed(&chunk);
                 if before == 0 && seg.segments() > 0 {
                     let mut st = s.st.lock().unwrap();
                     if let Some(d) = st
@@ -2161,7 +2189,7 @@ impl Session {
                     s.report();
                 }
             }
-            // ลบเฉพาะโฟลเดอร์ของรอบนี้ — รอบใหม่ (ถ้ามี) ใช้โฟลเดอร์ของตัวเอง
+            // เลิกส่งเฉพาะของรอบนี้ — รอบใหม่ (ถ้ามี) ใช้ที่เก็บของตัวเอง
             lanview::unregister(&reg);
             let mut st = s.st.lock().unwrap();
             let Some(d) = st
@@ -2172,13 +2200,8 @@ impl Session {
                 return;
             };
             d.tx = None;
-            if err.is_empty() || !d.wanted {
-                d.state = "stopped";
-                d.message.clear();
-            } else {
-                d.state = "error";
-                d.message = err;
-            }
+            d.state = "stopped";
+            d.message.clear();
             drop(st);
             s.report();
         });
@@ -2195,7 +2218,7 @@ impl Session {
         name: String,
     ) {
         // ช่องข้อมูล MPEG-TS ไม่ได้ใช้ แต่ต้องมีไว้ให้คำสั่งหยุดปิดได้ (ทิ้งข้อมูลที่ส่งมา)
-        let (tx, mut rx) = mpsc::channel::<Arc<Vec<u8>>>(DEST_QUEUE);
+        let (tx, mut rx) = mpsc::channel::<Bytes>(DEST_QUEUE);
         let queued = Arc::new(AtomicU64::new(0));
         {
             let queued = queued.clone();
@@ -2344,14 +2367,18 @@ impl Session {
         // (เดิมพักได้แค่ 6 เฟรม → เฟรมที่มาพร้อมกันถูกทิ้งเกือบหมด ภาพปลายทางกระตุก/เฟรมเรตไม่สม่ำเสมอ)
         let cap = (self.fps.max(1) as u64).max(10);
         let keep = self.fps.max(1) as u64 / 5 + 4;
+        // frames in flight are normally ≤ keep (older ones are skipped), plus the one being read
+        let pool = Arc::new(FramePool::new((w * h * 2) as usize, keep as usize + 2));
         {
-            let (tx, pending) = (tx.clone(), pending.clone());
+            let (tx, pending, pool) = (tx.clone(), pending.clone(), pool.clone());
             tokio::spawn(async move {
-                let mut frame = vec![0u8; (w * h * 2) as usize];
+                let mut frame = pool.take();
                 while stdout.read_exact(&mut frame).await.is_ok() {
                     if pending.load(Ordering::Relaxed) < cap {
                         pending.fetch_add(1, Ordering::Relaxed);
-                        if tx.send(Msg::Video(frame.clone())).is_err() {
+                        // hand this buffer over and read the next frame into a recycled one
+                        let full = std::mem::replace(&mut frame, pool.take());
+                        if tx.send(Msg::Video(full)).is_err() {
                             break;
                         }
                     }
@@ -2424,6 +2451,7 @@ impl Session {
                         // (ต้นทางกับตัวส่งเดินที่ fps เดียวกัน คิวที่ค้างจะไม่ลดเอง — เดิมยอมค้างถึง ~0.6 วิ ภาพหน่วงตลอด)
                         if pending.load(Ordering::Relaxed) > keep {
                             pending.fetch_sub(1, Ordering::Relaxed);
+                            pool.put(f);
                             continue;
                         }
                         // เริ่มใหม่ = รอให้มีเฟรมพักไว้สัก 3 เฟรมก่อน จังหวะที่ส่งออกจะไม่สะดุดตามข้อมูลที่มาไม่สม่ำเสมอ
@@ -2441,6 +2469,8 @@ impl Session {
                         next_at = Some(base + frame_dur);
                         pending.fetch_sub(1, Ordering::Relaxed);
                         sender.video(&f, w, h, fps);
+                        // the send copies / finishes with the frame synchronously → reuse it
+                        pool.put(f);
                         let mut st = s.st.lock().unwrap();
                         let Some(d) = st
                             .dests
@@ -2662,26 +2692,19 @@ mod tests {
             seq += 1;
         }
         let cap = 400 * 188u64; // ~1/2 GOP: forces drops
-        let (tx, mut rx) = mpsc::channel::<Arc<Vec<u8>>>(DEST_QUEUE);
+        let (tx, mut rx) = mpsc::channel::<Bytes>(DEST_QUEUE);
         let queued = AtomicU64::new(0);
         let mut gate = OutGate::starting();
         let mut ts = lanview::TsChunker::default();
         let mut last_seq: Option<u32> = None;
         let (mut resumes, mut peak, mut received) = (0u64, 0u64, 0usize);
-        let (mut credit, mut next) = (0usize, None::<Arc<Vec<u8>>>);
+        let (mut credit, mut next) = (0usize, None::<Bytes>);
         // pipe reads not aligned to packets; the destination drains 3/4 of the input rate,
         // then the input ends and the destination drains what is left
         let reads = stream.chunks(5000).chain(std::iter::repeat_n(&[][..], 100));
         for read in reads {
             for piece in ts.push(read) {
-                gate.offer(
-                    &tx,
-                    &queued,
-                    &Arc::new(piece.data),
-                    piece.cut,
-                    cap,
-                    ts.psi(),
-                );
+                gate.offer(&tx, &queued, &piece.data, piece.cut, cap, ts.psi());
             }
             peak = peak.max(queued.load(Ordering::Relaxed));
             credit += 3750;
@@ -2749,7 +2772,7 @@ mod tests {
     fn gate_passes_everything_when_fast_and_resumes_anywhere_without_ts() {
         let psi = lanview::TsPsi::default();
         let mut g = OutGate::default();
-        let c = Arc::new(vec![1u8; 1000]);
+        let c = Bytes::from(vec![1u8; 1000]);
         let cut = lanview::Cut::default();
         assert!(g.admit(&c, cut, 0, 10_000, &psi).is_some());
         assert!(g.admit(&c, cut, 9_500, 10_000, &psi).is_none());
@@ -2759,6 +2782,38 @@ mod tests {
         assert!(g.admit(&c, cut, 4_000, 10_000, &psi).is_some());
         assert_eq!(dest_backlog_cap(6000), 6160 * 1000 / 8 * 3);
         assert_eq!(dest_backlog_cap(0), DEST_BACKLOG_FALLBACK);
+    }
+
+    #[test]
+    fn frame_pool_reuses_buffers_in_steady_state() {
+        // 1080p UYVY; reader → sender with up to 6 frames in flight, like run_net_sender
+        let pool = FramePool::new(1920 * 1080 * 2, 8);
+        let mut in_flight = std::collections::VecDeque::new();
+        let mut frame = pool.take();
+        for i in 0..3000usize {
+            frame[0] = i as u8;
+            in_flight.push_back(std::mem::replace(&mut frame, pool.take()));
+            if in_flight.len() > 6 || i % 7 == 0 {
+                let f = in_flight.pop_front().unwrap();
+                pool.put(f);
+            }
+        }
+        // allocations are bounded by the frames in flight, not by the frames sent
+        let allocated = pool.allocated.load(Ordering::Relaxed);
+        assert!(
+            allocated <= 8,
+            "allocated {allocated} buffers for 3000 frames"
+        );
+        // more than `keep` returned at once: the extra buffers are freed, not pinned
+        for f in in_flight.drain(..) {
+            pool.put(f);
+        }
+        for _ in 0..10 {
+            pool.put(vec![0u8; 1920 * 1080 * 2]);
+        }
+        assert_eq!(pool.free.lock().unwrap().len(), 8);
+        pool.put(vec![0u8; 4]); // wrong size (never happens) is dropped
+        assert_eq!(pool.take().len(), 1920 * 1080 * 2);
     }
 
     #[test]
