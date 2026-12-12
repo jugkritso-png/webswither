@@ -7,6 +7,7 @@ const { FFMPEG, MAX_DESTINATIONS, MAX_KBPS, MAX_STREAMS, VIDEO_ENCODER } = requi
 const { COLOR_TAGS, OUTPUT_RE, RETRY_MS, RTMP_RE, SRT_RE, SRT_SUPPORTED, VERTICAL_MODES, maskUrl, outputArgs, probeDest, verticalFilter, verticalSize, videoArgs } = require('./ffmpeg');
 const { DRAIN_MSG, countFor, draining, recentlyLive, sessions, streamBack, streamDropped } = require('./sessions');
 const { NET_ONLY_DESKTOP } = require('./ingest');
+const { TsChunker, OutGate, backlogCap } = require('./tsgate');
 
 function handleStream(ws, req, auth, reqUrl) {
   const params = reqUrl.searchParams;
@@ -22,6 +23,10 @@ function handleStream(ws, req, auth, reqUrl) {
   const kbps = Math.min(MAX_KBPS, Math.max(500, Number(params.get('vb')) || 4500));
   // lag = ข้อมูลที่รอส่งให้ ffmpeg ของปลายทาง คิดเป็นมิลลิวินาทีของสตรีม — เพิ่มขึ้นเรื่อย ๆ = เน็ตขาออกไม่พอ (แอปจะลดบิตเรต)
   const lagOf = d => d.state === 'live' && d.proc && d.proc.stdin ? Math.round(d.proc.stdin.writableLength * 8 / (kbps + 160)) : 0;
+  // A slow destination may lag at most ~3 s; beyond that it skips ahead to a keyframe (see tsgate.js)
+  // drops = times it skipped, dropped_ms = stream skipped in total (same unit as lag)
+  const outCap = backlogCap(kbps);
+  const droppedMs = d => d.gate ? Math.round(d.gate.droppedBytes * 8 / (kbps + 160)) : 0;
   const height = Math.min(4320, Math.max(0, Number(params.get('res')) || 0));
   // vcopy=1: วิดีโอที่ส่งมาเป็น H.264 แล้ว (WebCodecs ด้วยชิปของเครื่อง) — ส่งต่อเลย เข้ารหัสเฉพาะเสียง
   const videoCopy = params.get('vcopy') === '1';
@@ -81,7 +86,7 @@ function handleStream(ws, req, auth, reqUrl) {
 
   const report = () => send({
     type: 'status',
-    destinations: [...dests.values()].map(d => ({ id: d.id, name: d.name, state: d.state, message: d.message, kbps: d.state === 'live' ? d.kbps : 0, lag: lagOf(d) })),
+    destinations: [...dests.values()].map(d => ({ id: d.id, name: d.name, state: d.state, message: d.message, kbps: d.state === 'live' ? d.kbps : 0, lag: lagOf(d), drops: d.gate ? d.gate.drops : 0, dropped_ms: droppedMs(d) })),
     encoder: encoderStats,
     rx: rxKbps
   });
@@ -114,14 +119,14 @@ function handleStream(ws, req, auth, reqUrl) {
       if (speed) encoderStats = { speed: Number(speed[1]), fps: efps ? Number(efps[1]) : 0 };
     });
     encoder.stderr.on('data', d => process.stderr.write(`${tag} encoder: ${d}`));
-    encoder.stdout.on('data', chunk => {
-      for (const d of dests.values()) {
-        if (!d.vertical && d.proc && d.proc.stdin.writable) {
-          d.proc.stdin.write(chunk);
-          d.bytes += chunk.length;
+    const ts = new TsChunker();
+    encoder.stdout.on('data', data => {
+      for (const piece of ts.push(data)) {
+        for (const d of dests.values()) {
+          if (!d.vertical && d.proc && d.proc.stdin.writable) d.bytes += d.gate.offer(d.proc.stdin, piece, outCap, ts);
         }
+        for (const v of verticals.values()) if (v.stdin.writable) v.gate.offer(v.stdin, piece, outCap, ts);
       }
-      for (const v of verticals.values()) if (v.stdin.writable) v.stdin.write(chunk);
     });
     encoder.on('error', err => ws.close(1011, 'ffmpeg not available: ' + err.message));
     encoder.on('close', code => {
@@ -146,14 +151,15 @@ function handleStream(ws, req, auth, reqUrl) {
       '-b:v', `${kbps}k`, '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`,
       '-c:a', 'copy', '-f', 'mpegts', '-mpegts_flags', '+resend_headers', 'pipe:1'
     ], { stdio: ['pipe', 'pipe', 'pipe'] });
+    proc.gate = new OutGate(true);
     verticals.set(mode, proc);
     proc.stdin.on('error', () => {});
     proc.stderr.on('data', d => process.stderr.write(`${tag} vertical ${mode}: ${d}`));
-    proc.stdout.on('data', chunk => {
-      for (const d of dests.values()) {
-        if (d.vertical === mode && d.proc && d.proc.stdin.writable) {
-          d.proc.stdin.write(chunk);
-          d.bytes += chunk.length;
+    const ts = new TsChunker();
+    proc.stdout.on('data', data => {
+      for (const piece of ts.push(data)) {
+        for (const d of dests.values()) {
+          if (d.vertical === mode && d.proc && d.proc.stdin.writable) d.bytes += d.gate.offer(d.proc.stdin, piece, outCap, ts);
         }
       }
     });
@@ -179,6 +185,10 @@ function handleStream(ws, req, auth, reqUrl) {
       '-c', 'copy', ...outputArgs(d.url)
     ], { stdio: ['pipe', 'pipe', 'pipe'] });
     d.proc = proc;
+    // a new ffmpeg joins mid-stream: start it at a keyframe with PAT + PMT · drop counters persist across retries
+    const prev = d.gate;
+    d.gate = new OutGate(true);
+    if (prev) { d.gate.drops = prev.drops; d.gate.droppedBytes = prev.droppedBytes; }
     console.log(`${tag} → ${d.name} ${maskUrl(d.url)}`);
 
     proc.stdin.on('error', () => {});

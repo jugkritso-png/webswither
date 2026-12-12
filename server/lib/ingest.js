@@ -4,6 +4,9 @@ const { spawn } = require('child_process');
 const { FFMPEG } = require('./config');
 const { SRT_RE, SRT_SUPPORTED, maskCreds } = require('./ffmpeg');
 const { DRAIN_MSG, countFor, draining, sessions } = require('./sessions');
+const { TsChunker, OutGate } = require('./tsgate');
+// Input the H.264 transcoder may lag behind (source bitrate unknown; ~3 s of a high-bitrate camera feed)
+const TRANSCODE_BACKLOG = 16 * 1024 * 1024;
 
 /* ==========================================================================
    SRT Input — รับสัญญาณ SRT (จาก OBS, vMix, encoder, กล้อง) แล้วส่งต่อให้หน้า WebMix
@@ -184,7 +187,16 @@ function startIngest(s, send, tag) {
       transcoder.stdin.on('error', () => {});
       transcoder.stdout.on('data', toViewers);
       transcoder.on('error', () => {});
-      route = chunk => { if (transcoder.stdin.writable) transcoder.stdin.write(chunk); };
+      // the transcoder may fall behind (slow CPU): bound its input and skip ahead to a keyframe (see tsgate.js)
+      const ts = new TsChunker(), gate = new OutGate(true);
+      let drops = 0;
+      route = chunk => {
+        for (const piece of ts.push(chunk)) {
+          if (!transcoder.stdin.writable) return;
+          gate.offer(transcoder.stdin, piece, TRANSCODE_BACKLOG, ts);
+          if (gate.drops !== drops) { drops = gate.drops; console.log(`${tag} transcoder behind — skipped to next keyframe (${drops})`); }
+        }
+      };
     }
     pending.forEach(route);
     pending = [];
