@@ -359,13 +359,25 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # Gradle / Kotlin daemons จากขั้น build ยังค้างอยู่ (กินหน่วยความจำหลาย GB) — ปิดก่อนเปิด emulator
+      # ให้ emulator มี RAM พอ (เคยโดน lowmemorykiller ปิดตัวเรนเดอร์ของ WebView กลางการทดสอบสตรีม)
+      - name: Free memory for the emulator
+        run: |
+          (cd desktop/src-tauri/gen/android && ./gradlew --stop) || true
+          pkill -f KotlinCompileDaemon || true
+          pkill -f GradleDaemon || true
+          free -m
       - name: Self-test on emulator (streams RTMP through the in-app gateway)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
           target: google_apis
-          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none
+          # เครื่อง CI (ubuntu-24.04) มี RAM 16 GB / 4 cores: emulator 4 GB + heap ต่อแอป 512 MB เหลือพอให้ ffmpeg และ adb
+          ram-size: 4096M
+          heap-size: 512M
+          cores: 2
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -memory 4096
           disable-animations: true
           script: bash desktop/android/emulator-test.sh dist-android/WebMix-Pro_*_android-x86_64.apk test-output/android desktop/android/ffmpeg-out/x86_64/ffmpeg
       - name: Upload APK

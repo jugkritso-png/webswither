@@ -21,7 +21,7 @@ for abi in arm64-v8a x86_64; do
   fi
 done
 
-python3 - "$APP" "$HERE/LiveService.kt" <<'PY'
+python3 - "$APP" "$HERE/LiveService.kt" "$HERE/RendererRecovery.kt" <<'PY'
 import re, sys, pathlib
 app = pathlib.Path(sys.argv[1])
 
@@ -94,6 +94,8 @@ main = next((app / 'src/main/java').rglob('MainActivity.kt'))
 src = main.read_text()
 pkg = re.search(r'^package\s+([\w.`]+)', src, re.M).group(1)
 (main.parent / 'LiveService.kt').write_text(pathlib.Path(sys.argv[2]).read_text().replace('__PACKAGE__', pkg))
+# ตัวเรนเดอร์ของ WebView ถูกปิด (หน่วยความจำไม่พอ / ล่ม) → เปิดแอปใหม่แทนการปิดแอป (RendererRecovery.kt)
+(main.parent / 'RendererRecovery.kt').write_text(pathlib.Path(sys.argv[3]).read_text().replace('__PACKAGE__', pkg))
 if 'ACTION_STOP' not in src:
     if not re.search(r'class MainActivity\s*:\s*TauriActivity\(\)\s*\{', src):
         src = re.sub(r'(class MainActivity\s*:\s*TauriActivity\(\))', r'\1 {\n}', src, count=1)
@@ -155,6 +157,17 @@ if 'ACTION_STOP' not in src:
     )
     i = src.rstrip().rfind('}')
     src = src[:i].rstrip() + '\n' + body
+    main.write_text(src)
+# แยกจากบล็อกด้านบน: โปรเจกต์ที่เตรียมไว้ก่อนหน้า (มี ACTION_STOP แล้ว) ก็ได้ตัวกู้ด้วย
+if 'RendererRecovery' not in src:
+    src, n = re.subn(r'(\n([ \t]*)liveWebView = webView\n)', r'\1\2RendererRecovery.install(this, webView)\n', src, count=1)
+    assert n == 1, 'liveWebView = webView not found in MainActivity.kt'
+    if 'override fun onResume()' in src:
+        src = re.sub(r'(override fun onResume\(\)\s*\{\n\s*super\.onResume\(\)\n)', r'\1    RendererRecovery.onResume(this)\n', src, count=1)
+    else:
+        i = src.rstrip().rfind('}')
+        src = src[:i].rstrip() + '\n\n  override fun onResume() {\n    super.onResume()\n    RendererRecovery.onResume(this)\n  }\n}\n'
+    assert 'RendererRecovery.onResume' in src, 'onResume hook not added'
     main.write_text(src)
 print(main.read_text())
 PY

@@ -32,6 +32,12 @@ for _ in $(seq 1 180); do
   sleep 1
 done
 adb logcat -d -v brief | grep -E 'WebMix|chromium|AndroidRuntime|DEBUG' | tail -200 > "$OUT/logcat.txt" || true
+# ตัวเรนเดอร์ของ WebView ถูกปิดกลางทาง (หน่วยความจำ emulator ไม่พอ) → แอปเปิดตัวเองใหม่ (RendererRecovery.kt) — แจ้งไว้ให้เห็น
+GONE=$(adb logcat -d -v raw -s WebMix:W | grep 'renderer' || true)
+if [ -n "$GONE" ]; then
+  echo "::warning::Android: ตัวเรนเดอร์ของ WebView ถูกปิดระหว่างทดสอบ — แอปเปิดตัวเองใหม่แล้วทดสอบต่อ"
+  echo "$GONE" | tail -5
+fi
 adb shell screencap -p /sdcard/screen.png && adb pull /sdcard/screen.png "$OUT/android-screen.png" >/dev/null || true
 adb shell setprop debug.webmix.selftest 0
 

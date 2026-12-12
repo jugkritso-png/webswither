@@ -59,7 +59,11 @@ jobs:
           api-level: 34
           arch: x86_64
           target: google_apis
-          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none
+          # เหมือนรอบ Desktop app: RAM 4 GB + heap ต่อแอป 512 MB (กัน lowmemorykiller ปิดตัวเรนเดอร์ของ WebView)
+          ram-size: 4096M
+          heap-size: 512M
+          cores: 2
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -memory 4096
           disable-animations: true
           script: bash desktop/android/emulator-test.sh dist-android/WebMix-Pro_*_android-x86_64.apk test-output/android
       - name: Upload test output
