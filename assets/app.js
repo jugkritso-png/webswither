@@ -2,7 +2,8 @@
    WebMix Pro — Live Production Switcher
    ระบบสลับภาพ/เสียงสำหรับไลฟ์สด ทำงานบนเบราว์เซอร์ทั้งหมด
    ========================================================================== */
-(() => {
+// เปิดเป็นภาษาอังกฤษ: รอพจนานุกรม (โหลดแยกเมื่อใช้) ก่อนสร้างหน้าจอ · ภาษาไทยเริ่มทันที
+((run) => { const i18n = window.WebMix.i18n; if (i18n && i18n.whenReady) i18n.whenReady(run); else run(); })(() => {
   'use strict';
 
   const { $, $$, clamp, uid, pad2, esc, icon, fmtDuration, fmtBytes, stamp, easeInOut, isIOS, FONT,
@@ -11766,4 +11767,4 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
   }
 
   boot();
-})();
+});

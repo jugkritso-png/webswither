@@ -28,6 +28,10 @@ function namesFrom(file) {
   // หน้าสตูดิโอโหลดไฟล์ไหนบ้าง (ตามลำดับใน index.html)
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const files = [...html.matchAll(/<script src="(assets\/[^"]+\.js)"/g)].map(m => m[1]);
+  // โมดูลที่โหลดเมื่อใช้ (core.js: LAZY — เช่นหน้ากล้องมือถือ caller.js + procam.js) ตรวจด้วย
+  const lazy = [...new Set([...fs.readFileSync(path.join(ROOT, 'assets/js/core.js'), 'utf8').matchAll(/'(assets\/js\/[^']+\.js)'/g)].map(m => m[1]))];
+  ok('lazily loaded modules are not in index.html and exist', lazy.length >= 2 && lazy.every(f => !files.includes(f) && fs.existsSync(path.join(ROOT, f))), lazy.join(', '));
+  files.push(...lazy);
   const wanted = new Map();
   for (const f of files) for (const n of namesFrom(path.join(ROOT, f))) { if (!wanted.has(n)) wanted.set(n, new Set()); wanted.get(n).add(f); }
   ok('found the modules and the names they import', files.length > 15 && wanted.size > 40, `${files.length} files, ${wanted.size} names`);
@@ -59,6 +63,15 @@ function namesFrom(file) {
   // โมดูลที่แยกจาก app.js สร้างได้และคืนของที่ app.js ใช้
   const made = await p.evaluate(() => ['createPlaylist', 'createHighlights', 'createWidgets', 'createAiBackground', 'createSchedule', 'createWireless', 'createCaptions', 'createComments', 'createVirtualSet', 'createMacros', 'createRemoteControl', 'createNetSources', 'createServerSetup', 'createMeeting', 'createVcam'].filter(f => typeof window.WebMix[f] !== 'function'));
   ok('feature modules split from app.js are loaded', made.length === 0, made.join(', '));
+  // โหลดเมื่อใช้: ตัวแทน initCaller โหลด procam.js + caller.js แล้วตัวจริงเขียนทับ · ไม่โหลดตอนเปิดหน้าสตูดิโอ
+  const lz = await p.evaluate(async () => {
+    const WM = window.WebMix, before = { caller: !!document.querySelector('script[src$="caller.js"]'), procam: typeof WM.initProCam };
+    const stub = WM.initCaller;
+    await Promise.all(['assets/js/procam.js', 'assets/js/caller.js'].map(WM.loadScript));
+    return { before, replaced: WM.initCaller !== stub && typeof WM.initCaller === 'function', procam: typeof WM.initProCam, i18nDict: !!WM.I18N_EN };
+  });
+  ok('phone-camera modules load on demand only', !lz.before.caller && lz.before.procam === 'undefined' && lz.replaced && lz.procam === 'function', JSON.stringify(lz));
+  ok('Thai mode does not load the English dictionary', lz.i18nDict === false);
   ok('no page errors', errs.length === 0, JSON.stringify(errs.slice(0, 3)));
   await b.close();
   console.log(results.join('\n'));

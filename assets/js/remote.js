@@ -3,7 +3,7 @@
    เครื่องหลักประมวลผลทั้งหมดและตรวจสิทธิ์ตามตำแหน่ง หน้านี้แค่แสดงสถานะและส่งคำสั่ง (ไม่มีปุ่มเริ่ม/หยุดไลฟ์ — กันกดพลาด) */
 (function (WM) {
   'use strict';
-  const { $, $$, esc, icon, unb64url, peerOptionsFromSig, keepScreenOn, store } = WM;
+  const { $, $$, esc, icon, unb64url, loadPeer, peerOptionsFromSig, keepScreenOn, store } = WM;
 
   // ตำแหน่งงาน — ใช้ทั้งหน้ารีโมตและหน้าต่าง “รีโมต / ทีมงาน” บนเครื่องหลัก
   const ROLES = {
@@ -193,7 +193,12 @@
     const HINT = 'ตรวจว่าเปิด WebMix บนเครื่องหลักค้างไว้ และทั้งสองเครื่องต่ออินเทอร์เน็ต';
     function connect() {
       if (stopped) return;
-      if (typeof Peer === 'undefined') { setStatus('โหลดระบบเชื่อมต่อไม่สำเร็จ — ตรวจอินเทอร์เน็ตแล้วรีเฟรช', 'bad'); return; }
+      if (typeof Peer === 'undefined') {
+        // PeerJS โหลดเมื่อใช้ (ไม่อยู่ใน index.html)
+        setStatus('กำลังต่อเซิร์ฟเวอร์…', 'wait');
+        loadPeer().then(okp => { if (stopped) return; if (okp) connect(); else setStatus('โหลดระบบเชื่อมต่อไม่สำเร็จ — ตรวจอินเทอร์เน็ตแล้วรีเฟรช', 'bad'); });
+        return;
+      }
       if (!peer || peer.destroyed) {
         setStatus('กำลังต่อเซิร์ฟเวอร์…', 'wait');
         peer = new Peer(peerOptionsFromSig(sig));

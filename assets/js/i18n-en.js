@@ -2846,5 +2846,6 @@
     "เครื่องนี้วาดภาพในเธรดแยกไม่ได้ — ใช้แบบเดิม": "This device can't render in a background thread — using normal rendering",
     "· เธรดแยก": "· background thread",
     "GPU (เธรดแยก)": "GPU (background thread)",
+    "โหลดส่วนประกอบของหน้าไม่สำเร็จ — ตรวจการเชื่อมต่อแล้วรีเฟรช": "Couldn't load part of this page — check the connection and refresh",
   });
 })(window.WebMix = window.WebMix || {});

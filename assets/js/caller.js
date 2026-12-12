@@ -1,9 +1,10 @@
 /* WebMix — หน้ากล้องมือถือ (?call=) และหน้าแขกรับเชิญ (?call=&guest=) */
 (function (WM) {
   'use strict';
-  const { $, uid, store, icon, keepScreenOn, peerOptionsFromSig, unb64url } = WM;
+  const { $, uid, store, icon, keepScreenOn, loadPeer, peerOptionsFromSig, unb64url } = WM;
 
   function initCaller(targetId) {
+    loadPeer();   // เริ่มโหลด PeerJS พร้อมกับขอสิทธิ์กล้อง (รอผลตอนจะเชื่อมต่อ)
     $('#studio').hidden = true;
     const root = $('#caller');
     root.hidden = false;
@@ -324,7 +325,7 @@
         teamMsg: text => teamMsg(text),
         flip: () => flip()
       });
-      if (typeof Peer === 'undefined') {
+      if (!(await loadPeer())) {
         setStatus('ออฟไลน์', 'bad');
         showMsg('โหลดระบบเชื่อมต่อ (PeerJS) ไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่');
         return;

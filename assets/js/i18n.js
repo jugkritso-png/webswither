@@ -12,11 +12,37 @@
   const TH = /[฀-๿]/;
   const ATTRS = ['title', 'placeholder', 'aria-label', 'alt', 'label'];
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'NOSCRIPT', 'CODE', 'PRE']);
+  // ไม่มีข้อความให้แปลข้างใน (ภาพ/วิดีโอ) — แปลแค่แอตทริบิวต์ของตัวเอง ไม่ไล่ลงไปข้างใน
+  const NO_TEXT = new Set(['CANVAS', 'VIDEO', 'AUDIO', 'IFRAME', 'OBJECT']);
+  const ATTR_SEL = ATTRS.map(a => `[${a}]`).join(',');
 
-  let lang = 'th';
-  try { if (localStorage.getItem(KEY) === 'en') lang = 'en'; } catch (e) {}
+  // ภาษาที่ผู้ใช้เลือก (want) กับภาษาที่หน้าจอใช้อยู่จริง (lang) ต่างกันได้ชั่วครู่ระหว่างโหลดพจนานุกรม
+  let want = 'th';
+  try { if (localStorage.getItem(KEY) === 'en') want = 'en'; } catch (e) {}
   const q = /[?&]lang=(en|th)\b/.exec(location.search);
-  if (q) lang = q[1];
+  if (q) want = q[1];
+  let lang = 'th';
+
+  // พจนานุกรมอังกฤษ (~400 KB) โหลดเมื่อใช้ภาษาอังกฤษเท่านั้น — โหมดไทยไม่ต้องโหลดเลย
+  // หน้าที่โหลด i18n-en.js ไว้ก่อนแล้ว (เช่น cg-studio.html) ใช้ได้ทันที
+  const me = document.currentScript;
+  // ใช้ ?v=<รุ่น> เดียวกับ i18n.js (GitHub Pages ต่อท้ายให้ไฟล์ใน index.html — ไฟล์ที่โหลดเองต้องต่อเองด้วย ไม่งั้นได้ไฟล์เก่าจากแคช)
+  const DICT_SRC = me && me.src ? (u => { u.search = new URL(me.src).search; return u.href; })(new URL('i18n-en.js', me.src)) : 'assets/js/i18n-en.js';
+  let dictP = null;
+  function loadDict() {
+    if (WM.I18N_EN) return Promise.resolve(true);
+    if (!dictP) {
+      dictP = new Promise(resolve => {
+        const s = document.createElement('script');
+        s.src = DICT_SRC;
+        s.async = false;
+        s.onload = () => resolve(!!WM.I18N_EN);
+        s.onerror = () => { dictP = null; resolve(false); };   // โหลดไม่ได้ = อยู่ภาษาไทยต่อ · ลองใหม่ได้ตอนสลับภาษาครั้งหน้า
+        (document.head || document.documentElement).appendChild(s);
+      });
+    }
+    return dictP;
+  }
 
   // ---- พจนานุกรม ----
   let exact = null, pats = null;
@@ -70,7 +96,7 @@
   function translate(s) {
     if (lang !== 'en' || !s || !TH.test(s)) return s;
     if (cache.has(s)) return cache.get(s);
-    if (!exact) build();
+    if (!exact) { if (!WM.I18N_EN) return s; build(); }
     const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(s);
     const core = norm(m[2]);
     let out = one(core);
@@ -119,20 +145,22 @@
     }
     return false;
   };
-  function doText(node) {
+  // inTree = มาจากการไล่ทั้งก้อน (ตรวจบรรพบุรุษไปแล้ว) ไม่ต้องไล่ขึ้นไปตรวจซ้ำทุกโหนด
+  function doText(node, inTree) {
     const v = node.data;
     if (doneText.get(node) === v || !TH.test(v)) return;
-    if (!node.parentElement || skipEl(node.parentElement)) return;
+    if (!node.parentElement || (!inTree && skipEl(node.parentElement))) return;
     const out = translate(v);
     origText.set(node, v);
     if (out !== v) { doneText.set(node, out); node.data = out; }
   }
-  function doAttrs(el) {
-    if (skipEl(el)) return;
-    let o = origAttr.get(el);
+  function doAttrs(el, inTree) {
+    if (!el.hasAttributes()) return;
+    let o = origAttr.get(el), checked = inTree;
     for (const a of ATTRS) {
       const v = el.getAttribute(a);
       if (!v || !TH.test(v)) continue;
+      if (!checked) { if (skipEl(el)) return; checked = true; }
       if (o && o['$' + a] === v) continue;     // ค่าที่เราเขียนเอง
       const out = translate(v);
       if (out === v) continue;
@@ -141,25 +169,51 @@
       el.setAttribute(a, out);
     }
   }
+  const reject = n => SKIP_TAGS.has(n.tagName) || n.getAttribute('translate') === 'no' || n.isContentEditable;
   function doTree(root) {
     if (lang !== 'en' || !root) return;
     if (root.nodeType === 3) { doText(root); return; }
     if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return;
-    if (root.nodeType === 1) { if (skipEl(root)) return; doAttrs(root); }
+    if (root.nodeType === 1) {
+      if (skipEl(root)) return;
+      doAttrs(root);
+      if (NO_TEXT.has(root.tagName)) return;
+      // ก้อนที่ไม่มีภาษาไทยในข้อความเลย (ตัวเลข สถานะ ไอคอน) — ตรวจแค่แอตทริบิวต์ ไม่ต้องไล่ทีละโหนด
+      if (!TH.test(root.textContent)) { for (const el of root.querySelectorAll(ATTR_SEL)) doAttrs(el); return; }
+    }
     const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-      acceptNode: n => (n.nodeType === 1 && (SKIP_TAGS.has(n.tagName) || n.getAttribute('translate') === 'no' || n.isContentEditable) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
+      acceptNode: n => {
+        if (n.nodeType !== 1) return NodeFilter.FILTER_ACCEPT;
+        if (reject(n)) return NodeFilter.FILTER_REJECT;
+        if (NO_TEXT.has(n.tagName)) { doAttrs(n, true); return NodeFilter.FILTER_REJECT; }
+        return NodeFilter.FILTER_ACCEPT;
+      }
     });
-    for (let n = w.nextNode(); n; n = w.nextNode()) n.nodeType === 3 ? doText(n) : doAttrs(n);
+    for (let n = w.nextNode(); n; n = w.nextNode()) n.nodeType === 3 ? doText(n, true) : doAttrs(n, true);
   }
+  // เฝ้าดูการเปลี่ยนแปลงเฉพาะตอนเป็นภาษาอังกฤษ (โหมดไทยไม่เฝ้าเลย — ไม่มีงานต่อการเปลี่ยนข้อความทุกครั้ง)
+  // ในหนึ่งรอบ: รวมโหนดซ้ำ · ข้ามโหนดที่ถูกถอดออกไปแล้ว · ข้ามโหนดลูกของก้อนที่กำลังแปลทั้งก้อนอยู่แล้ว
   const mo = new MutationObserver(recs => {
     if (lang !== 'en') return;
+    const roots = new Set(), texts = new Set(), attrs = new Set();
     for (const r of recs) {
-      if (r.type === 'childList') r.addedNodes.forEach(doTree);
-      else if (r.type === 'characterData') doText(r.target);
-      else if (r.type === 'attributes') doAttrs(r.target);
+      if (r.type === 'childList') { for (const n of r.addedNodes) if (n.isConnected) roots.add(n); }
+      else if (r.type === 'characterData') texts.add(r.target);
+      else if (r.type === 'attributes') attrs.add(r.target);
     }
+    const covered = n => { for (let p = n.parentNode; p; p = p.parentNode) if (roots.has(p)) return true; return false; };
+    for (const n of roots) if (roots.size === 1 || !covered(n)) doTree(n);
+    for (const n of texts) if (n.isConnected && !roots.has(n)) doText(n);
+    for (const el of attrs) if (el.isConnected && !roots.has(el)) doAttrs(el);
+    mo.takeRecords();   // ทิ้งการเปลี่ยนแปลงที่เราเพิ่งเขียนเอง (คำแปล) — ไม่ต้องวนกลับมาตรวจอีกรอบ
   });
-  mo.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+  const MO_OPTS = { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS };
+  let watching = false;
+  function watch(on) {
+    if (on === watching) return;
+    watching = on;
+    if (on) mo.observe(document.documentElement, MO_OPTS); else { mo.takeRecords(); mo.disconnect(); }
+  }
 
   // กลับเป็นไทย: คืนข้อความต้นฉบับทุกจุดที่แปลไว้ (ข้อความที่โค้ดเขียนใหม่ภายหลังเป็นไทยอยู่แล้ว)
   function restoreTree(root) {
@@ -170,29 +224,62 @@
     }
   }
   const listeners = new Set();
-  function setLang(v) {
-    v = v === 'en' ? 'en' : 'th';
+  // เปลี่ยนภาษาของหน้าจอจริง (เรียกเมื่อมีพจนานุกรมแล้วเท่านั้นสำหรับภาษาอังกฤษ)
+  function apply(v) {
     if (v === lang) return;
     lang = v;
-    try { localStorage.setItem(KEY, v); } catch (e) {}
     document.documentElement.lang = v;
     cache.clear();
-    if (v === 'en') doTree(document.documentElement); else restoreTree(document.documentElement);
+    if (v === 'en') { watch(true); doTree(document.documentElement); mo.takeRecords(); } else { watch(false); restoreTree(document.documentElement); }
     if (document.title) document.title = t(TITLE);
     listeners.forEach(fn => { try { fn(v); } catch (e) {} });
   }
+  function setLang(v) {
+    v = v === 'en' ? 'en' : 'th';
+    want = v;
+    try { localStorage.setItem(KEY, v); } catch (e) {}
+    if (v === 'en' && !WM.I18N_EN) { loadDict().then(okd => { if (okd && want === 'en') apply('en'); }); return; }
+    apply(v);
+  }
   const t = s => translate(s);
   const TITLE = document.title;
-  document.documentElement.lang = lang;
-  if (lang === 'en') {
-    document.title = translate(TITLE);
-    const first = () => doTree(document.documentElement);
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', first, { once: true }); else first();
+
+  // เปิดแอปเป็นภาษาอังกฤษ: ซ่อนหน้าไว้จนกว่าพจนานุกรมมาถึง (ไม่เห็นภาษาไทยแวบก่อน) แล้วค่อยให้แอปเริ่มทำงาน
+  // (app.js รอผ่าน WebMix.i18n.whenReady) · โหลดช้าผิดปกติ/ไม่สำเร็จ → เริ่มเป็นไทยไปก่อน มาถึงทีหลังค่อยสลับ
+  let isReady = true;
+  const waiting = [];
+  const markReady = () => {
+    if (isReady) return;
+    isReady = true;
+    document.documentElement.classList.remove('i18n-wait');
+    waiting.splice(0).forEach(fn => { try { fn(); } catch (e) { setTimeout(() => { throw e; }); } });
+  };
+  if (want === 'en') {
+    if (WM.I18N_EN) apply('en');
+    else {
+      isReady = false;
+      document.documentElement.lang = 'en';
+      document.documentElement.classList.add('i18n-wait');
+      const st = document.createElement('style');
+      st.textContent = 'html.i18n-wait body{visibility:hidden}';
+      (document.head || document.documentElement).appendChild(st);
+      const timer = setTimeout(markReady, 5000);
+      loadDict().then(okd => {
+        clearTimeout(timer);
+        if (okd && want === 'en') apply('en'); else document.documentElement.lang = lang;
+        markReady();
+      });
+    }
   }
+  const readyP = new Promise(r => { if (isReady) r(); else waiting.push(r); });
 
   WM.i18n = {
     get lang() { return lang; },
     setLang, t,
+    // พร้อมใช้ (ภาษาเริ่มต้นตั้งเสร็จ รวมถึงโหลดพจนานุกรมถ้าเปิดเป็นอังกฤษ): เรียกทันทีถ้าพร้อมแล้ว ไม่งั้นรอ
+    whenReady(fn) { if (isReady) fn(); else waiting.push(fn); },
+    ready: readyP,
+    loadDict,
     onChange: fn => listeners.add(fn),
     // ตรวจความครบ (ชุดทดสอบ): ข้อความไทยที่ยังเหลืออยู่บนหน้าจอ
     leftovers(root = document.body) {

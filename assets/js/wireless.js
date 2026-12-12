@@ -1,7 +1,7 @@
 /* wireless */
 (function (WM) {
   'use strict';
-  const { $, b64url, desktop, peerOptionsFromSig, store, toast, uid } = WM;
+  const { $, b64url, desktop, loadPeer, peerOptionsFromSig, store, toast, uid } = WM;
 
   // studio = สิ่งที่ใช้จากสตูดิโอ (app.js): addStreamInput, attachStream, cardSub, gatewayProblem, guestReturnStream, renderInputs, renderMixer, setInputStatus, tuneGuestReturn, updateStatus, H, audio, camCtl, gatewayUrl, guestPeerId, inputs, isOnAir, pageBase, pgmCanvas, remoteCtl, show, state
   // ค่า (ไม่ใช่ฟังก์ชัน) อ่านผ่าน studio.ชื่อ เสมอ — ได้ค่าล่าสุด และสร้างโมดูลได้ก่อนที่ app.js จะประกาศค่านั้น
@@ -30,8 +30,10 @@
       async init() {
         let id = store.raw('webmix-host-id');
         if (!id) { id = 'webmix-' + uid().slice(0, 6); store.setRaw('webmix-host-id', id); }
+        const peerLib = loadPeer();   // PeerJS โหลดจากเน็ตตอนนี้ (ไม่ได้อยู่ใน index.html — เปิดแอปไม่ต้องรอเน็ต)
         if (desktop) await desktop.ready;
         this.sig = await this.fetchSig();
+        await peerLib;
         this.create(id, 0);
       },
       async restart() {

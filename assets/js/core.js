@@ -115,7 +115,47 @@ window.WebMix = window.WebMix || {};
     return { host: sig.h, port: sig.p, path: sig.pa || '/peerjs', secure: !!sig.s, config };
   }
 
+  /* ------------------------------------------------- โหลดสคริปต์เมื่อใช้ */
+  // ไม่ใส่ใน index.html เพื่อให้เปิดแอปเร็ว (ไม่รอเน็ต / ไม่โหลดของที่หน้านี้ไม่ใช้) — โหลดตอนจะใช้จริง
+  const scripts = new Map();
+  // ?v=<รุ่น> ของ core.js เอง (GitHub Pages ต่อท้ายไฟล์ใน index.html) ต่อให้ไฟล์ของเราที่โหลดทีหลังด้วย — ไม่ได้ไฟล์เก่าจากแคช
+  const VER = (() => { try { return new URL(document.currentScript.src).search; } catch (e) { return ''; } })();
+  function loadScript(src) {
+    if (/^assets\//.test(src) && VER && !src.includes('?')) src += VER;
+    if (!scripts.has(src)) {
+      scripts.set(src, new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = src;
+        s.async = false;   // หลายไฟล์ที่ขอพร้อมกันทำงานตามลำดับที่ขอ
+        s.onload = () => resolve();
+        s.onerror = () => { scripts.delete(src); s.remove(); reject(new Error('load failed: ' + src)); };
+        document.head.appendChild(s);
+      }));
+    }
+    return scripts.get(src);
+  }
+  // PeerJS (สัญญาณ WebRTC ของกล้องมือถือ/รีโมต/แขก) อยู่บนอินเทอร์เน็ต — ไม่ให้หน้าเว็บรอตอนเปิด
+  // คืน true เมื่อมี window.Peer · โหลดไม่ได้ (ออฟไลน์) = false แล้วลองใหม่ได้ครั้งหน้า
+  const PEERJS_SRC = 'https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js';
+  function loadPeer(timeoutMs = 20000) {
+    if (typeof window.Peer !== 'undefined') return Promise.resolve(true);
+    return new Promise(resolve => {
+      const timer = setTimeout(() => resolve(typeof window.Peer !== 'undefined'), timeoutMs);
+      loadScript(PEERJS_SRC).then(() => true, () => false).then(() => { clearTimeout(timer); resolve(typeof window.Peer !== 'undefined'); });
+    });
+  }
+  // หน้ากล้องมือถือ (?call=) ใช้ caller.js + procam.js — หน้าสตูดิโอไม่ต้องโหลด · ตัวจริงเขียนทับ WM.initCaller เมื่อโหลดเสร็จ
+  const LAZY = { initCaller: ['assets/js/procam.js', 'assets/js/caller.js'] };
+  for (const [name, files] of Object.entries(LAZY)) {
+    const stub = function (...args) {
+      return Promise.all(files.map(loadScript)).then(() => {
+        if (WM[name] === stub) throw new Error(name + ' missing after load');
+        return WM[name](...args);
+      }, () => { toast('โหลดส่วนประกอบของหน้าไม่สำเร็จ — ตรวจการเชื่อมต่อแล้วรีเฟรช', 'error', 60000); });
+    };
+    if (!WM[name]) WM[name] = stub;
+  }
 
   Object.assign(WM, { $, $$, clamp, uid, pad2, esc, icon, fmtDuration, fmtBytes, stamp, easeInOut, easeOut, isIOS, FONT, MONO,
-    downloadBlob, store, toast, keepScreenOn, b64url, unb64url, peerOptionsFromSig });
+    downloadBlob, store, toast, keepScreenOn, b64url, unb64url, peerOptionsFromSig, loadScript, loadPeer });
 })(window.WebMix);
