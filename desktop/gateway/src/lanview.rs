@@ -370,10 +370,7 @@ html,body{margin:0;height:100%;background:#000;color:#e8eaf0;font:15px system-ui
 pub struct Segmenter {
     dir: PathBuf,
     rest: Vec<u8>,
-    pat: Option<Vec<u8>>,
-    pmt_pid: Option<u16>,
-    pmt: Option<Vec<u8>>,
-    video_pid: Option<u16>,
+    psi: TsPsi,
     cur: Vec<u8>,
     cur_pts: Option<u64>,
     last_pts: Option<u64>,
@@ -382,7 +379,7 @@ pub struct Segmenter {
     list: std::collections::VecDeque<(u64, f64)>,
 }
 
-const TS: usize = 188;
+pub(crate) const TS: usize = 188;
 const LIST_SIZE: usize = 6;
 const MIN_SEG: u64 = 90_000 * 18 / 10;
 const MAX_SEG: u64 = 90_000 * 8;
@@ -396,10 +393,7 @@ impl Segmenter {
         Self {
             dir,
             rest: Vec::new(),
-            pat: None,
-            pmt_pid: None,
-            pmt: None,
-            video_pid: None,
+            psi: TsPsi::default(),
             cur: Vec::new(),
             cur_pts: None,
             last_pts: None,
@@ -430,52 +424,14 @@ impl Segmenter {
     }
 
     fn packet(&mut self, p: &[u8; TS]) -> std::io::Result<()> {
-        let pid = (((p[1] & 0x1f) as u16) << 8) | p[2] as u16;
-        let pusi = p[1] & 0x40 != 0;
-        let has_af = p[3] & 0x20 != 0;
-        let has_payload = p[3] & 0x10 != 0;
-        let start = if has_af { 5 + p[4] as usize } else { 4 };
-        if pid == 0 && pusi && has_payload && start < TS {
-            self.pat = Some(p.to_vec());
-            // PAT: pointer → ตาราง → โปรแกรมแรกที่ไม่ใช่ 0
-            let t = start + 1 + p[start] as usize;
-            if t + 12 <= TS {
-                let len = (((p[t + 1] & 0x0f) as usize) << 8) | p[t + 2] as usize;
-                let mut k = t + 8;
-                while k + 4 <= (t + 3 + len).saturating_sub(4).min(TS) {
-                    let prog = ((p[k] as u16) << 8) | p[k + 1] as u16;
-                    if prog != 0 {
-                        self.pmt_pid = Some((((p[k + 2] & 0x1f) as u16) << 8) | p[k + 3] as u16);
-                        break;
-                    }
-                    k += 4;
-                }
-            }
+        let k = self.psi.inspect(p);
+        if k.table {
             return Ok(());
         }
-        if Some(pid) == self.pmt_pid && pusi && has_payload && start < TS {
-            self.pmt = Some(p.to_vec());
-            let t = start + 1 + p[start] as usize;
-            if t + 12 <= TS {
-                let len = (((p[t + 1] & 0x0f) as usize) << 8) | p[t + 2] as usize;
-                let end = (t + 3 + len).saturating_sub(4).min(TS);
-                let info = (((p[t + 10] & 0x0f) as usize) << 8) | p[t + 11] as usize;
-                let mut k = t + 12 + info;
-                while k + 5 <= end {
-                    let ty = p[k];
-                    let es = (((p[k + 1] & 0x1f) as u16) << 8) | p[k + 2] as u16;
-                    let el = (((p[k + 3] & 0x0f) as usize) << 8) | p[k + 4] as usize;
-                    if ty == 0x1b && self.video_pid.is_none() {
-                        self.video_pid = Some(es);
-                    }
-                    k += 5 + el;
-                }
-            }
-            return Ok(());
-        }
-        if Some(pid) == self.video_pid && pusi && has_payload {
-            let rai = has_af && p[4] > 0 && p[5] & 0x40 != 0;
-            let pts = pes_pts(p, start);
+        let pid = k.pid;
+        if k.video_start {
+            let rai = k.rai;
+            let pts = pes_pts(p, k.start);
             if let Some(t) = pts {
                 self.last_pts = Some(t);
             }
@@ -492,7 +448,7 @@ impl Segmenter {
                     self.finish(pts_diff(a, now) as f64 / 90_000.0)?;
                 }
                 self.cur.clear();
-                if let (Some(pat), Some(pmt)) = (&self.pat, &self.pmt) {
+                if let Some((pat, pmt)) = self.psi.tables() {
                     self.cur.extend_from_slice(pat);
                     self.cur.extend_from_slice(pmt);
                 }
@@ -500,7 +456,7 @@ impl Segmenter {
             }
         }
         // ก่อนคีย์เฟรมแรก: ทิ้ง (เล่นไม่ได้)
-        if self.cur_pts.is_some() && pid != 0 && Some(pid) != self.pmt_pid {
+        if self.cur_pts.is_some() && pid != 0 && Some(pid) != self.psi.pmt_pid {
             self.cur.extend_from_slice(p);
         }
         Ok(())
@@ -535,6 +491,172 @@ impl Segmenter {
         let tmp = self.dir.join("index.m3u8.tmp");
         std::fs::write(&tmp, m)?;
         std::fs::rename(&tmp, self.dir.join("index.m3u8"))
+    }
+}
+
+/// What `TsPsi::inspect` learned about one MPEG-TS packet.
+pub(crate) struct TsPacket {
+    pub pid: u16,
+    /// Offset of the payload (after the adaptation field).
+    pub start: usize,
+    /// The packet starts a PAT or PMT section (already remembered by `TsPsi`).
+    pub table: bool,
+    /// The packet starts a PES (of any elementary stream, not a PSI table).
+    pub pes_start: bool,
+    /// The packet starts a PES of the video stream.
+    pub video_start: bool,
+    /// ... and its adaptation field has random_access_indicator set (= a keyframe begins here).
+    pub rai: bool,
+}
+
+/// Program tables of an MPEG-TS stream: the latest PAT and PMT packets and the H.264 video PID.
+/// Shared by the HLS segmenter and the gateway's output backlog control (`TsChunker`).
+#[derive(Default)]
+pub(crate) struct TsPsi {
+    pat: Option<Vec<u8>>,
+    pmt_pid: Option<u16>,
+    pmt: Option<Vec<u8>>,
+    video_pid: Option<u16>,
+}
+
+impl TsPsi {
+    /// The latest PAT and PMT packets (prepend them when a decoder joins / resumes mid-stream).
+    pub(crate) fn tables(&self) -> Option<(&[u8], &[u8])> {
+        Some((self.pat.as_deref()?, self.pmt.as_deref()?))
+    }
+
+    /// The video PID is known, so keyframes can be recognised.
+    pub(crate) fn has_video(&self) -> bool {
+        self.video_pid.is_some()
+    }
+
+    pub(crate) fn inspect(&mut self, p: &[u8; TS]) -> TsPacket {
+        let pid = (((p[1] & 0x1f) as u16) << 8) | p[2] as u16;
+        let pusi = p[1] & 0x40 != 0;
+        let has_af = p[3] & 0x20 != 0;
+        let has_payload = p[3] & 0x10 != 0;
+        let start = if has_af { 5 + p[4] as usize } else { 4 };
+        let mut pk = TsPacket {
+            pid,
+            start,
+            table: false,
+            pes_start: false,
+            video_start: false,
+            rai: false,
+        };
+        if pid == 0 && pusi && has_payload && start < TS {
+            pk.table = true;
+            self.pat = Some(p.to_vec());
+            // PAT: pointer → ตาราง → โปรแกรมแรกที่ไม่ใช่ 0
+            let t = start + 1 + p[start] as usize;
+            if t + 12 <= TS {
+                let len = (((p[t + 1] & 0x0f) as usize) << 8) | p[t + 2] as usize;
+                let mut k = t + 8;
+                while k + 4 <= (t + 3 + len).saturating_sub(4).min(TS) {
+                    let prog = ((p[k] as u16) << 8) | p[k + 1] as u16;
+                    if prog != 0 {
+                        self.pmt_pid = Some((((p[k + 2] & 0x1f) as u16) << 8) | p[k + 3] as u16);
+                        break;
+                    }
+                    k += 4;
+                }
+            }
+            return pk;
+        }
+        if Some(pid) == self.pmt_pid && pusi && has_payload && start < TS {
+            pk.table = true;
+            self.pmt = Some(p.to_vec());
+            let t = start + 1 + p[start] as usize;
+            if t + 12 <= TS {
+                let len = (((p[t + 1] & 0x0f) as usize) << 8) | p[t + 2] as usize;
+                let end = (t + 3 + len).saturating_sub(4).min(TS);
+                let info = (((p[t + 10] & 0x0f) as usize) << 8) | p[t + 11] as usize;
+                let mut k = t + 12 + info;
+                while k + 5 <= end {
+                    let ty = p[k];
+                    let es = (((p[k + 1] & 0x1f) as u16) << 8) | p[k + 2] as u16;
+                    let el = (((p[k + 3] & 0x0f) as usize) << 8) | p[k + 4] as usize;
+                    if ty == 0x1b && self.video_pid.is_none() {
+                        self.video_pid = Some(es);
+                    }
+                    k += 5 + el;
+                }
+            }
+            return pk;
+        }
+        pk.pes_start = pusi && has_payload && pid != 0;
+        if Some(pid) == self.video_pid && pk.pes_start {
+            pk.video_start = true;
+            pk.rai = has_af && p[4] > 0 && p[5] & 0x40 != 0;
+        }
+        pk
+    }
+}
+
+/// Where a chunk from `TsChunker` begins.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Cut {
+    /// Begins a video keyframe (video PID, payload_unit_start + random_access_indicator).
+    pub key: bool,
+    /// Begins a PES (or PSI section): a safe place to start dropping. Other chunks continue the
+    /// PES of the previous chunk (the pipe read ended inside it).
+    pub start: bool,
+}
+
+pub(crate) struct TsChunk {
+    pub data: Vec<u8>,
+    pub cut: Cut,
+}
+
+/// Re-cuts an MPEG-TS byte stream (arbitrary pipe reads) into whole-packet chunks and starts a new
+/// chunk at every PES start. ffmpeg's muxer writes each PES contiguously, so dropping from a
+/// `cut.start` chunk up to a `cut.key` chunk never leaves a truncated frame behind.
+/// A chunk also ends where a read ends (no added latency); the next one is then a continuation.
+/// A partial trailing packet waits for the next read.
+#[derive(Default)]
+pub(crate) struct TsChunker {
+    psi: TsPsi,
+    rest: Vec<u8>,
+}
+
+impl TsChunker {
+    pub(crate) fn psi(&self) -> &TsPsi {
+        &self.psi
+    }
+
+    pub(crate) fn push(&mut self, data: &[u8]) -> Vec<TsChunk> {
+        self.rest.extend_from_slice(data);
+        let mut out = Vec::new();
+        let mut cur: Vec<u8> = Vec::with_capacity(self.rest.len());
+        let mut cut = Cut::default();
+        let mut i = 0;
+        while self.rest.len() >= i + TS {
+            if self.rest[i] != 0x47 {
+                i += 1;
+                continue;
+            }
+            let pkt: [u8; TS] = self.rest[i..i + TS].try_into().unwrap();
+            i += TS;
+            let k = self.psi.inspect(&pkt);
+            if k.pes_start && !cur.is_empty() {
+                out.push(TsChunk {
+                    data: std::mem::take(&mut cur),
+                    cut,
+                });
+            }
+            if cur.is_empty() {
+                cut = Cut {
+                    key: k.video_start && k.rai,
+                    start: k.pes_start || k.table,
+                };
+            }
+            cur.extend_from_slice(&pkt);
+        }
+        self.rest.drain(..i);
+        if !cur.is_empty() {
+            out.push(TsChunk { data: cur, cut });
+        }
+        out
     }
 }
 

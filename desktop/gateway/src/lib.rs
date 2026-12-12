@@ -9,7 +9,7 @@
 //!   client → { "type": "probe", "destination": { "id", "name", "url" } }  ตรวจการเชื่อมต่อและรหัสสตรีมโดยไม่ส่งภาพ (ไม่ขึ้นไลฟ์)
 //!   server → { "type": "probe", "id", "ok", "message" }
 //!   client → { "type": "start", "destinations": [] }  ทดสอบเข้ารหัสอย่างเดียว — status.rx = kbps ที่รับจากไคลเอนต์
-//!   server → { "type": "status", "destinations": [{ "id", "name", "state", "message", "kbps", "lag" }], "encoder": { "speed", "fps" } | null }
+//!   server → { "type": "status", "destinations": [{ "id", "name", "state", "message", "kbps", "lag", "drops", "dropped_ms" }], "encoder": { "speed", "fps" } | null }
 //!
 //! พารามิเตอร์ของ URL: fps, vb (kbps), res (ความสูง) · vcopy=1 = วิดีโอที่ส่งมาเป็น H.264 อยู่แล้ว (เช่นจาก WebCodecs
 //! ด้วยชิปของมือถือ) → ใช้ต่อได้เลยไม่เข้ารหัสซ้ำ เข้ารหัสเฉพาะเสียงเป็น AAC
@@ -44,8 +44,16 @@ use tokio_tungstenite::tungstenite::Message;
 
 const MAX_KBPS: u32 = 51_000;
 const RETRY: Duration = Duration::from_secs(5);
-/// ข้อมูลที่ค้างส่งไปปลายทางที่ช้าได้สูงสุดกี่ชิ้น (เกินแล้วทิ้ง ไม่ให้หน่วยความจำบวม)
-const DEST_QUEUE: usize = 512;
+/// Channel slots per destination / vertical encoder feed. Only a safety net: the real limit is
+/// bytes (`dest_backlog_cap`), and a full channel is handled like going over that limit.
+const DEST_QUEUE: usize = 4096;
+/// Output a slow destination (or the vertical encoder feed) may lag behind, in seconds of stream.
+/// Over this the gateway drops whole chunks until the next keyframe (see `OutGate`).
+const DEST_BACKLOG_SECS: u64 = 3;
+/// Limit used when the stream bitrate is unknown (kbps = 0).
+const DEST_BACKLOG_FALLBACK: u64 = 24 << 20;
+/// Lower bound so a keyframe chunk always fits at very low bitrates.
+const DEST_BACKLOG_MIN: u64 = 1 << 20;
 /// ปลายทางที่ไลฟ์อยู่แล้วหลุด → ลองใหม่เร็ว (ปลายทางที่ยังไม่เคยขึ้นใช้ RETRY ตามเดิม กันยิงซ้ำตอนคีย์ผิด)
 const RETRY_LIVE: Duration = Duration::from_secs(1);
 /// ตัวเข้ารหัสล่มแล้วเริ่มใหม่ได้ไม่เกินกี่ครั้งต่อนาที (เกินนี้ = ปิดการเชื่อมต่อให้แอปต่อใหม่เองแบบเดิม)
@@ -73,6 +81,140 @@ fn input_backlog_cap(kbps: u32) -> usize {
         return INPUT_BACKLOG_FALLBACK;
     }
     ((kbps as usize + 160) * 1000 / 8 * INPUT_BACKLOG_SECS).max(INPUT_BACKLOG_MIN)
+}
+
+/// Bytes of encoded output (video + 160 kbps of audio/overhead) that may wait for one destination.
+fn dest_backlog_cap(kbps: u32) -> u64 {
+    if kbps == 0 {
+        return DEST_BACKLOG_FALLBACK;
+    }
+    ((kbps as u64 + 160) * 1000 / 8 * DEST_BACKLOG_SECS).max(DEST_BACKLOG_MIN)
+}
+
+/// Backlog control for one output (destination ffmpeg / LiveLan / vertical encoder) of the encoded
+/// MPEG-TS. Encoded video cannot be thinned arbitrarily (a missing piece of a GOP = macroblocking /
+/// decoder reset), so when the output's backlog goes over the limit the gate drops *whole chunks*
+/// until a chunk that starts a video keyframe, and resumes there only once the backlog has fallen
+/// below half the limit — with the cached PAT + PMT in front so the decoder can join cleanly.
+#[derive(Default)]
+struct OutGate {
+    dropping: bool,
+    /// Waiting for the first keyframe of a freshly started output (not counted as drops).
+    starting: bool,
+    /// Drop episodes (each one = a jump forward to a later keyframe).
+    drops: u64,
+    dropped_bytes: u64,
+}
+
+impl OutGate {
+    /// A new output joins mid-stream: start it at a keyframe with PAT + PMT.
+    fn starting() -> Self {
+        Self {
+            dropping: true,
+            starting: true,
+            ..Self::default()
+        }
+    }
+
+    /// The output's process was (re)started: join at the next keyframe, keep the drop counters.
+    fn restart(&mut self) {
+        self.dropping = true;
+        self.starting = true;
+    }
+
+    /// What (if anything) to queue for this output. `cut` = where the chunk begins (keyframe /
+    /// PES start), `queued` = bytes already waiting for the output, `cap` = limit in bytes.
+    fn admit(
+        &mut self,
+        chunk: &Arc<Vec<u8>>,
+        cut: lanview::Cut,
+        queued: u64,
+        cap: u64,
+        psi: &lanview::TsPsi,
+    ) -> Option<Arc<Vec<u8>>> {
+        let n = chunk.len() as u64;
+        if self.dropping {
+            // no video PID known (not TS / tables not seen yet) → keyframes cannot be found, resume anywhere
+            let at_key = cut.key || !psi.has_video();
+            if !at_key || queued > cap / 2 {
+                if !self.starting {
+                    self.dropped_bytes += n;
+                }
+                return None;
+            }
+            self.dropping = false;
+            self.starting = false;
+            if let (true, Some((pat, pmt))) = (cut.key, psi.tables()) {
+                let mut v = Vec::with_capacity(pat.len() + pmt.len() + chunk.len());
+                v.extend_from_slice(pat);
+                v.extend_from_slice(pmt);
+                v.extend_from_slice(chunk);
+                return Some(Arc::new(v));
+            }
+            return Some(chunk.clone());
+        }
+        // start dropping only where a PES begins (a continuation finishes its frame: over by ≤ 1 PES)
+        if queued + n > cap && (cut.start || !psi.has_video()) {
+            self.overflow(n);
+            return None;
+        }
+        Some(chunk.clone())
+    }
+
+    /// Over the limit (or the channel is full): drop until the next keyframe.
+    fn overflow(&mut self, n: u64) {
+        self.dropping = true;
+        self.drops += 1;
+        self.dropped_bytes += n;
+    }
+
+    /// Admit and queue `chunk`; returns the bytes queued (0 = dropped).
+    fn offer(
+        &mut self,
+        tx: &mpsc::Sender<Arc<Vec<u8>>>,
+        queued: &AtomicU64,
+        chunk: &Arc<Vec<u8>>,
+        cut: lanview::Cut,
+        cap: u64,
+        psi: &lanview::TsPsi,
+    ) -> u64 {
+        let Some(c) = self.admit(chunk, cut, queued.load(Ordering::Relaxed), cap, psi) else {
+            return 0;
+        };
+        let n = c.len() as u64;
+        // count before sending so the writer's fetch_sub never runs ahead of the add
+        queued.fetch_add(n, Ordering::Relaxed);
+        match tx.try_send(c) {
+            Ok(()) => n,
+            Err(e) => {
+                queued.fetch_sub(n, Ordering::Relaxed);
+                if matches!(e, mpsc::error::TrySendError::Full(_)) {
+                    self.overflow(chunk.len() as u64);
+                }
+                0
+            }
+        }
+    }
+}
+
+/// Release `n` bytes from an output's backlog counter once they were written.
+fn release(queued: &AtomicU64, n: usize) {
+    let mut cur = queued.load(Ordering::Relaxed);
+    loop {
+        let next = cur.saturating_sub(n as u64);
+        match queued.compare_exchange_weak(cur, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break,
+            Err(actual) => cur = actual,
+        }
+    }
+}
+
+/// Vertical (9:16) encoder fed with the Program MPEG-TS.
+struct VerticalFeed {
+    mode: String,
+    tx: mpsc::Sender<Arc<Vec<u8>>>,
+    queued: Arc<AtomicU64>,
+    gate: OutGate,
 }
 
 /// Bytes queued for the encoder's stdin but not yet written to it.
@@ -961,6 +1103,8 @@ struct Dest {
     tx: Option<mpsc::Sender<Arc<Vec<u8>>>>,
     /// ไบต์ที่รอส่งให้ ffmpeg ของปลายทางนี้ — เพิ่มขึ้นเรื่อย ๆ = เน็ตขาออกไปปลายทางไม่พอ
     queued: Arc<AtomicU64>,
+    /// Backlog limit / keyframe-aligned dropping for this destination (`drops`, `dropped_ms` in status)
+    gate: OutGate,
     /// รุ่นของโปรเซส — ใช้แยกโปรเซสเก่าที่ปิดช้าออกจากตัวใหม่
     generation: u64,
 }
@@ -971,7 +1115,7 @@ struct State {
     encoder_started: bool,
     encoder_stats: Option<(f64, f64)>,
     /// ตัวเข้ารหัสภาพแนวตั้ง (แบบ, ช่องส่ง MPEG-TS ของ Program เข้าไป)
-    verticals: Vec<(String, mpsc::Sender<Arc<Vec<u8>>>)>,
+    verticals: Vec<VerticalFeed>,
     closed: bool,
 }
 
@@ -1083,7 +1227,10 @@ impl Session {
                 let live = d.state == "live";
                 // lag = ข้อมูลที่ค้างอยู่ คิดเป็นมิลลิวินาทีของสตรีม (ให้แอปลดบิตเรตเมื่อค้างมาก)
                 let lag = if live { d.queued.load(Ordering::Relaxed) * 8 / (self.kbps as u64 + 160) } else { 0 };
-                json!({ "id": d.id, "name": d.name, "state": d.state, "message": d.message, "kbps": if live { d.kbps } else { 0 }, "lag": lag })
+                // drops = times the gateway skipped ahead to a keyframe because the destination was too slow,
+                // dropped_ms = stream skipped in total (same unit as lag)
+                let dropped_ms = d.gate.dropped_bytes * 8 / (self.kbps as u64 + 160);
+                json!({ "id": d.id, "name": d.name, "state": d.state, "message": d.message, "kbps": if live { d.kbps } else { 0 }, "lag": lag, "drops": d.gate.drops, "dropped_ms": dropped_ms })
             })
             .collect();
         let encoder = st
@@ -1391,23 +1538,28 @@ impl Session {
             let s = self.clone();
             tokio::spawn(async move {
                 let mut buf = vec![0u8; 188 * 700];
+                let mut ts = lanview::TsChunker::default();
+                let cap = dest_backlog_cap(s.kbps);
                 loop {
                     match stdout.read(&mut buf).await {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            let chunk = Arc::new(buf[..n].to_vec());
+                            let pieces = ts.push(&buf[..n]);
+                            let psi = ts.psi();
                             let mut st = s.st.lock().unwrap();
-                            for (_, tx) in st.verticals.iter() {
-                                let _ = tx.try_send(chunk.clone());
-                            }
-                            for d in st.dests.iter_mut() {
-                                if !d.vertical.is_empty() {
-                                    continue;
+                            let st = &mut *st;
+                            for piece in pieces {
+                                let (chunk, cut) = (Arc::new(piece.data), piece.cut);
+                                for v in st.verticals.iter_mut() {
+                                    v.gate.offer(&v.tx, &v.queued, &chunk, cut, cap, psi);
                                 }
-                                if let Some(tx) = &d.tx {
-                                    if tx.try_send(chunk.clone()).is_ok() {
-                                        d.bytes += n as u64;
-                                        d.queued.fetch_add(n as u64, Ordering::Relaxed);
+                                for d in st.dests.iter_mut() {
+                                    if !d.vertical.is_empty() {
+                                        continue;
+                                    }
+                                    if let Some(tx) = &d.tx {
+                                        d.bytes +=
+                                            d.gate.offer(tx, &d.queued, &chunk, cut, cap, psi);
                                     }
                                 }
                             }
@@ -1435,7 +1587,7 @@ impl Session {
     fn start_vertical(&self, mode: &str) {
         {
             let st = self.st.lock().unwrap();
-            if st.closed || st.verticals.iter().any(|(m, _)| m == mode) {
+            if st.closed || st.verticals.iter().any(|v| v.mode == mode) {
                 return;
             }
         }
@@ -1504,17 +1656,20 @@ impl Session {
             }
         };
         let (tx, mut rx) = mpsc::channel::<Arc<Vec<u8>>>(DEST_QUEUE);
-        self.st
-            .lock()
-            .unwrap()
-            .verticals
-            .push((mode.to_string(), tx.clone()));
+        let queued = Arc::new(AtomicU64::new(0));
+        self.st.lock().unwrap().verticals.push(VerticalFeed {
+            mode: mode.to_string(),
+            tx: tx.clone(),
+            queued: queued.clone(),
+            gate: OutGate::starting(),
+        });
         let mut stdin = child.stdin.take().unwrap();
         tokio::spawn(async move {
             while let Some(chunk) = rx.recv().await {
                 if stdin.write_all(&chunk).await.is_err() {
                     break;
                 }
+                release(&queued, chunk.len());
             }
         });
         {
@@ -1535,17 +1690,21 @@ impl Session {
             let mode = mode.to_string();
             tokio::spawn(async move {
                 let mut buf = vec![0u8; 188 * 700];
+                let mut ts = lanview::TsChunker::default();
+                let cap = dest_backlog_cap(s.kbps);
                 loop {
                     match stdout.read(&mut buf).await {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            let chunk = Arc::new(buf[..n].to_vec());
+                            let pieces = ts.push(&buf[..n]);
+                            let psi = ts.psi();
                             let mut st = s.st.lock().unwrap();
-                            for d in st.dests.iter_mut().filter(|d| d.vertical == mode) {
-                                if let Some(tx) = &d.tx {
-                                    if tx.try_send(chunk.clone()).is_ok() {
-                                        d.bytes += n as u64;
-                                        d.queued.fetch_add(n as u64, Ordering::Relaxed);
+                            for piece in pieces {
+                                let (chunk, cut) = (Arc::new(piece.data), piece.cut);
+                                for d in st.dests.iter_mut().filter(|d| d.vertical == mode) {
+                                    if let Some(tx) = &d.tx {
+                                        d.bytes +=
+                                            d.gate.offer(tx, &d.queued, &chunk, cut, cap, psi);
                                     }
                                 }
                             }
@@ -1562,7 +1721,7 @@ impl Session {
             let again = {
                 let mut st = s.st.lock().unwrap();
                 st.verticals
-                    .retain(|(m, t)| !(m == &mode && t.same_channel(&tx)));
+                    .retain(|v| !(v.mode == mode && v.tx.same_channel(&tx)));
                 !st.closed && st.dests.iter().any(|d| d.wanted && d.vertical == mode)
             };
             // ล่มระหว่างไลฟ์ → เริ่มใหม่ ถ้ายังมีปลายทางแนวตั้งแบบนี้อยู่
@@ -1807,6 +1966,7 @@ impl Session {
             if let Some(d) = st.dests.iter_mut().find(|d| d.id == id) {
                 d.tx = Some(tx);
                 d.queued = queued.clone();
+                d.gate.restart();
             }
         }
         let mut stdin = child.stdin.take().unwrap();
@@ -1815,10 +1975,7 @@ impl Session {
                 if stdin.write_all(&chunk).await.is_err() {
                     break;
                 }
-                queued.fetch_sub(
-                    (chunk.len() as u64).min(queued.load(Ordering::Relaxed)),
-                    Ordering::Relaxed,
-                );
+                release(&queued, chunk.len());
             }
         });
         let stdout = child.stdout.take().unwrap();
@@ -1962,6 +2119,7 @@ impl Session {
             {
                 d.tx = Some(tx);
                 d.queued = queued.clone();
+                d.gate.restart();
                 d.message = format!("ดูในเบราว์เซอร์: {}", reg.url);
             }
         }
@@ -1973,10 +2131,7 @@ impl Session {
             let mut err = String::new();
             let mut fails = 0u32;
             while let Some(chunk) = rx.recv().await {
-                queued.fetch_sub(
-                    (chunk.len() as u64).min(queued.load(Ordering::Relaxed)),
-                    Ordering::Relaxed,
-                );
+                release(&queued, chunk.len());
                 let before = seg.segments();
                 // เขียนไม่ได้ชั่วคราว (ดิสก์ยุ่ง / โฟลเดอร์ถูกลบ) = ข้ามช่วงนั้นแล้วเขียนต่อ · ล้มเหลวติดกันนานจึงหยุด
                 match seg.feed(&chunk) {
@@ -2041,7 +2196,15 @@ impl Session {
     ) {
         // ช่องข้อมูล MPEG-TS ไม่ได้ใช้ แต่ต้องมีไว้ให้คำสั่งหยุดปิดได้ (ทิ้งข้อมูลที่ส่งมา)
         let (tx, mut rx) = mpsc::channel::<Arc<Vec<u8>>>(DEST_QUEUE);
-        tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let queued = Arc::new(AtomicU64::new(0));
+        {
+            let queued = queued.clone();
+            tokio::spawn(async move {
+                while let Some(chunk) = rx.recv().await {
+                    release(&queued, chunk.len());
+                }
+            });
+        }
         {
             let mut st = self.st.lock().unwrap();
             if let Some(d) = st
@@ -2050,6 +2213,8 @@ impl Session {
                 .find(|d| d.id == id && d.generation == generation)
             {
                 d.tx = Some(tx);
+                d.queued = queued;
+                d.gate = OutGate::default();
             }
         }
         let rx = feed::subscribe();
@@ -2380,6 +2545,221 @@ pub fn hw_decoder(ffmpeg: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const VPID: u16 = 0x100;
+    const APID: u16 = 0x101;
+    const PMT_PID: u16 = 0x1000;
+
+    fn ts_header(pid: u16, pusi: bool) -> [u8; 188] {
+        let mut p = [0xffu8; 188];
+        p[0] = 0x47;
+        p[1] = (if pusi { 0x40 } else { 0 }) | (pid >> 8) as u8;
+        p[2] = pid as u8;
+        p[3] = 0x10; // payload only
+        p
+    }
+
+    fn pat() -> [u8; 188] {
+        let mut p = ts_header(0, true);
+        // pointer, table_id, section_length=13, tsid, version, section, last, program 1 → PMT_PID, CRC
+        let sec = [
+            0x00,
+            0x00,
+            0xb0,
+            0x0d,
+            0x00,
+            0x01,
+            0xc1,
+            0x00,
+            0x00,
+            0x00,
+            0x01,
+            0xe0 | (PMT_PID >> 8) as u8,
+            PMT_PID as u8,
+            0,
+            0,
+            0,
+            0,
+        ];
+        p[4..4 + sec.len()].copy_from_slice(&sec);
+        p
+    }
+
+    fn pmt() -> [u8; 188] {
+        let mut p = ts_header(PMT_PID, true);
+        // section_length = 9 (header after length) + 5 + 5 (two streams) + 4 (CRC) = 23
+        let sec = [
+            0x00,
+            0x02,
+            0xb0,
+            23,
+            0x00,
+            0x01,
+            0xc1,
+            0x00,
+            0x00,
+            0xe0 | (VPID >> 8) as u8,
+            VPID as u8,
+            0xf0,
+            0x00,
+            0x1b,
+            0xe0 | (VPID >> 8) as u8,
+            VPID as u8,
+            0xf0,
+            0x00,
+            0x0f,
+            0xe0 | (APID >> 8) as u8,
+            APID as u8,
+            0xf0,
+            0x00,
+            0,
+            0,
+            0,
+            0,
+        ];
+        p[4..4 + sec.len()].copy_from_slice(&sec);
+        p
+    }
+
+    /// Media packet carrying a running sequence number in its last 4 bytes.
+    fn media(pid: u16, pes_start: bool, key: bool, seq: u32) -> [u8; 188] {
+        let mut p = ts_header(pid, pes_start);
+        if key {
+            p[3] = 0x30; // adaptation field + payload
+            p[4] = 1;
+            p[5] = 0x40; // random_access_indicator
+        }
+        p[184..].copy_from_slice(&seq.to_be_bytes());
+        p
+    }
+
+    fn pid_of(p: &[u8]) -> u16 {
+        (((p[1] & 0x1f) as u16) << 8) | p[2] as u16
+    }
+
+    /// A slow destination behind the gate: backlog stays under the byte limit, and every time the
+    /// stream resumes after a drop (and at the very start) it starts with PAT + PMT + a keyframe.
+    #[test]
+    fn slow_destination_drops_whole_gops_and_resumes_at_keyframe() {
+        // synthetic encoder output: PAT/PMT then frames of 40 packets, keyframe every 30 frames
+        let mut stream = Vec::new();
+        let mut seq = 0u32;
+        let mut pes_starts = std::collections::HashSet::new();
+        for frame in 0..900u32 {
+            if frame % 10 == 0 {
+                stream.extend_from_slice(&pat());
+                stream.extend_from_slice(&pmt());
+            }
+            for i in 0..40 {
+                if i == 0 {
+                    pes_starts.insert(seq);
+                }
+                stream.extend_from_slice(&media(VPID, i == 0, i == 0 && frame % 30 == 0, seq));
+                seq += 1;
+            }
+            pes_starts.insert(seq);
+            stream.extend_from_slice(&media(APID, true, false, seq));
+            seq += 1;
+        }
+        let cap = 400 * 188u64; // ~1/2 GOP: forces drops
+        let (tx, mut rx) = mpsc::channel::<Arc<Vec<u8>>>(DEST_QUEUE);
+        let queued = AtomicU64::new(0);
+        let mut gate = OutGate::starting();
+        let mut ts = lanview::TsChunker::default();
+        let mut last_seq: Option<u32> = None;
+        let (mut resumes, mut peak, mut received) = (0u64, 0u64, 0usize);
+        let (mut credit, mut next) = (0usize, None::<Arc<Vec<u8>>>);
+        // pipe reads not aligned to packets; the destination drains 3/4 of the input rate,
+        // then the input ends and the destination drains what is left
+        let reads = stream.chunks(5000).chain(std::iter::repeat_n(&[][..], 100));
+        for read in reads {
+            for piece in ts.push(read) {
+                gate.offer(
+                    &tx,
+                    &queued,
+                    &Arc::new(piece.data),
+                    piece.cut,
+                    cap,
+                    ts.psi(),
+                );
+            }
+            peak = peak.max(queued.load(Ordering::Relaxed));
+            credit += 3750;
+            loop {
+                if next.is_none() {
+                    next = rx.try_recv().ok();
+                }
+                let Some(chunk) = next.take_if(|c| c.len() <= credit) else {
+                    if next.is_none() {
+                        credit = 0; // idle link: no saved-up burst
+                    }
+                    break;
+                };
+                credit -= chunk.len();
+                release(&queued, chunk.len());
+                received += chunk.len();
+                assert_eq!(chunk.len() % 188, 0, "chunks are whole TS packets");
+                let pkts: Vec<&[u8]> = chunk.chunks(188).collect();
+                let mut psi_first = true;
+                for (i, p) in pkts.iter().enumerate() {
+                    let pid = pid_of(p);
+                    if pid == 0 || pid == PMT_PID {
+                        continue;
+                    }
+                    let s = u32::from_be_bytes(p[184..].try_into().unwrap());
+                    if last_seq.is_none_or(|l| s != l + 1) {
+                        // a gap never cuts a frame: the last packet delivered ended its PES
+                        if let Some(l) = last_seq {
+                            assert!(pes_starts.contains(&(l + 1)), "drop began mid-PES");
+                        }
+                        // start or gap: the chunk must be PAT, PMT, then a video keyframe
+                        assert!(psi_first && i == 2, "resumed chunk starts with PAT+PMT");
+                        assert_eq!(pid_of(pkts[0]), 0);
+                        assert_eq!(pid_of(pkts[1]), PMT_PID);
+                        assert_eq!(pid, VPID);
+                        assert!(
+                            p[1] & 0x40 != 0 && p[3] & 0x20 != 0 && p[5] & 0x40 != 0,
+                            "keyframe"
+                        );
+                        resumes += 1;
+                    }
+                    psi_first = false;
+                    last_seq = Some(s);
+                }
+            }
+        }
+        // a continuation chunk finishing an admitted frame may go over by at most one PES
+        let pes = 41 * 188;
+        assert!(peak <= cap + pes, "backlog {peak} over the limit {cap}");
+        assert!(gate.drops > 0 && gate.dropped_bytes > 0);
+        assert_eq!(queued.load(Ordering::Relaxed), 0);
+        let open_drop = gate.dropping as u64; // input may end while still waiting for a keyframe
+        assert_eq!(
+            resumes,
+            gate.drops + 1 - open_drop,
+            "every drop resumed at a keyframe"
+        );
+        assert!(
+            received > stream.len() / 3,
+            "still delivers most of the stream"
+        );
+    }
+
+    #[test]
+    fn gate_passes_everything_when_fast_and_resumes_anywhere_without_ts() {
+        let psi = lanview::TsPsi::default();
+        let mut g = OutGate::default();
+        let c = Arc::new(vec![1u8; 1000]);
+        let cut = lanview::Cut::default();
+        assert!(g.admit(&c, cut, 0, 10_000, &psi).is_some());
+        assert!(g.admit(&c, cut, 9_500, 10_000, &psi).is_none());
+        assert_eq!(g.drops, 1);
+        // not MPEG-TS: no keyframes to wait for, resume once below half
+        assert!(g.admit(&c, cut, 6_000, 10_000, &psi).is_none());
+        assert!(g.admit(&c, cut, 4_000, 10_000, &psi).is_some());
+        assert_eq!(dest_backlog_cap(6000), 6160 * 1000 / 8 * 3);
+        assert_eq!(dest_backlog_cap(0), DEST_BACKLOG_FALLBACK);
+    }
 
     #[test]
     fn input_backlog_cap_is_three_seconds_of_input() {
