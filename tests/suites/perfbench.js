@@ -2,10 +2,22 @@
 // วัดประสิทธิภาพ (สถานการณ์มาตรฐาน): วิดีโอ 8 คลิป + Playlist + กราฟิก 3 ชั้น + เอาต์พุตภายนอก NDI 2 ช่อง (แอปเดสก์ท็อปจำลอง)
 // วัดทั้งตัววาด CPU และ GPU: เวลาวาดต่อเฟรมแยกส่วน (Program / การ์ด / ส่งออก), สูงสุด, เฟรมตก, เธรดหลักไม่ว่าง, หน่วยความจำ JS
 // ผลเขียนที่ $WORK/perfbench.json — ตั้ง PERF_BASE=<ไฟล์ผลครั้งก่อน> เพื่อเทียบ (แสดง % ที่เปลี่ยน)
-// ตัวเลขขึ้นกับเครื่อง จึงตรวจแค่ว่าวัดได้ครบและไม่มีข้อผิดพลาด — การตัดสินว่าดีขึ้น/แย่ลงทำโดยเทียบบนเครื่องเดียวกัน
+// เกณฑ์กันถดถอย (LIMITS): เฉพาะค่าที่นิ่งพอ — เวลาวาดต่อเฟรม (เฉลี่ย / p95 ของทุกเฟรม) ด้วยตัววาด CPU
+// ไม่ตัดสินจาก fps / ตัววาด GPU (บนเครื่อง CI เป็น GL ซอฟต์แวร์ ขึ้นกับจำนวน core และงานอื่นบนเครื่องมาก)
+// ค่าฐานวัดบนเครื่อง 4 cores ไม่มีการ์ดจอ (เท่ากับ GitHub runner) หลายรอบ ใช้ค่าแย่สุด แล้วตั้งเกณฑ์ ~2 เท่า
+// เครื่องช้ากว่ามาก: PERF_SLACK=1.5 (คูณเกณฑ์) · ปิดการตัดสิน: PERF_LIMITS=0 (ยังวัดและแสดงผลเหมือนเดิม)
 const { chromium } = require('playwright');
 const fs = require('fs'); const S = process.env.WORK;
 const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'FAIL'}  ${n} ${x}`);
+// ค่าฐาน (ms) และเกณฑ์: เกินได้ไม่เกิน max(ฐาน × factor, ฐาน + floor) × PERF_SLACK
+// ค่าฐาน = ค่าแย่สุดจาก 4 รอบ (ธ.ค. 2026, 4 cores / 16 GB, Chromium headless GL ซอฟต์แวร์, มีงานอื่นบนเครื่องด้วย):
+//   total 30.8–41.8 · p95 ของทุกเฟรม 39.3–48.2 · out (ส่งออก NDI 2 ช่อง) 20.0–25.1
+const LIMITS = {
+  'cpu.total': { base: 42, factor: 2, floor: 20 },
+  'cpu.p95': { base: 48, factor: 2, floor: 30 },
+  'cpu.out': { base: 25, factor: 2, floor: 15 }
+};
+const SLACK = Math.max(1, +process.env.PERF_SLACK || 1);
 const until = async (fn, ms = 15000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await new Promise(r => setTimeout(r, 200)); } return false; };
 
 const MOCK = () => {
@@ -51,15 +63,26 @@ const MOCK = () => {
   });
   ok('outputs sending', await until(() => p.evaluate(() => (window.__frames || 0) > 20)));
 
+  // เวลาวาดของทุกเฟรม (ไม่ใช่ค่าเฉลี่ยรายวินาที) → p95 · งานยาว (> 50 ms) บนเธรดหลัก
+  await p.evaluate(() => {
+    const ps = window.webmix.pstat, add = ps.add;
+    window.__frameMs = []; window.__long = [];
+    ps.add = function (seg) { if (window.__frameMs.length < 50000) window.__frameMs.push(seg.total); return add.call(this, seg); };
+    try { new PerformanceObserver(l => { for (const e of l.getEntries()) window.__long.push(e.duration); }).observe({ type: 'longtask' }); } catch (e) { /* ไม่มี long task */ }
+  });
   const measure = async label => {
     await p.waitForTimeout(2500);
-    await p.evaluate(() => window.webmix.pstat.reset());
+    await p.evaluate(() => { window.webmix.pstat.reset(); window.__frameMs.length = 0; window.__long.length = 0; });
     const samples = [];
     for (let i = 0; i < 8; i++) { await p.waitForTimeout(1000); samples.push(await p.evaluate(() => window.webmix.perf())); }
     const avg = k => samples.reduce((a, s) => a + (s[k] || 0), 0) / samples.length;
     const mem = await p.evaluate(() => performance.memory ? performance.memory.usedJSHeapSize / 1048576 : 0);
+    const fr = await p.evaluate(() => {
+      const a = [...window.__frameMs].sort((x, y) => x - y), q = f => a.length ? a[Math.min(a.length - 1, Math.floor(a.length * f))] : 0;
+      return { frames: a.length, p50: q(0.5), p95: q(0.95), longTasks: window.__long.length, longMs: window.__long.reduce((x, y) => x + y, 0) };
+    });
     const r = { label, fps: avg('fps'), total: avg('total'), pgm: avg('pgm'), thumbs: avg('thumbs'), out: avg('out'), max: Math.max(...samples.map(s => s.max || 0)),
-      dropped: samples[samples.length - 1].dropped, busy: avg('busy'), memMB: mem, renderer: await p.evaluate(() => window.webmix.renderer.active) };
+      ...fr, dropped: samples[samples.length - 1].dropped, busy: avg('busy'), memMB: mem, renderer: await p.evaluate(() => window.webmix.renderer.active) };
     for (const k of Object.keys(r)) if (typeof r[k] === 'number') r[k] = Math.round(r[k] * 100) / 100;
     return r;
   };
@@ -75,6 +98,15 @@ const MOCK = () => {
   for (const [k, r] of Object.entries(out)) {
     const cmp = base && base[k] ? ' | เทียบเดิม: ' + ['total', 'pgm', 'thumbs', 'out', 'max', 'busy'].map(f => `${f} ${base[k][f] ? ((r[f] - base[k][f]) / base[k][f] * 100).toFixed(0) : '–'}%`).join(' ') : '';
     ok(`${k}: measured`, r.fps > 0 && r.total > 0, JSON.stringify(r) + cmp);
+  }
+  // กันถดถอย: ตัววาด CPU เท่านั้น (ดูหัวไฟล์)
+  if (process.env.PERF_LIMITS !== '0') {
+    for (const [key, l] of Object.entries(LIMITS)) {
+      const [mode, f] = key.split('.'), v = out[mode] && out[mode][f];
+      if (typeof v !== 'number') { ok(`${key} measured for limit`, false, 'missing'); continue; }
+      const limit = Math.max(l.base * l.factor, l.base + l.floor) * SLACK;
+      ok(`${key} within limit`, v <= limit, `${v.toFixed(1)} ms (baseline ${l.base} ms · limit ${limit.toFixed(1)} ms)`);
+    }
   }
   ok('no page errors', errs.length === 0, JSON.stringify(errs.slice(0, 3)));
   console.log(results.join('\n')); await b.close();

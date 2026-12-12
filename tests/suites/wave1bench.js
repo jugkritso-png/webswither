@@ -1,9 +1,24 @@
 // สร้างโดยชุดทดสอบ WebMix — รันผ่าน tests/run.js
 // วัดค่าฐานระลอก 1: (A) CG ใหญ่ ~2 MB บน Program (B) บันทึกโชว์อัตโนมัติ (C) เปิดโชว์ 15 คลิป (D) Playlist 200 รายการ
-// ผลเขียนที่ $WORK/wave1bench.json — ตั้ง WAVE1_BASE=<ไฟล์ผลครั้งก่อน> เพื่อเทียบ · ตรวจแค่ว่าวัดได้ครบ (ตัวเลขขึ้นกับเครื่อง)
+// ผลเขียนที่ $WORK/wave1bench.json — ตั้ง WAVE1_BASE=<ไฟล์ผลครั้งก่อน> เพื่อเทียบ
+// เกณฑ์กันถดถอย (LIMITS) เฉพาะค่าที่ระลอก 1 แก้ไปแล้วและนิ่งพอ: จำนวนแถว/การ์ดที่สร้าง วิดีโอที่เล่นเองหลังเปิดโชว์
+// จำนวนครั้งที่บันทึกอัตโนมัติ และเวลาจนรู้ความยาว Playlist ครบ — ไม่ตัดสินจากเวลาวาด CG (GL ซอฟต์แวร์บน CI ไม่นิ่ง)
+// เกณฑ์ ≈ 2 เท่าของค่าปัจจุบัน และยังต่ำกว่าค่าก่อนแก้มาก · PERF_SLACK=1.5 คูณเกณฑ์ที่เป็นเวลา · WAVE1_LIMITS=0 ปิดการตัดสิน
 const { chromium } = require('playwright');
 const fs = require('fs'); const S = process.env.WORK;
 const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'FAIL'}  ${n} ${x}`);
+// [ค่า, ค่าฐานตอนนี้, เกณฑ์, ค่าก่อนแก้ (wave1 ก่อนปรับ — ไว้อ้างอิง), เป็นเวลา?]
+// ค่าฐานจาก 4 รอบบนเครื่อง 4 cores: msAllDurations 2456–3612 · longTasks 2–8 · ค่าที่เป็นจำนวนเท่าเดิมทุกรอบ
+const LIMITS = [
+  ['playlist.rowsBuilt', 400, 800, 41400],
+  ['playlist.msAllDurations', 3600, 10000, 22679, true],
+  ['playlist.longTasks', 8, 30, 134, true],
+  ['restore.cardsBuilt', 250, 500, 530],
+  ['restore.playingAtLoad', 0, 2, 8],
+  ['restore.playingAfter3s', 0, 2, 3],
+  ['autosave.serializePer10s', 2, 4, 7]
+];
+const SLACK = Math.max(1, +process.env.PERF_SLACK || 1);
 const until = async (fn, ms = 20000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await new Promise(r => setTimeout(r, 200)); } return false; };
 const INIT = () => {
   window.__cards = 0; window.__rows = 0; window.__long = [];
@@ -86,6 +101,13 @@ const INIT = () => {
   fs.writeFileSync(S + '/wave1bench.json', JSON.stringify(out, null, 2));
   let base = null; try { if (process.env.WAVE1_BASE) base = JSON.parse(fs.readFileSync(process.env.WAVE1_BASE, 'utf8')); } catch (e) {}
   for (const k of ['cg', 'autosave', 'restore', 'playlist']) ok(`${k} measured`, !!out[k], JSON.stringify(out[k]) + (base && base[k] ? '  | base ' + JSON.stringify(base[k]) : ''));
+  if (process.env.WAVE1_LIMITS !== '0') {
+    for (const [key, baseNow, lim, before, isTime] of LIMITS) {
+      const [g, f] = key.split('.'), v = out[g] && out[g][f];
+      const limit = isTime ? lim * SLACK : lim;
+      ok(`${key} within limit`, typeof v === 'number' && v <= limit, `${v} (baseline ${baseNow} · limit ${limit} · before wave 1 ${before})`);
+    }
+  }
   ok('no page errors', errs.length === 0, JSON.stringify(errs.slice(0, 3)));
   console.log(results.join('\n')); await b.close();
 })().catch(e => { console.log(results.join('\n')); console.error('CRASH', e.message); process.exit(1); });
