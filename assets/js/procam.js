@@ -240,7 +240,7 @@
     }
     function tickMeter() {
       meter.hidden = !prefs.meter;
-      if (!prefs.meter || !an) return;
+      if (!prefs.meter || !an || document.hidden) return; // U7: หน้าถูกซ่อน ไม่ต้องอ่านเสียงมาวาด
       if (ac.state === 'suspended') ac.resume().catch(() => {});
       an.getFloatTimeDomainData(abuf);
       let pk = 0;
@@ -320,6 +320,7 @@
     }
     function recStop() { if (rec.recorder && rec.recorder.state !== 'inactive') rec.recorder.stop(); }
     setInterval(() => {
+      if (!rec.recorder && recEl.hidden) return; // U7: ไม่ได้บันทึก — ไม่ต้องแตะหน้าจอทุกครึ่งวินาที
       recEl.hidden = !rec.recorder;
       if (rec.recorder) { const s = Math.floor((Date.now() - rec.since) / 1000); $('span', recEl).textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
     }, 500);

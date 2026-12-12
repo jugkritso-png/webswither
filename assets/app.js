@@ -786,6 +786,8 @@
   //   อัตโนมัติ (ค่าเริ่มต้น) → ให้เล่นอยู่นอกจอได้ไม่เกิน OFFAIR_KEEP คลิป (เครื่องเริ่มไม่ทัน = 1) · พักตัวที่ออกจากจอนานที่สุดก่อน
   // ขึ้น Program อีกครั้ง → เล่นต่อจากเฟรมเดิมเอง
   const OFFAIR_KEEP = 3;
+  // P9: เครื่อง RAM ≤ 4 GB (เบราว์เซอร์บอกผ่าน navigator.deviceMemory — มือถือส่วนใหญ่) → ลดหน่วยความจำ: คลิปนอกจอ 1 · รูปย่อไม่เกิน 1280 · ภาพหน่วงไม่เกิน 360p
+  const LOW_MEM = !!(navigator.deviceMemory && navigator.deviceMemory <= 4);
   const pausable = inp => (inp.type === 'media' || inp.type === 'url' || (inp.type === 'playlist' && !inp.showImg)) && inp.el && inp.el.tagName === 'VIDEO' && !inp.el.paused;
   function pauseOffAir(now) {
     if (settings.pauseAuto === false && !settings.pauseOffAir) return;
@@ -796,7 +798,7 @@
       if (!inp._offSince) { inp._offSince = now; continue; }
       if (now - inp._offSince > 1000) off.push(inp);
     }
-    const keep = settings.pauseOffAir ? 0 : load.level ? 1 : OFFAIR_KEEP;
+    const keep = settings.pauseOffAir ? 0 : load.level || LOW_MEM ? 1 : OFFAIR_KEEP;
     if (off.length <= keep) return;
     off.sort((a, b) => a._offSince - b._offSince);
     for (const inp of off.slice(0, off.length - keep)) { inp.el.pause(); inp._offSince = 0; inp._autoPaused = true; }
@@ -1084,6 +1086,9 @@
     return e;
   }
 
+  // R5: สี/ผลลัพธ์คงที่ในลูปวาด — สร้างครั้งเดียว (เดิมสร้าง array / object ใหม่ทุกเฟรมทุกแหล่งภาพ) · ห้ามแก้ค่าในนี้
+  const C_BLACK = Object.freeze([0, 0, 0, 1]), C_SCENE_BG = Object.freeze([0.043, 0.051, 0.071, 1]), C_SLOT_BG = Object.freeze([0.09, 0.105, 0.135, 1]);
+  const C_WIPE = Object.freeze([1, 1, 1, 0.9]), C_SHADOW = Object.freeze([0, 0, 0, 0.35]), R_BLACK = Object.freeze({ solid: C_BLACK });
   // texture ของ Input: คืน { e, full } (full = ภาพเต็มเฟรม 16:9) หรือ null ถ้าไม่มีอะไรให้วาด
   function inputTexture(inp, transparent, cgSceneId) {
     const sec = Math.floor(Date.now() / 1000);
@@ -1091,11 +1096,11 @@
     const noSignal = () => transparent ? null
       : { e: genTexture('ns:' + inp.id, `${inp.name}|${inp.srtState}|${inp.missing}|${inp.status}|${window.WebMix.i18n?.lang}`, GW, GH, (c, w, h) => drawNoSignal(c, w, h, inp)), full: true };
     switch (inp.type) {
-      case 'black': return transparent ? { solid: [0, 0, 0, 1] } : { solid: [0, 0, 0, 1] };
+      case 'black': return R_BLACK;
       // โปร่งใส: บนเลเยอร์ (Overlay / ซีน / PIP) ไม่วาดอะไร · เป็นภาพหลักของ Program = ดำ
-      case 'transparent': return transparent ? null : { solid: [0, 0, 0, 1] };
+      case 'transparent': return transparent ? null : R_BLACK;
       case 'color':
-        return { e: genTexture('co:' + inp.id, stampJson('fl:' + inp.id, inp.fill || ''), 64, 36, (c, w, h) => drawColour(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('co:' + inp.id, stampJson('fl:' + inp.id, inp.fill || ''), 64, 36, (c, w, h) => drawColour(c, inp, w, h)), full: true, under: transparent ? null : C_BLACK };
       case 'mixsrc': {
         // ภาพเฟรมก่อนหน้าของจอ Program / Preview (แคนวาส 2D) ส่งขึ้น GPU ทุกเฟรม
         const c = outCanvasOf(inp), e = gpu.entry('mx:' + inp.id);
@@ -1103,12 +1108,12 @@
         return { e };
       }
       case 'widget':
-        return { e: genTexture('wd:' + inp.id, `${inp.wd?.stamp}|${stampJson('wd:' + inp.id, inp.widget)}|${window.WebMix.i18n?.lang}`, W, H, (c, w, h) => drawWidget(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('wd:' + inp.id, `${inp.wd?.stamp}|${stampJson('wd:' + inp.id, inp.widget)}|${window.WebMix.i18n?.lang}`, W, H, (c, w, h) => drawWidget(c, inp, w, h)), full: true, under: transparent ? null : C_BLACK };
       case 'vset':
         return { e: genTexture('vs:' + inp.id, frameNo, GW, GH, (c, w, h) => drawVset(c, inp, w, h)), full: true };
       case 'lottie': {
         if (inp.status !== 'live' || !inp.lc) return noSignal();
-        return { e: genTexture('lt:' + inp.id, `${inp.lot.stamp}|${stampJson('cl:' + inp.id, inp.color || '')}`, GW, GH, (c, w, h) => drawFitColored(c, inp, inp.lc, inp.lc.width, inp.lc.height, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('lt:' + inp.id, `${inp.lot.stamp}|${stampJson('cl:' + inp.id, inp.color || '')}`, GW, GH, (c, w, h) => drawFitColored(c, inp, inp.lc, inp.lc.width, inp.lc.height, w, h)), full: true, under: transparent ? null : C_BLACK };
       }
       case 'delay': {
         const f = inp.status === 'live' && delayFrame(inp);
@@ -1119,13 +1124,13 @@
       }
       case 'imgseq': case 'photos': {
         if (inp.status !== 'live' || !inp.st.count) return noSignal();
-        return { e: genTexture('st:' + inp.id, stillsStamp(inp), GW, GH, (c, w, h) => drawStills(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('st:' + inp.id, stillsStamp(inp), GW, GH, (c, w, h) => drawStills(c, inp, w, h)), full: true, under: transparent ? null : C_BLACK };
       }
       case 'bars': return { e: genTexture('g:' + inp.id, 'bars', GW, GH, drawBars), full: true };
       case 'slate': case 'clock':
         return { e: genTexture('g:' + inp.id, `${inp.text}|${sec}`, GW, GH, (c, w, h) => drawSource(c, inp, w, h)), full: true };
       case 'title':
-        return { e: genTexture('g:' + inp.id, stampJson('ti:' + inp.id, inp.title) + (inp.title?.anim ? titleAnim(inp).toFixed(2) : ''), W, H, (c, w, h) => drawTitleInput(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('g:' + inp.id, stampJson('ti:' + inp.id, inp.title) + (inp.title?.anim ? titleAnim(inp).toFixed(2) : ''), W, H, (c, w, h) => drawTitleInput(c, inp, w, h)), full: true, under: transparent ? null : C_BLACK };
       case 'cg': {
         const renderSceneId = cgSceneId || inp.cg.onAirSceneId || inp.cg.design.activeSceneId;
         const renderScene = inp.cg.design.scenes?.find(scene => scene.id === renderSceneId) || inp.cg.design.scenes?.[0];
@@ -1135,27 +1140,27 @@
           const fallback = inp.cg.onAirSnapshot && cgSceneId === inp.cg.onAirSceneId && !inp.cg.design.scenes.some(scene => scene.id === cgSceneId) ? inp.cg.onAirSnapshot : null;
           const design = fallback ? { ...inp.cg.design, scenes: [fallback], activeSceneId: fallback.id } : inp.cg.design;
           window.WebMixCG.draw(c, design, w, h, { sceneId: renderSceneId });
-        }), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        }), full: true, under: transparent ? null : C_BLACK };
       }
       case 'timer': {
         // วาดใหม่เมื่อตัวเลขเปลี่ยน (ทุกวินาที) หรือช่วงกะพริบตอนหมดเวลา
         const tt = timerText(inp.timer), stamp = `${tt.text}|${tt.done ? Math.floor(Date.now() / 500) % 2 : ''}|${stampJson('tm:' + inp.id, inp.timer)}`;
-        return { e: genTexture('g:' + inp.id, stamp, W, H, (c, w, h) => drawTimer(c, w, h, inp)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('g:' + inp.id, stamp, W, H, (c, w, h) => drawTimer(c, w, h, inp)), full: true, under: transparent ? null : C_BLACK };
       }
       case 'score':
-        return { e: genTexture('g:' + inp.id, `${scoreClockText(inp)}|${stampJson('sc:' + inp.id, inp.score)}`, W, H, (c, w, h) => drawScore(c, w, h, inp, scoreClockText(inp))), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('g:' + inp.id, `${scoreClockText(inp)}|${stampJson('sc:' + inp.id, inp.score)}`, W, H, (c, w, h) => drawScore(c, w, h, inp, scoreClockText(inp))), full: true, under: transparent ? null : C_BLACK };
       case 'visualizer':
-        return { e: genTexture('g:' + inp.id, frameNo, GW, GH, (c, w, h) => drawViz(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('g:' + inp.id, frameNo, GW, GH, (c, w, h) => drawViz(c, inp, w, h)), full: true, under: transparent ? null : C_BLACK };
       case 'captions':
-        return { e: genTexture('g:' + inp.id, `${captionText(inp)}|${captionTr(inp)}|${stampJson('cp:' + inp.id, inp.cap)}`, W, H, (c, w, h) => drawGraphic(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('g:' + inp.id, `${captionText(inp)}|${captionTr(inp)}|${stampJson('cp:' + inp.id, inp.cap)}`, W, H, (c, w, h) => drawGraphic(c, inp, w, h)), full: true, under: transparent ? null : C_BLACK };
       case 'chat': {
         const a = chatAnim();
-        return { e: genTexture('g:' + inp.id, `${chatFeed.shown?.id}|${a.toFixed(3)}|${inp.chat.style}`, W, H, (c, w, h) => drawGraphic(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('g:' + inp.id, `${chatFeed.shown?.id}|${a.toFixed(3)}|${inp.chat.style}`, W, H, (c, w, h) => drawGraphic(c, inp, w, h)), full: true, under: transparent ? null : C_BLACK };
       }
       case 'ticker': {
         // ตัววิ่งเลื่อนทุกเฟรม: วาดและส่งขึ้น GPU เฉพาะแถบ ไม่ใช่ทั้งจอ
         const bh = Math.round(H * TICKER_BAR.h);
-        return { e: genTexture('g:' + inp.id, frameNo, W, bh, (c, w, h) => drawTickerBar(c, w, h, inp)), region: TICKER_BAR, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('g:' + inp.id, frameNo, W, bh, (c, w, h) => drawTickerBar(c, w, h, inp)), region: TICKER_BAR, under: transparent ? null : C_BLACK };
       }
       case 'slides': {
         const c = slideCanvas(inp);
@@ -1221,14 +1226,14 @@
   function glDrawScene(inp, box, clip, alpha) {
     const vis = intersect(box, clip);
     if (vis.w <= 0 || vis.h <= 0) return;
-    gpu.solid(vis, [0.043, 0.051, 0.071, 1], alpha);
+    gpu.solid(vis, C_SCENE_BG, alpha);
     for (const sl of sceneSlots(inp, box.x, box.y, box.w, box.h)) {
       const area = intersect(sl.rect, clip);
       if (area.w <= 0 || area.h <= 0) continue;
-      if (!sl.child) { gpu.solid(area, [0.09, 0.105, 0.135, 1], alpha); continue; }
+      if (!sl.child) { gpu.solid(area, C_SLOT_BG, alpha); continue; }
       glDrawInput(sl.child, sl.box, area, alpha);
       if (sl.frame) {
-        const r = sl.rect, t = Math.max(2, box.w / 480), col = [1, 1, 1, 0.9];
+        const r = sl.rect, t = Math.max(2, box.w / 480), col = C_WIPE;
         gpu.solid({ x: r.x, y: r.y, w: r.w, h: t }, col, alpha); gpu.solid({ x: r.x, y: r.y + r.h - t, w: r.w, h: t }, col, alpha);
         gpu.solid({ x: r.x, y: r.y, w: t, h: r.h }, col, alpha); gpu.solid({ x: r.x + r.w - t, y: r.y, w: t, h: r.h }, col, alpha);
       }
@@ -1241,12 +1246,12 @@
     const p = tr.auto ? easeInOut(tr.progress) : tr.progress;
     if (p <= 0 || !B || A === B) { glDrawInput(A, full, full); return; }
     if (settings.transition === 'dip') {
-      if (p < 0.5) { glDrawInput(A, full, full); gpu.solid(full, [0, 0, 0, 1], p * 2); }
-      else { glDrawInput(B, full, full); gpu.solid(full, [0, 0, 0, 1], (1 - p) * 2); }
+      if (p < 0.5) { glDrawInput(A, full, full); gpu.solid(full, C_BLACK, p * 2); }
+      else { glDrawInput(B, full, full); gpu.solid(full, C_BLACK, (1 - p) * 2); }
     } else if (settings.transition === 'wipe') {
       glDrawInput(A, full, full);
       glDrawInput(B, full, { x: 0, y: 0, w: w * p, h });
-      gpu.solid({ x: w * p - w / 640, y: 0, w: w / 320, h }, [1, 1, 1, 0.9]);
+      gpu.solid({ x: w * p - w / 640, y: 0, w: w / 320, h }, C_WIPE);
     } else if (settings.transition === 'push') {
       glDrawInput(A, { x: -w * p, y: 0, w, h }, full);
       glDrawInput(B, { x: w * (1 - p), y: 0, w, h }, full);
@@ -1302,10 +1307,10 @@
       const src = byId(overlays.pip.sourceId);
       if (src) {
         const r = pipRect(w, h), s = h / 720, b = 3 * s;
-        gpu.solid({ x: r.x - 6 * s, y: r.y + 2 * s, w: r.w + 12 * s, h: r.h + 12 * s }, [0, 0, 0, 0.35]);
-        gpu.solid(r, [0, 0, 0, 1]);
+        gpu.solid({ x: r.x - 6 * s, y: r.y + 2 * s, w: r.w + 12 * s, h: r.h + 12 * s }, C_SHADOW);
+        gpu.solid(r, C_BLACK);
         glDrawInput(src, r, r);
-        const col = [1, 1, 1, 0.9];
+        const col = C_WIPE;
         gpu.solid({ x: r.x - b / 2, y: r.y - b / 2, w: r.w + b, h: b }, col);
         gpu.solid({ x: r.x - b / 2, y: r.y + r.h - b / 2, w: r.w + b, h: b }, col);
         gpu.solid({ x: r.x - b / 2, y: r.y, w: b, h: r.h }, col);
@@ -1361,7 +1366,7 @@
       if (e.frame !== frameNo && gpu.upload(e, stinger.el, stinger.el.videoWidth, stinger.el.videoHeight)) e.frame = frameNo;
       if (e.frame === frameNo) gpu.quad(e, { x: 0, y: 0, w: W, h: H }, [0, 0, 1, 1]);
     }
-    if (ftb.level > 0) gpu.solid({ x: 0, y: 0, w: W, h: H }, [0, 0, 0, 1], ftb.level);
+    if (ftb.level > 0) gpu.solid({ x: 0, y: 0, w: W, h: H }, C_BLACK, ftb.level);
     if (gpu.remote) gpu.flush();
     else pgmCtx.drawImage(gpu.canvas, 0, 0);
     feedReplay();
@@ -1938,6 +1943,103 @@
     get show() { return show; }, get audio() { return audio; }
   });
 
+  // U5: การ์ดหนึ่งใบสร้าง / ติดตั้งแยกได้ — เปลี่ยนแหล่งเดียวไม่ต้องสร้างการ์ดทั้งหมดใหม่ (renderCard)
+  function cardCtx() {
+    // ขนาดการ์ด: ภาพตัวอย่างละเอียดขึ้นตามขนาด (ไม่เบลอเมื่อการ์ดใหญ่)
+    const [tw, th] = THUMB_SIZE[cardSize()];
+    // จอสัมผัส: ปุ่มแก้ไข/ลบ อยู่แถวชื่อใต้ภาพ — แตะตรงภาพได้ทั้งภาพโดยไม่โดนปุ่ม
+    const touch = matchMedia('(hover: none)').matches;
+    // ปุ่มป้าย/ลำดับอยู่แถวชื่อ (ไม่อยู่กลางภาพ — แตะกลางการ์ดต้องโดนภาพ ไม่ใช่ปุ่ม) · คลิกขวาที่การ์ดก็เปิดได้
+    const tagBtn = `<button class="mini card-tagbtn" data-card="tags" title="ป้ายกลุ่ม / ลำดับ (คลิกขวาที่การ์ดก็ได้)">${icon('tag')}</button>`;
+    const editBtns = `<button class="mini" data-card="rename" title="แก้ไขชื่อ / ข้อความ">${icon('edit')}</button><button class="mini danger" data-card="remove" title="ลบแหล่งภาพ">${icon('x')}</button>`;
+    return { tw, th, touch, tagBtn, editBtns };
+  }
+  function buildCard(inp, i, cx) {
+    const { tw, th, touch, tagBtn, editBtns } = cx;
+    const meta = TYPE_META[inp.type];
+    const isMedia = (inp.type === 'media' || inp.type === 'url') && !inp.missing;
+    const canRelink = ['camera', 'screen', 'web', 'media', 'image', 'slides', 'imgseq', 'photos', 'lottie'].includes(inp.type) && (inp.missing || inp.status !== 'live');
+    const card = document.createElement('div');
+    const tags = inputTags(inp);
+    card.className = 'card' + (inp.status !== 'live' ? ' no-signal' : '') + (tags.length ? ' has-tag' : '') + (isSelected(inp.id) ? ' is-selected' : '');
+    card.dataset.id = inp.id;
+    if (tags.length) card.style.setProperty('--tag', tags[0].color);
+    card.innerHTML = `
+      <div class="card-thumb">
+        <canvas width="${tw}" height="${th}"></canvas>
+        <span class="card-num">${i + 1}</span>
+        <span class="card-tally"></span>
+        <span class="card-vu" hidden aria-hidden="true"><i><b></b></i><i><b></b></i><em></em></span>
+        ${settings.orient === 'v' && VCROP_TYPES.includes(inp.type) ? '<span class="card-vcrop" title="ส่วนที่จะแสดงในภาพแนวตั้ง — ลากซ้าย/ขวาเพื่อเลื่อน"></span>' : ''}
+        ${inp.status !== 'live' ? `<span class="card-nosig">${icon('link')}${inp.type === 'wireless' || inp.type === 'guest' ? 'รอเชื่อมต่อ' : 'ไม่มีสัญญาณ'}</span>` : ''}
+        <div class="card-actions">
+          ${inp.type === 'playlist' && inp.list.items.length ? `
+            <button class="mini txt" data-card="pprev" title="รายการก่อนหน้า">‹</button>
+            <button class="mini ${inp.list.playing ? 'is-on' : ''}" data-card="pplay" title="เล่น / หยุดชั่วคราว">${icon(inp.list.playing ? 'pause' : 'play')}</button>
+            <button class="mini txt" data-card="pnext" title="รายการถัดไป">›</button>
+            <button class="mini ${inp.list.loop ? 'is-on' : ''}" data-card="ploop" title="เล่นวนซ้ำทั้งรายการ">${icon('repeat')}</button>` : ''}
+          ${isMedia ? `
+            <button class="mini" data-card="play" title="เล่น / หยุดชั่วคราว">${icon(inp.el.paused ? 'play' : 'pause')}</button>
+            <button class="mini" data-card="restart" title="เล่นใหม่ตั้งแต่ต้น">${icon('restart')}</button>
+            <button class="mini ${inp.el.loop ? 'is-on' : ''}" data-card="loop" title="เล่นวนซ้ำ">${icon('repeat')}</button>` : ''}
+          ${(inp.type === 'imgseq' || inp.type === 'photos') && inp.st.count ? `
+            ${inp.type === 'photos' ? '<button class="mini txt" data-card="qprev" title="รูปก่อนหน้า">‹</button>' : ''}
+            <button class="mini ${inp.st.playing ? 'is-on' : ''}" data-card="qplay" title="เล่น / หยุดชั่วคราว">${icon(inp.st.playing ? 'pause' : 'play')}</button>
+            ${inp.type === 'photos' ? '<button class="mini txt" data-card="qnext" title="รูปถัดไป">›</button>' : '<button class="mini" data-card="qrestart" title="เล่นใหม่ตั้งแต่เฟรมแรก">' + icon('restart') + '</button>'}` : ''}
+          ${inp.type === 'vset' ? VSHOTS.map((sh, k) => `<button class="mini txt ${inp.vset.shot === k ? 'is-on' : ''}" data-card="vs${k}" title="มุมกล้อง${sh.n}">${sh.k}</button>`).join('') : ''}
+          ${inp.type === 'lottie' && inp.lc ? `
+            <button class="mini ${inp.lot.playing ? 'is-on' : ''}" data-card="lplay" title="เล่น / หยุดชั่วคราว">${icon(inp.lot.playing ? 'pause' : 'play')}</button>
+            <button class="mini" data-card="lrestart" title="เล่นใหม่ตั้งแต่ต้น">${icon('restart')}</button>` : ''}
+          ${inp.type === 'slides' && inp.slides.count ? `
+            <button class="mini txt" data-card="slprev" title="หน้าก่อนหน้า (← / Page Up)">‹</button>
+            <button class="mini txt" data-card="slnext" title="หน้าถัดไป (→ / Page Down)">›</button>` : ''}
+          ${inp.type === 'replay' ? `
+            <button class="mini txt rp-cap" data-card="rcap" title="จับภาพ ${inp.replay.len} วินาทีล่าสุด แล้วใส่ใน Preview (ปุ่มลัด I)">⟲ ${inp.replay.len}s</button>
+            <button class="mini txt" data-card="rspd" title="ความเร็วเล่นซ้ำ">${speedLabel(inp.replay.speed)}</button>` : ''}
+          ${canRelink ? `<button class="mini warn" data-card="relink" title="เชื่อมต่อแหล่งภาพนี้ใหม่">${icon('link')}</button>` : ''}
+          ${inp.type === 'wireless' && inp.cam && inp.status === 'live' ? `<button class="mini ${inp.cam.rec ? 'is-rec' : ''}" data-card="camctl" title="ควบคุมกล้องมือถือ (แสง / สี / โฟกัส / ซูม / บันทึกในเครื่อง)">${icon('sliders')}</button>` : ''}
+          ${inp.type === 'captions' ? `<button class="mini ${inp.capRun?.on ? 'is-on' : ''}" data-card="cap" title="เริ่ม / หยุดฟังเสียงพูด">${icon(inp.capRun?.on ? 'pause' : 'play')}</button>` : ''}
+          ${inp.type === 'guest' ? `<button class="mini ${inp.status === 'live' ? '' : 'warn'}" data-card="invite" title="ลิงก์เชิญแขก">${icon('link')}</button>` : ''}
+          ${inp.type === 'score' ? `
+            <button class="mini txt" data-card="sa+" title="${esc(inp.score.teamA)} +1">A+</button><button class="mini txt" data-card="sa-" title="${esc(inp.score.teamA)} −1">A−</button>
+            <button class="mini txt" data-card="sb+" title="${esc(inp.score.teamB)} +1">B+</button><button class="mini txt" data-card="sb-" title="${esc(inp.score.teamB)} −1">B−</button>` : ''}
+          ${clockOf(inp) ? `
+            <button class="mini ${clockOf(inp).running ? 'is-on' : ''}" data-card="tplay" title="เริ่ม / หยุดเวลา">${icon(clockOf(inp).running ? 'pause' : 'play')}</button>
+            <button class="mini" data-card="treset" title="รีเซ็ตเวลา">${icon('restart')}</button>` : ''}
+          ${inp.type === 'title' && inp.data && inp.data.rows && inp.data.rows.length > 1 ? `
+            <button class="mini txt" data-card="dprev" title="แถวก่อนหน้า">‹</button><button class="mini txt" data-card="dnext" title="แถวถัดไป">›</button>` : ''}
+          ${touch ? '' : editBtns}
+        </div>
+      </div>
+      <div class="card-foot">${icon(meta.icon)}<span class="card-name" translate="no">${esc(inp.name)}</span>${tags.length ? `<button type="button" class="card-tags" data-card="tags" title="ป้าย: ${esc(tags.map(t => t.name).join(', '))} — แตะเพื่อแก้">${tags.map(t => `<i style="--tag:${t.color}"></i>`).join('')}</button>` : ''}<span class="card-sub">${esc(cardSub(inp))}</span><span class="card-afv" hidden>AFV</span><button type="button" class="card-mute" data-card="mute" hidden title="ปิด / เปิดเสียงแหล่งนี้"><svg class="i"><use href="#i-vol"/></svg><span></span></button>${touch ? `<span class="foot-actions">${tagBtn}${editBtns}</span>` : tagBtn}</div>
+      <div class="card-ovl">${ovl.map((c, k) => `<button type="button" data-card-ovl="${k}" title="ซ้อนเข้า Overlay ${c.n}">${c.n}</button>`).join('')}<button type="button" class="ovl-pos ${inp.layout ? 'is-set' : ''}" data-card="layout" title="ตำแหน่ง / ขนาด / ครอป / คีย์ฉาก">⧉</button></div>`;
+    return card;
+  }
+  function mountCard(card, inp, cx) {
+    const { tw, th } = cx;
+    const ctx = card.querySelector('canvas').getContext('2d');
+    thumbs.set(inp.id, ctx);
+    if (thumbVis) thumbVis.observe(ctx.canvas);
+    ctx.canvas._tw = tw; ctx.canvas._th = th;
+    if (thumbRO) thumbRO.observe(ctx.canvas);
+    drawThumb(ctx, inp, tw, th);
+  }
+  function renderCard(inp) {
+    const grid = $('#inputs-grid'), old = inp && grid.querySelector(`.card[data-id="${inp.id}"]`), i = inp ? inputs.indexOf(inp) : -1;
+    if (!old || i < 0 || renderSoon) { renderInputs(); return; }
+    const oc = old.querySelector('.card-thumb canvas');
+    cardUnlive(old.querySelector('.card-thumb'));
+    if (oc) { if (thumbVis) thumbVis.unobserve(oc); if (thumbRO) thumbRO.unobserve(oc); }
+    const cx = cardCtx(), card = buildCard(inp, i, cx);
+    old.replaceWith(card);
+    mountCard(card, inp, cx);
+    renderSourceBar();
+    applySourceFilter();
+    paintSelection();
+    cardVu.sync(inp.id);
+    placeVcrops();
+    updateTally();
+  }
   function renderInputs() {
     queueMicrotask(renderQuickGfx);
     const grid = $('#inputs-grid');
@@ -1973,78 +2075,11 @@
         else $('[data-action=add-menu]')?.click();
       });
     }
-    // ขนาดการ์ด: ภาพตัวอย่างละเอียดขึ้นตามขนาด (ไม่เบลอเมื่อการ์ดใหญ่)
-    const [tw, th] = THUMB_SIZE[cardSize()];
-    // จอสัมผัส: ปุ่มแก้ไข/ลบ อยู่แถวชื่อใต้ภาพ — แตะตรงภาพได้ทั้งภาพโดยไม่โดนปุ่ม
-    const touch = matchMedia('(hover: none)').matches;
-    // ปุ่มป้าย/ลำดับอยู่แถวชื่อ (ไม่อยู่กลางภาพ — แตะกลางการ์ดต้องโดนภาพ ไม่ใช่ปุ่ม) · คลิกขวาที่การ์ดก็เปิดได้
-    const tagBtn = `<button class="mini card-tagbtn" data-card="tags" title="ป้ายกลุ่ม / ลำดับ (คลิกขวาที่การ์ดก็ได้)">${icon('tag')}</button>`;
-    const editBtns = `<button class="mini" data-card="rename" title="แก้ไขชื่อ / ข้อความ">${icon('edit')}</button><button class="mini danger" data-card="remove" title="ลบแหล่งภาพ">${icon('x')}</button>`;
+    const cx = cardCtx();
     inputs.forEach((inp, i) => {
-      const meta = TYPE_META[inp.type];
-      const isMedia = (inp.type === 'media' || inp.type === 'url') && !inp.missing;
-      const canRelink = ['camera', 'screen', 'web', 'media', 'image', 'slides', 'imgseq', 'photos', 'lottie'].includes(inp.type) && (inp.missing || inp.status !== 'live');
-      const card = document.createElement('div');
-      const tags = inputTags(inp);
-      card.className = 'card' + (inp.status !== 'live' ? ' no-signal' : '') + (tags.length ? ' has-tag' : '') + (isSelected(inp.id) ? ' is-selected' : '');
-      card.dataset.id = inp.id;
-      if (tags.length) card.style.setProperty('--tag', tags[0].color);
-      card.innerHTML = `
-        <div class="card-thumb">
-          <canvas width="${tw}" height="${th}"></canvas>
-          <span class="card-num">${i + 1}</span>
-          <span class="card-tally"></span>
-          <span class="card-vu" hidden aria-hidden="true"><i><b></b></i><i><b></b></i><em></em></span>
-          ${settings.orient === 'v' && VCROP_TYPES.includes(inp.type) ? '<span class="card-vcrop" title="ส่วนที่จะแสดงในภาพแนวตั้ง — ลากซ้าย/ขวาเพื่อเลื่อน"></span>' : ''}
-          ${inp.status !== 'live' ? `<span class="card-nosig">${icon('link')}${inp.type === 'wireless' || inp.type === 'guest' ? 'รอเชื่อมต่อ' : 'ไม่มีสัญญาณ'}</span>` : ''}
-          <div class="card-actions">
-            ${inp.type === 'playlist' && inp.list.items.length ? `
-              <button class="mini txt" data-card="pprev" title="รายการก่อนหน้า">‹</button>
-              <button class="mini ${inp.list.playing ? 'is-on' : ''}" data-card="pplay" title="เล่น / หยุดชั่วคราว">${icon(inp.list.playing ? 'pause' : 'play')}</button>
-              <button class="mini txt" data-card="pnext" title="รายการถัดไป">›</button>
-              <button class="mini ${inp.list.loop ? 'is-on' : ''}" data-card="ploop" title="เล่นวนซ้ำทั้งรายการ">${icon('repeat')}</button>` : ''}
-            ${isMedia ? `
-              <button class="mini" data-card="play" title="เล่น / หยุดชั่วคราว">${icon(inp.el.paused ? 'play' : 'pause')}</button>
-              <button class="mini" data-card="restart" title="เล่นใหม่ตั้งแต่ต้น">${icon('restart')}</button>
-              <button class="mini ${inp.el.loop ? 'is-on' : ''}" data-card="loop" title="เล่นวนซ้ำ">${icon('repeat')}</button>` : ''}
-            ${(inp.type === 'imgseq' || inp.type === 'photos') && inp.st.count ? `
-              ${inp.type === 'photos' ? '<button class="mini txt" data-card="qprev" title="รูปก่อนหน้า">‹</button>' : ''}
-              <button class="mini ${inp.st.playing ? 'is-on' : ''}" data-card="qplay" title="เล่น / หยุดชั่วคราว">${icon(inp.st.playing ? 'pause' : 'play')}</button>
-              ${inp.type === 'photos' ? '<button class="mini txt" data-card="qnext" title="รูปถัดไป">›</button>' : '<button class="mini" data-card="qrestart" title="เล่นใหม่ตั้งแต่เฟรมแรก">' + icon('restart') + '</button>'}` : ''}
-            ${inp.type === 'vset' ? VSHOTS.map((sh, k) => `<button class="mini txt ${inp.vset.shot === k ? 'is-on' : ''}" data-card="vs${k}" title="มุมกล้อง${sh.n}">${sh.k}</button>`).join('') : ''}
-            ${inp.type === 'lottie' && inp.lc ? `
-              <button class="mini ${inp.lot.playing ? 'is-on' : ''}" data-card="lplay" title="เล่น / หยุดชั่วคราว">${icon(inp.lot.playing ? 'pause' : 'play')}</button>
-              <button class="mini" data-card="lrestart" title="เล่นใหม่ตั้งแต่ต้น">${icon('restart')}</button>` : ''}
-            ${inp.type === 'slides' && inp.slides.count ? `
-              <button class="mini txt" data-card="slprev" title="หน้าก่อนหน้า (← / Page Up)">‹</button>
-              <button class="mini txt" data-card="slnext" title="หน้าถัดไป (→ / Page Down)">›</button>` : ''}
-            ${inp.type === 'replay' ? `
-              <button class="mini txt rp-cap" data-card="rcap" title="จับภาพ ${inp.replay.len} วินาทีล่าสุด แล้วใส่ใน Preview (ปุ่มลัด I)">⟲ ${inp.replay.len}s</button>
-              <button class="mini txt" data-card="rspd" title="ความเร็วเล่นซ้ำ">${speedLabel(inp.replay.speed)}</button>` : ''}
-            ${canRelink ? `<button class="mini warn" data-card="relink" title="เชื่อมต่อแหล่งภาพนี้ใหม่">${icon('link')}</button>` : ''}
-            ${inp.type === 'wireless' && inp.cam && inp.status === 'live' ? `<button class="mini ${inp.cam.rec ? 'is-rec' : ''}" data-card="camctl" title="ควบคุมกล้องมือถือ (แสง / สี / โฟกัส / ซูม / บันทึกในเครื่อง)">${icon('sliders')}</button>` : ''}
-            ${inp.type === 'captions' ? `<button class="mini ${inp.capRun?.on ? 'is-on' : ''}" data-card="cap" title="เริ่ม / หยุดฟังเสียงพูด">${icon(inp.capRun?.on ? 'pause' : 'play')}</button>` : ''}
-            ${inp.type === 'guest' ? `<button class="mini ${inp.status === 'live' ? '' : 'warn'}" data-card="invite" title="ลิงก์เชิญแขก">${icon('link')}</button>` : ''}
-            ${inp.type === 'score' ? `
-              <button class="mini txt" data-card="sa+" title="${esc(inp.score.teamA)} +1">A+</button><button class="mini txt" data-card="sa-" title="${esc(inp.score.teamA)} −1">A−</button>
-              <button class="mini txt" data-card="sb+" title="${esc(inp.score.teamB)} +1">B+</button><button class="mini txt" data-card="sb-" title="${esc(inp.score.teamB)} −1">B−</button>` : ''}
-            ${clockOf(inp) ? `
-              <button class="mini ${clockOf(inp).running ? 'is-on' : ''}" data-card="tplay" title="เริ่ม / หยุดเวลา">${icon(clockOf(inp).running ? 'pause' : 'play')}</button>
-              <button class="mini" data-card="treset" title="รีเซ็ตเวลา">${icon('restart')}</button>` : ''}
-            ${inp.type === 'title' && inp.data && inp.data.rows && inp.data.rows.length > 1 ? `
-              <button class="mini txt" data-card="dprev" title="แถวก่อนหน้า">‹</button><button class="mini txt" data-card="dnext" title="แถวถัดไป">›</button>` : ''}
-            ${touch ? '' : editBtns}
-          </div>
-        </div>
-        <div class="card-foot">${icon(meta.icon)}<span class="card-name" translate="no">${esc(inp.name)}</span>${tags.length ? `<button type="button" class="card-tags" data-card="tags" title="ป้าย: ${esc(tags.map(t => t.name).join(', '))} — แตะเพื่อแก้">${tags.map(t => `<i style="--tag:${t.color}"></i>`).join('')}</button>` : ''}<span class="card-sub">${esc(cardSub(inp))}</span><span class="card-afv" hidden>AFV</span><button type="button" class="card-mute" data-card="mute" hidden title="ปิด / เปิดเสียงแหล่งนี้"><svg class="i"><use href="#i-vol"/></svg><span></span></button>${touch ? `<span class="foot-actions">${tagBtn}${editBtns}</span>` : tagBtn}</div>
-        <div class="card-ovl">${ovl.map((c, k) => `<button type="button" data-card-ovl="${k}" title="ซ้อนเข้า Overlay ${c.n}">${c.n}</button>`).join('')}<button type="button" class="ovl-pos ${inp.layout ? 'is-set' : ''}" data-card="layout" title="ตำแหน่ง / ขนาด / ครอป / คีย์ฉาก">⧉</button></div>`;
+      const card = buildCard(inp, i, cx);
       grid.appendChild(card);
-      const ctx = card.querySelector('canvas').getContext('2d');
-      thumbs.set(inp.id, ctx);
-      if (thumbVis) thumbVis.observe(ctx.canvas);
-      ctx.canvas._tw = tw; ctx.canvas._th = th;
-      if (thumbRO) thumbRO.observe(ctx.canvas);
-      drawThumb(ctx, inp, tw, th);
+      mountCard(card, inp, cx);
     });
     renderSourceBar();
     applySourceFilter();
@@ -2121,12 +2156,12 @@
       else if (act === 'dprev' || act === 'dnext') dataSources.step(inp, act === 'dnext' ? 1 : -1);
       else if (act === 'pprev' || act === 'pnext') playlist.go(inp, inp.list.index + (act === 'pnext' ? 1 : -1), true);
       else if (act === 'pplay') playlist.setPlaying(inp, !inp.list.playing);
-      else if (act === 'ploop') { inp.list.loop = !inp.list.loop; renderInputs(); }
+      else if (act === 'ploop') { inp.list.loop = !inp.list.loop; renderCard(inp); }
       else if (act === 'play') clipPlayToggle(inp);
       else if (act === 'restart') clipRestart(inp);
       else if (act === 'loop') { inp.el.loop = !inp.el.loop; actionBtn.classList.toggle('is-on', inp.el.loop); }
       else if (act === 'rcap') replayCapture(inp);
-      else if (act === 'cap') { inp.capRun?.on ? captionStop(inp) : captionStart(inp); renderInputs(); }
+      else if (act === 'cap') { inp.capRun?.on ? captionStop(inp) : captionStart(inp); renderCard(inp); }
       else if (act === 'slprev' || act === 'slnext') slideGo(inp, inp.slides.page + (act === 'slnext' ? 1 : -1));
       else if (act === 'qplay') stillsPlay(inp);
       else if (/^vs\d$/.test(act)) vsetShot(inp, +act.slice(2));
@@ -2496,7 +2531,7 @@
       if (c.pl) {
         if (k === 'prev' || k === 'next') playlist.go(inp, inp.list.index + (k === 'next' ? 1 : -1), true);
         else if (k === 'play') playlist.setPlaying(inp, !inp.list.playing);
-        else if (k === 'loop') { inp.list.loop = !inp.list.loop; renderInputs(); }
+        else if (k === 'loop') { inp.list.loop = !inp.list.loop; renderCard(inp); }
         else if (k === 'restart' && c.el) { c.el.currentTime = 0; if (inp.list.playing) c.el.play().catch(() => {}); }
       } else {
         const el = c.el;
@@ -2509,7 +2544,7 @@
           else { m.out = t > el.duration - 0.05 ? null : t; if (m.in != null && m.in >= t) m.in = null; }
           inp.mark = sanitizeMark(m);
         } else if (k === 'clear') inp.mark = null;
-        if (inp.type === 'media') { updateMediaButtons(inp); if (k === 'loop') renderInputs(); }
+        if (inp.type === 'media') { updateMediaButtons(inp); if (k === 'loop') renderCard(inp); }
       }
       this.update();
     },
@@ -4276,7 +4311,7 @@
     const slots = [...f].filter(el => el.dataset && el.dataset.slot !== undefined).map(el => el.value || null);
     const scene = sanitizeScene({ layout: f.layout.value || layout, slots, gap: f.gap.checked });
     const name = String(f.name.value || '').trim().slice(0, 40) || cur.name;
-    if (inp) { inp.scene = scene; inp.name = name; renderInputs(); refreshSourceSelects(); updateTally(); return inp; }
+    if (inp) { inp.scene = scene; inp.name = name; renderCard(inp); refreshSourceSelects(); updateTally(); return inp; }
     const made = addInput({ type: 'scene', name, scene });
     setPreview(made.id);
     toast(`สร้าง “${name}” แล้ว — อยู่ใน Preview กด CUT เพื่อขึ้นจอ`, 'success');
@@ -4286,7 +4321,7 @@
   /* ---- พื้นหลังด้วย AI → assets/js/aibg.js ---- */
   const { BG_MODES, BG_TYPES, bgFrame, bgStop, openBgDialog, sanitizeBg, stepBackgrounds } = window.WebMix.createAiBackground({
     dialog, renderInputs, get byId() { return byId; }, get fps() { return fps; }, get inputs() { return inputs; },
-    get settings() { return settings; }
+    get settings() { return settings; }, inUse: inp => inUse(inp)
   });
   /* ---- สไลด์ PDF: เปิดด้วย pdf.js (อยู่ในแอป ใช้ได้แม้ไม่มีเน็ต) วาดทีละหน้าเป็นภาพตามความละเอียดเอาต์พุต
      เตรียมหน้าถัดไป/ก่อนหน้าไว้ล่วงหน้า กดเปลี่ยนหน้าแล้วภาพเปลี่ยนทันที · PowerPoint / Keynote / Google Slides → บันทึกเป็น PDF ก่อน */
@@ -4403,17 +4438,29 @@
     inp.st.index = Math.min(inp.st.index, Math.max(0, files.length - 1));
     inp.st.start = inp.st.since = performance.now();
     inp.missing = false;
-    if (store) {
-      let fail = false;
-      await Promise.all(files.map((f, i) => mediaStore.put(stillKey(inp, i), f).then(ok => { if (!ok) fail = true; })));
-      if (fail && !inp.removed) toast(`พื้นที่ในเบราว์เซอร์ไม่พอเก็บรูปของ “${inp.name}” ทั้งหมด — เปิดหน้าใหม่แล้วอาจต้องเลือกรูปอีกครั้ง`, 'warn', 7000);
-      for (let i = files.length; i < (inp.storedCount || 0); i++) mediaStore.del(stillKey(inp, i));
-    }
-    inp.storedCount = files.length;
+    // M7: แสดงภาพแรกก่อน แล้วค่อยเก็บไฟล์ลงเครื่องเบื้องหลังทีละ 4 ไฟล์ (เดิมเขียนพร้อมกันหลายร้อยไฟล์ก่อนเห็นภาพ)
+    const prevStored = inp.storedCount || 0;
+    inp.storedCount = Math.max(prevStored, files.length);
     await decodeStill(inp, inp.st.index);
     if (inp.removed) return;
     setInputStatus(inp, inp.bm.size ? 'live' : 'nosignal');
     renderInputs();
+    if (store) {
+      const job = inp.storeJob = {};
+      let fail = false, next = 0;
+      const worker = async () => {
+        while (next < files.length && inp.storeJob === job && !inp.removed) {
+          const i = next++;
+          if (!(await mediaStore.put(stillKey(inp, i), files[i]))) fail = true;
+        }
+      };
+      await Promise.all([worker(), worker(), worker(), worker()]);
+      if (inp.storeJob !== job || inp.removed) return;
+      inp.storeJob = null;
+      if (fail) toast(`พื้นที่ในเบราว์เซอร์ไม่พอเก็บรูปของ “${inp.name}” ทั้งหมด — เปิดหน้าใหม่แล้วอาจต้องเลือกรูปอีกครั้ง`, 'warn', 7000);
+      for (let i = files.length; i < prevStored; i++) mediaStore.del(stillKey(inp, i));
+    }
+    inp.storedCount = files.length;
   }
   // ถอดรหัสรูปหนึ่งเฟรม (ย่อให้ไม่เกินขนาดเอาต์พุต)
   function decodeStill(inp, n) {
@@ -4421,7 +4468,7 @@
     if (inp.bmBusy.has(n)) return inp.bmBusy.get(n);
     const job = (async () => {
       let b = await createImageBitmap(inp.files[n]);
-      const lim = Math.min(W, 1920);
+      const lim = Math.min(W, LOW_MEM ? 1280 : 1920);
       if (b.width > lim) { const r = await createImageBitmap(b, { resizeWidth: lim, resizeHeight: Math.round(b.height * lim / b.width), resizeQuality: 'high' }); b.close(); b = r; }
       if (inp.removed) { b.close(); return; }
       inp.bm.set(n, b);
@@ -4611,7 +4658,7 @@
     const url = canvaUrl(r.form.url.value);
     if (!url) { toast('ไม่ใช่ลิงก์ Canva — ใช้ลิงก์จากปุ่ม แชร์ ของ Canva (canva.com/design/…)', 'warn', 6000); return null; }
     const inp = await openWebSource(url);
-    if (inp && inp.name !== 'CANVA') { inp.name = 'CANVA'; renderInputs(); refreshSourceSelects(); }
+    if (inp && inp.name !== 'CANVA') { inp.name = 'CANVA'; renderCard(inp); refreshSourceSelects(); }
     return inp;
   }
 
@@ -4722,7 +4769,7 @@
     if (!r || r.value !== 'ok') return null;
     const url = normUrl(r.form.url.value), name = r.form.name.value.trim().slice(0, 40) || 'URL';
     if (!url) { toast('ลิงก์ไม่ถูกต้อง (ต้องเป็น http หรือ https)', 'warn'); return null; }
-    if (inp) { inp.name = name; if (url !== inp.url) setUrlSource(inp, url); renderInputs(); refreshSourceSelects(); show.autosave(); return inp; }
+    if (inp) { inp.name = name; if (url !== inp.url) setUrlSource(inp, url); renderCard(inp); refreshSourceSelects(); show.autosave(); return inp; }
     const n = createUrlInput({ name });
     setUrlSource(n, url);
     toast(`กำลังเปิด “${name}”…`, 'info', 3000);
@@ -4737,15 +4784,17 @@
     const src = byId(srcId);
     return addInput({ type: 'delay', name: `DELAY ${src ? src.name : ''}`.trim().slice(0, 40), status: 'nosignal', delay: { src: srcId, ms: clamp(ms, 40, DELAY_MAX) }, ring: [], ringAt: 0 });
   }
-  function delaySize(inp) { const k = inp.delay.ms > 1500 ? 360 : 540; return [Math.round(k * W / H / 2) * 2, k]; }
+  // M4: หน่วยความจำ = จำนวนเฟรม × ขนาด — เก็บไม่เกิน 30 fps และลดขนาดตามความยาวดีเลย์ (เดิม 60 fps × 540p ใช้ได้หลายร้อย MB)
+  function delaySize(inp) { const ms = inp.delay.ms, k = ms > 4000 ? 270 : ms > 1500 || LOW_MEM ? 360 : 540; return [Math.round(k * W / H / 2) * 2, k]; }
+  const delayFps = () => Math.min(30, settings.fps);
   function stepDelays(now) {
     for (const inp of inputs) {
       if (inp.type !== 'delay') continue;
       const src = byId(inp.delay.src);
       if (!src || src === inp || src.type === 'delay') { if (inp.status === 'live') setInputStatus(inp, 'nosignal'); inp.ring.length = 0; continue; }
-      if (now - inp.ringAt < 1000 / settings.fps - 2) continue;
+      if (now - inp.ringAt < 1000 / delayFps() - 2) continue;
       inp.ringAt = now;
-      const [w, h] = delaySize(inp), need = Math.ceil(inp.delay.ms / 1000 * settings.fps) + 3;
+      const [w, h] = delaySize(inp), need = Math.ceil(inp.delay.ms / 1000 * delayFps()) + 3;
       // ใช้ช่องที่เก่าที่สุดซ้ำ (ไม่สร้างแคนวาสใหม่ทุกเฟรม)
       let slot = inp.ring.length >= need ? inp.ring.shift() : null;
       while (inp.ring.length > need) inp.ring.shift();
@@ -5578,7 +5627,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
           read(); paint();
         });
         // ปุ่มพรีเซ็ต / Preview / Program ทำงานโดยไม่ปิดหน้าต่าง (บันทึกค่าที่แก้ก่อน)
-        const commit = () => { inp.name = f.name.value.trim() || inp.name; Object.assign(inp.title, read()); renderInputs(); refreshSourceSelects(); };
+        const commit = () => { inp.name = f.name.value.trim() || inp.name; Object.assign(inp.title, read()); renderCard(inp); refreshSourceSelects(); };
         for (const btn of $$('.modal-foot .btn', modal)) {
           const label = btn.textContent;
           if (!['บันทึกเป็นพรีเซ็ต', 'ดูใน Preview', 'แสดงบน Program', 'ซ่อนจาก Program'].includes(label)) continue;
@@ -5705,7 +5754,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         const big = $('[data-clock]', modal), go = $('[data-t=toggle]', modal);
         const tick = () => { if (!modal.isConnected) return; const r = timerText(t); big.textContent = r.text; big.classList.toggle('is-over', !!r.over); go.textContent = t.running ? 'หยุด' : 'เริ่ม'; setTimeout(tick, 200); };
         tick();
-        modal.addEventListener('click', e => { const a = e.target.closest('[data-t]')?.dataset.t; if (a) { timerControl(inp, a); renderInputs(); } });
+        modal.addEventListener('click', e => { const a = e.target.closest('[data-t]')?.dataset.t; if (a) { timerControl(inp, a); renderCard(inp); } });
       },
       body: `
         <label class="field"><span>ชื่อแหล่งภาพ</span><input name="name" class="input" maxlength="40" value="${esc(inp.name)}"></label>
@@ -5758,7 +5807,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
             return;
           }
           const a = e.target.closest('[data-t]')?.dataset.t;
-          if (a) { timerControl(inp, a); renderInputs(); }
+          if (a) { timerControl(inp, a); renderCard(inp); }
         });
         modal.addEventListener('input', e => { if (e.target.name === 'scoreA' || e.target.name === 'scoreB') { sc[e.target.name] = Math.max(0, +e.target.value || 0); $(`[data-sc-v="${e.target.name.slice(-1)}"]`, modal).textContent = sc[e.target.name]; } });
         const clk = $('[data-sclock]', modal);
@@ -6101,11 +6150,11 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         if (d.header && rows.length) rows = rows.slice(1);
         if (inp.data !== d || inp.removed) return;
         d.rows = rows;
-        if (d.error) { d.error = ''; renderInputs(); }
+        if (d.error) { d.error = ''; renderCard(inp); }
         this.apply(inp);
       } catch (e) {
         const msg = e.message === 'Failed to fetch' ? 'ดึงข้อมูลไม่ได้ (ตรวจลิงก์และการแชร์ชีต)' : e.message;
-        if (d.error !== msg) { d.error = msg; toast(`${inp.name}: ${msg}`, 'warn', 6000); renderInputs(); }
+        if (d.error !== msg) { d.error = msg; toast(`${inp.name}: ${msg}`, 'warn', 6000); renderCard(inp); }
       } finally { d.loading = false; }
     },
     apply(inp) {
@@ -6122,7 +6171,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         inp.title.subtitle = r[1] || '';
         const card = $(`#inputs-grid .card[data-id="${inp.id}"] .card-sub`);
         if (card) card.textContent = cardSub(inp);
-        if (!$(`#inputs-grid .card[data-id="${inp.id}"] [data-card="dnext"]`) && rows.length > 1) renderInputs();
+        if (!$(`#inputs-grid .card[data-id="${inp.id}"] [data-card="dnext"]`) && rows.length > 1) renderCard(inp);
       }
     },
     step(inp, delta) {
@@ -11713,7 +11762,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop };
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), lowMem: LOW_MEM, renderCard, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop };
   }
 
   boot();

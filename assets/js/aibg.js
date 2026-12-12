@@ -62,7 +62,9 @@
           continue;
         }
         // ไม่เกินเฟรมเรตของเอาต์พุต และไม่กินเวลาวาดภาพเกิน ~1/3 (เครื่องช้า = อัปเดตมาสก์ห่างขึ้น แต่ภาพหลักยังลื่น)
-        if (now - st.last < Math.max(1000 / Math.min(30, studio.settings.fps) - 2, (st.cost || 0) * 3)) continue;
+        // M6: ไม่ได้ใช้ภาพอยู่ (ไม่อยู่ Program / Preview / ซ้อนภาพ) → อัปเดตมาสก์แค่ 4 ครั้ง/วินาที พอให้การ์ดเห็นผล
+        const idle = studio.inUse && !studio.inUse(inp);
+        if (now - st.last < Math.max(idle ? 250 : 1000 / Math.min(30, studio.settings.fps) - 2, (st.cost || 0) * 3)) continue;
         st.last = now;
         const t0 = performance.now();
         try { bgProcess(inp, st, v, now); } catch (e) { console.warn('background', e); }

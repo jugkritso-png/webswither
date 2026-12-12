@@ -56,7 +56,7 @@ button { -webkit-appearance: none; appearance: none; }
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
 @keyframes blink { 50% { opacity: .25; } }
-@keyframes pulse { from { filter: brightness(1); } to { filter: brightness(1.35); } }
+@keyframes pulse { from { opacity: 1; } to { opacity: .72; } } /* U10: opacity (ไม่ต้องวาดใหม่ทุกเฟรมแบบ filter) */
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 
@@ -379,7 +379,7 @@ kbd {
   border-color: var(--line-2);
   background: linear-gradient(#1c2029, #14171e);
 }
-.key-ftb.is-on { color: #fff; background: #000; border-color: var(--pgm); box-shadow: 0 0 14px var(--pgm-glow); animation: blink 1.2s infinite; }
+.key-ftb.is-on { color: #fff; background: #000; border-color: var(--pgm); box-shadow: 0 0 14px var(--pgm-glow); animation: blink 1.2s steps(2) infinite; }
 
 .seg {
   display: grid;
@@ -3131,7 +3131,7 @@ html.is-card-drag, html.is-card-drag * { cursor: grabbing !important; }
 .hl-item[data-state="error"] small { color: #f87171; }
 
 /* ออกอากาศอยู่: ไม่เบลอพื้นหลังหน้าต่าง (ประหยัดเครื่อง ภาพไลฟ์ไม่ตก) */
-.on-air .modal-backdrop, .on-air .menu { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.on-air .modal-backdrop, .on-air .menu, .on-air * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 .ml-enc { margin: 8px 0 0; font-size: 12px; opacity: .75; }
 
 /* ตั้งเซิร์ฟเวอร์ของฉัน (assets/js/serversetup.js) */
