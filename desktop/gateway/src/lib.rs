@@ -93,11 +93,15 @@ impl InputBacklog {
         self.bytes.fetch_add(n, Ordering::Relaxed);
     }
     fn take(&self, n: usize) {
-        let _ = self
-            .bytes
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |b| {
-                Some(b.saturating_sub(n))
-            });
+        let mut cur = self.bytes.load(Ordering::Relaxed);
+        while let Err(now) = self.bytes.compare_exchange_weak(
+            cur,
+            cur.saturating_sub(n),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            cur = now;
+        }
         self.room.notify_waiters();
     }
     /// The encoder went away (restart / close / stdin broken): nobody will drain, stop waiting.
