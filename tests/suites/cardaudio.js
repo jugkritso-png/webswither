@@ -18,7 +18,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.waitForTimeout(1500);
   ok('video card shows the audio meter', await p.isVisible(`${card} .card-vu`));
   ok('video card shows the mute / dB button', await p.isVisible(`${card} .card-mute`));
-  const cover = () => p.evaluate(c => [...document.querySelectorAll(c + ' .card-vu b')].map(b => parseFloat(b.style.height)), card);
+  const cover = () => p.evaluate(c => [...document.querySelectorAll(c + ' .card-vu b')].map(b => { const m = /scaleY\(([\d.]+)\)/.exec(b.style.transform); return m ? parseFloat(m[1]) * 100 : parseFloat(b.style.height); }), card);
   const h = await cover();
   ok('L and R bars rise with the sound', h.length === 2 && h.every(x => x < 60), JSON.stringify(h));
   await p.evaluate(id => { const a = window.webmix.audio, c = a.channels.find(c => c.inputId === id);

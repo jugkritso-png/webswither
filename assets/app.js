@@ -522,7 +522,7 @@
   function staticThumbKey(inp) {
     switch (inp.type) {
       case 'bars': case 'black': case 'transparent': return inp.type;
-      case 'color': return 'c' + JSON.stringify(inp.fill || '');
+      case 'color': return 'c' + stampJson('fl:' + inp.id, inp.fill || '');
       case 'image': {
         const el = inp.el;
         if (inp.status !== 'live' || !el || !el.complete || /\.gif($|\?)|image\/gif/i.test((inp.name || '') + ' ' + (el.currentSrc || el.src || '').slice(0, 64))) return '';
@@ -1094,7 +1094,7 @@
       // โปร่งใส: บนเลเยอร์ (Overlay / ซีน / PIP) ไม่วาดอะไร · เป็นภาพหลักของ Program = ดำ
       case 'transparent': return transparent ? null : { solid: [0, 0, 0, 1] };
       case 'color':
-        return { e: genTexture('co:' + inp.id, JSON.stringify(inp.fill), 64, 36, (c, w, h) => drawColour(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('co:' + inp.id, stampJson('fl:' + inp.id, inp.fill || ''), 64, 36, (c, w, h) => drawColour(c, inp, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
       case 'mixsrc': {
         // ภาพเฟรมก่อนหน้าของจอ Program / Preview (แคนวาส 2D) ส่งขึ้น GPU ทุกเฟรม
         const c = outCanvasOf(inp), e = gpu.entry('mx:' + inp.id);
@@ -1107,7 +1107,7 @@
         return { e: genTexture('vs:' + inp.id, frameNo, GW, GH, (c, w, h) => drawVset(c, inp, w, h)), full: true };
       case 'lottie': {
         if (inp.status !== 'live' || !inp.lc) return noSignal();
-        return { e: genTexture('lt:' + inp.id, `${inp.lot.stamp}|${JSON.stringify(inp.color || '')}`, GW, GH, (c, w, h) => drawFitColored(c, inp, inp.lc, inp.lc.width, inp.lc.height, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
+        return { e: genTexture('lt:' + inp.id, `${inp.lot.stamp}|${stampJson('cl:' + inp.id, inp.color || '')}`, GW, GH, (c, w, h) => drawFitColored(c, inp, inp.lc, inp.lc.width, inp.lc.height, w, h)), full: true, under: transparent ? null : [0, 0, 0, 1] };
       }
       case 'delay': {
         const f = inp.status === 'live' && delayFrame(inp);
@@ -1449,7 +1449,7 @@
       // ภาพนิ่ง (แถบสี / ดำ / สีพื้น / รูป) ที่ไม่เปลี่ยน → ไม่ต้องวาดซ้ำ
       const k = v && v.paused ? v.currentTime + '|' + v.readyState : staticThumbKey(inp);
       if (k && !ctx.canvas._redraw) {
-        const kk = k + '|' + ctx.canvas.width + '|' + JSON.stringify(inp.color || '');
+        const kk = k + '|' + ctx.canvas.width + '|' + stampJson('cl:' + inp.id, inp.color || '');
         if (inp._thumbKey === kk) continue;
         inp._thumbKey = kk;
       } else inp._thumbKey = '';
@@ -2393,6 +2393,8 @@
     const end = c.marks ? markOut(inp, c.el.duration) : c.el.duration;
     return Math.max(0, (end - c.el.currentTime) / (c.el.playbackRate || 1));
   }
+  // M8: แถบควบคุมคลิปอัปเดตหลายครั้งต่อวินาที — เขียนเฉพาะค่าที่เปลี่ยน
+  const tpSet = (o, k, v) => { if (o && o[k] !== v) o[k] = v; };
   const transport = {
     sig: { pvw: '', pgm: '' },
     bar(bus) { return $(`#${bus}-transport`); },
@@ -2406,11 +2408,11 @@
         if (sig !== this.sig[bus]) { this.sig[bus] = sig; this.build(box, inp, c); }
         box.classList.toggle('has-clip', !!c);
         if (!c) continue;
-        if (c.slides || c.pl) $('.tp-pos', box).textContent = c.pos;
+        if (c.slides || c.pl) tpSet($('.tp-pos', box), 'textContent', c.pos);
         const btn = $('[data-tp=play]', box);
         const el = c.el;
         const playing = c.pl ? c.playing : el ? !el.paused : false;
-        if (btn) { btn.innerHTML = icon(playing ? 'pause' : 'play'); btn.classList.toggle('is-on', playing); }
+        if (btn && btn.dataset.st !== String(playing)) { btn.dataset.st = playing; btn.innerHTML = icon(playing ? 'pause' : 'play'); btn.classList.toggle('is-on', playing); }
         $('[data-tp=loop]', box)?.classList.toggle('is-on', !!c.loop);
         if (c.slides) continue;
         const dur = el && isFinite(el.duration) ? el.duration : 0, t = el ? el.currentTime : 0;
@@ -2420,33 +2422,34 @@
         if (c.marks) {
           const pct = x => `${clamp(x / (dur || 1), 0, 1) * 100}%`;
           const mi = $('.tp-in', box), mo = $('.tp-out', box), rg = $('.tp-range', box);
-          mi.hidden = !(marked && inp.mark.in != null); mi.style.left = pct(a); mi.title = `IN ${fmtTc(a)}`;
-          mo.hidden = !(marked && inp.mark.out != null && inp.mark.out < dur); mo.style.left = pct(z); mo.title = `OUT ${fmtTc(z)}`;
-          rg.hidden = !marked; rg.style.left = pct(a); rg.style.width = pct(z - a);
+          mi.hidden = !(marked && inp.mark.in != null); tpSet(mi.style, 'left', pct(a)); tpSet(mi, 'title', `IN ${fmtTc(a)}`);
+          mo.hidden = !(marked && inp.mark.out != null && inp.mark.out < dur); tpSet(mo.style, 'left', pct(z)); tpSet(mo, 'title', `OUT ${fmtTc(z)}`);
+          rg.hidden = !marked; tpSet(rg.style, 'left', pct(a)); tpSet(rg.style, 'width', pct(z - a));
           $('[data-tp=in]', box).classList.toggle('is-on', !mi.hidden);
           $('[data-tp=out]', box).classList.toggle('is-on', !mo.hidden);
           $('[data-tp=clear]', box).hidden = !marked;
         }
-        $('.tp-cur', box).textContent = fmtTc(t);
+        tpSet($('.tp-cur', box), 'textContent', fmtTc(t));
         const durEl = $('.tp-dur', box);
-        durEl.textContent = dur ? fmtTc(z - a) : '--:--:--:--';
+        tpSet(durEl, 'textContent', dur ? fmtTc(z - a) : '--:--:--:--');
         durEl.classList.toggle('marked', marked);
         durEl.parentElement.classList.toggle('marked', marked);
-        durEl.title = marked ? `ช่วง In–Out (IN ${fmtTc(a)} · OUT ${fmtTc(z)})` : 'ความยาวคลิป';
+        tpSet(durEl, 'title', marked ? `ช่วง In–Out (IN ${fmtTc(a)} · OUT ${fmtTc(z)})` : 'ความยาวคลิป');
         const rem = dur ? Math.max(0, z - t) / (el.playbackRate || 1) : 0;
         const remEl = $('.tp-rem', box);
-        remEl.textContent = dur ? `-${fmtTc(rem)}` : '';
+        tpSet(remEl, 'textContent', dur ? `-${fmtTc(rem)}` : '');
         const warn = dur && !c.loop && playing ? (rem <= 5 ? 'crit' : rem <= 15 ? 'warn' : '') : '';
-        remEl.dataset.level = warn;
-        remEl.parentElement.dataset.level = warn;
+        tpSet(remEl.dataset, 'level', warn);
+        tpSet(remEl.parentElement.dataset, 'level', warn);
         remEl.parentElement.hidden = !dur;
-        $('.tp-dur-l', box).textContent = marked ? 'IN–OUT' : 'ความยาว';
-        box.dataset.level = bus === 'pgm' ? warn : '';
+        tpSet($('.tp-dur-l', box), 'textContent', marked ? 'IN–OUT' : 'ความยาว');
+        tpSet(box.dataset, 'level', bus === 'pgm' ? warn : '');
       }
     },
     // แถวบน = แถบเลื่อนเต็มความกว้าง · แถวล่าง = กลุ่มปุ่มเล่น | กลุ่ม Mark In / Out | กล่องเวลา (ตำแหน่ง · ความยาว · เหลือ)
     // หน้าตาตามระบบของแอป: กลุ่มปุ่มแบบ .seg (EFFECT / DURATION) และกล่องเวลาแบบนาฬิกา TIME / ON AIR ด้านบน
     build(box, inp, c) {
+      box._tpF = null;
       const b = (k, ic, title, cls = '') => `<button type="button" class="tp-btn ${cls}" data-tp="${k}" title="${title}">${ic}</button>`;
       const tc = (label, cls, title) => `<div class="tp-tc ${cls}-w" title="${title}"><span class="tc-label">${label}</span><span class="${cls} tc-value">--:--:--:--</span></div>`;
       box.classList.toggle('tp-2row', !!c && !c.slides);
@@ -2500,7 +2503,9 @@
     },
     // playhead (หัวเหลี่ยม + เส้น) และแถบที่เล่นไปแล้ว
     pos(box, f) {
-      f = clamp(f, 0, 1) * 100;
+      f = Math.round(clamp(f, 0, 1) * 1000) / 10;
+      if (box._tpF === f) return;
+      box._tpF = f;
       $('.tp-fill', box).style.width = `${f}%`;
       const h = $('.tp-head', box); if (h) h.style.left = `${f}%`;
     },
@@ -4993,6 +4998,10 @@
   // เรียกทุกเฟรมหลังวาด Program
   function feedReplay() {
     if (!replayFeed.users) return;
+    // คัดลอกตามเฟรมเรตที่ตัวบันทึก Replay ใช้ (ไม่เกิน 30) — Program 60 fps ไม่ต้องคัดลอกทุกเฟรม
+    const now = performance.now(), step = 1000 / Math.min(30, settings.fps) - 2;
+    if (now - (replayFeed.at || 0) < step) return;
+    replayFeed.at = now;
     const c = replayFeed.canvas;
     replayFeed.ctx.drawImage(pgmCanvas, 0, 0, c.width, c.height);
   }
@@ -5032,8 +5041,41 @@
     inp.clips = []; inp.url = null;
   }
   // ทำให้ WebM จาก MediaRecorder (ยังไม่จบ) เลื่อนตำแหน่งเล่นได้: เติมความยาว + Cues
+  // M3: แก้ WebM ในเธรดแยก (รีเพลย์ตัดคลิปบ่อย ไม่ให้หน้าหลักค้าง) — ใช้ไม่ได้ค่อยทำในหน้าหลัก
+  let seekWorker = null, seekWorkerBad = false, seekSeq = 0;
+  const seekWaits = new Map();
+  function seekFixWorker() {
+    if (seekWorker || seekWorkerBad || typeof Worker !== 'function') return seekWorker;
+    try {
+      const src = `self.onmessage=function(e){var m=e.data;if(m.init){try{importScripts(m.lib);}catch(err){}return;}
+try{if(!self.WebmSeek)throw 0;var fix=new WebmSeek.WebmSeekFix();var parts=fix.push(new Uint8Array(m.buf));
+var n=0;for(var i=0;i<parts.length;i++)n+=parts[i].byteLength;var done=fix.finish(n);if(!done){postMessage({id:m.id,out:null});return;}
+var out=new Uint8Array(n+done.tail.byteLength),at=0;parts.push(done.tail);for(i=0;i<parts.length;i++){out.set(parts[i],at);at+=parts[i].byteLength;}
+for(i=0;i<done.patches.length;i++)out.set(done.patches[i].data,done.patches[i].position);postMessage({id:m.id,out:out.buffer},[out.buffer]);}
+catch(err){postMessage({id:m.id,fail:true});}};`;
+      const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+      seekWorker = new Worker(url);
+      URL.revokeObjectURL(url);
+      seekWorker.postMessage({ init: true, lib: new URL('assets/webm-seek.js', document.baseURI).href });
+      seekWorker.onmessage = (e) => { const w = seekWaits.get(e.data.id); if (w) { seekWaits.delete(e.data.id); w(e.data); } };
+      seekWorker.onerror = () => { seekWorkerBad = true; try { seekWorker.terminate(); } catch (e) {} seekWorker = null; for (const w of seekWaits.values()) w({ fail: true }); seekWaits.clear(); };
+    } catch (e) { seekWorkerBad = true; seekWorker = null; }
+    return seekWorker;
+  }
   async function seekableClip(blob, type) {
     if (!type.includes('webm') || !window.WebmSeek) return blob;
+    const w = blob.size < 6e8 && seekFixWorker();
+    if (w) {
+      const buf = await blob.arrayBuffer();
+      const id = ++seekSeq;
+      const r = await new Promise((res) => {
+        seekWaits.set(id, res);
+        try { w.postMessage({ id, buf }, [buf]); } catch (e) { seekWaits.delete(id); res({ fail: true }); }
+      });
+      if (r.out) return new Blob([r.out], { type });
+      if (!r.fail) return blob;
+      seekWorkerBad = true; // เธรดแยกใช้ไม่ได้ — ครั้งนี้และต่อไปทำในหน้าหลัก
+    }
     try {
       const fix = new WebmSeek.WebmSeekFix();
       const parts = fix.push(new Uint8Array(await blob.arrayBuffer()));
@@ -6546,7 +6588,10 @@
       for (let i = 0; i < buf.length; i++) { const a = Math.abs(buf[i]); if (a > p) p = a; }
       return p > 0 ? 20 * Math.log10(p) : -90;
     },
+    // U6: ~30 Hz, เขียน DOM เฉพาะค่าที่เปลี่ยน, แถบใช้ transform (ไม่ทำให้ต้องจัดหน้าใหม่)
     tick(now) {
+      if (now - (this.at || 0) < 30) return;
+      this.at = now;
       const buf = this.buf || (this.buf = new Float32Array(512));
       for (const ch of audio.channels) {
         if (!ch.inputId || !ch.anL) continue;
@@ -6561,13 +6606,14 @@
         if (top > -1) v.clipAt = now;
         const ui = ch.cardUi?.vu?.isConnected ? ch.cardUi : (ch.cardUi = { vu: card.querySelector('.card-vu'), bars: card.querySelectorAll('.card-vu b'), pk: card.querySelector('.card-vu em'), btn: card.querySelector('.card-mute') });
         if (!ui.vu) continue;
-        ui.bars[0].style.height = `${(1 - meterPct(v.l)) * 100}%`;
-        ui.bars[1].style.height = `${(1 - meterPct(v.r)) * 100}%`;
-        ui.pk.style.bottom = `${meterPct(v.peak) * 100}%`;
-        ui.pk.style.opacity = v.peak > -59 ? '1' : '0';
+        const sl = Math.round((1 - meterPct(v.l)) * 100) / 100, sr = Math.round((1 - meterPct(v.r)) * 100) / 100;
+        const pk = Math.round(meterPct(v.peak) * 100), po = v.peak > -59 ? '1' : '0';
+        if (ui.sl !== sl) { ui.sl = sl; ui.bars[0].style.transform = `scaleY(${sl})`; }
+        if (ui.sr !== sr) { ui.sr = sr; ui.bars[1].style.transform = `scaleY(${sr})`; }
+        if (ui.pkv !== pk) { ui.pkv = pk; ui.pk.style.bottom = `${pk}%`; }
+        if (ui.po !== po) { ui.po = po; ui.pk.style.opacity = po; }
         const clip = now - v.clipAt < 2000 && !ch.muted;
-        ui.vu.classList.toggle('is-clip', clip);
-        ui.btn?.classList.toggle('is-clip', clip);
+        if (ui.clip !== clip) { ui.clip = clip; ui.vu.classList.toggle('is-clip', clip); ui.btn?.classList.toggle('is-clip', clip); }
       }
     }
   };

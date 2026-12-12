@@ -2024,7 +2024,7 @@ html.is-resizing iframe, html.is-resizing canvas { pointer-events: none; }
   border-radius: 4px; background: rgba(7, 9, 12, .78); box-shadow: 0 0 0 1px rgba(255, 255, 255, .08); pointer-events: none; }
 .card-vu[hidden] { display: none; }
 .card-vu i { position: relative; flex: 1; border-radius: 2px; overflow: hidden; background: linear-gradient(0deg, #2ea36b 0 85%, #e3b341 85% 95%, #e5484d 95%); }
-.card-vu b { position: absolute; left: 0; right: 0; top: 0; height: 100%; background: #1b212b; }
+.card-vu b { position: absolute; left: 0; right: 0; top: 0; height: 100%; background: #1b212b; transform-origin: top; will-change: transform; }
 .card-vu em { position: absolute; left: 2px; right: 2px; height: 2px; margin-bottom: 1px; background: #e8ecf1; opacity: 0; }
 .card-vu.is-clip { box-shadow: 0 0 0 1px #e5484d, 0 0 8px rgba(229, 72, 77, .6); }
 .card-vu.is-clip em { background: #ff6369; }

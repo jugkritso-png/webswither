@@ -49,7 +49,8 @@
       // เตรียมวิดีโอรายการถัดไปในตัวสำรอง (โหลด + ถอดเฟรมแรกรอไว้ ยังไม่เล่น)
       async preload(inp) {
         const sb = this.standby(inp), j = this.upcoming(inp), item = inp.list.items[j];
-        if (!sb || !item || item.kind === 'image') { inp.pre = null; return; }
+        if (item && item.kind === 'image') { inp.pre = null; this.preImage(inp, item); return; }
+        if (!sb || !item) { inp.pre = null; return; }
         if (inp.pre && inp.pre.key === item.key && inp.pre.el === sb) return;
         const token = (inp.preToken = (inp.preToken || 0) + 1);
         const src = await this.url(inp, item);
@@ -58,6 +59,18 @@
         sb.pause();
         try { sb.currentTime = 0; } catch (e) { /* ยังไม่มี metadata */ }
         inp.pre = { key: item.key, el: sb };
+      },
+      // M5: ถอดรหัสภาพนิ่งถัดไปรอไว้ก่อน (img.decode นอกเธรดหลัก) — ถึงคิวแล้วขึ้นจอได้ทันที ไม่กระตุกตอนวาดครั้งแรก
+      async preImage(inp, item) {
+        if (inp.preImg && inp.preImg.key === item.key) return inp.preImg.ready;
+        const src = await this.url(inp, item);
+        if (!src || inp.removed) return null;
+        const img = new Image();
+        img.decoding = 'async';
+        img.src = src;
+        const ready = (img.decode ? img.decode() : new Promise((res, rej) => { img.onload = res; img.onerror = rej; })).then(() => img, () => null);
+        inp.preImg = { key: item.key, img, ready };
+        return ready;
       },
       // สลับให้ตัวที่พร้อมแล้วขึ้นเป็นตัวหลัก (ภาพเดิมอยู่จนถึงตอนนี้)
       swap(inp, el) {
@@ -102,9 +115,11 @@
           return this.go(inp, index + 1, manual);
         }
         if (item.kind === 'image') {
-          const img = new Image();
-          img.onload = () => { if (token !== inp.goToken) return; inp.showImg = img; inp.imgStart = performance.now(); inp.el.pause(); setInputStatus(inp, 'live'); this.armImage(inp); this.preload(inp); };
-          img.src = src;
+          const img = await this.preImage(inp, item);
+          if (inp.preImg && inp.preImg.key === item.key) inp.preImg = null;
+          if (inp.removed || token !== inp.goToken) return;
+          if (!img) { toast(`${inp.name}: เปิดภาพ “${item.name}” ไม่ได้ — ข้ามไปรายการถัดไป`, 'warn'); return this.go(inp, index + 1, manual); }
+          inp.showImg = img; inp.imgStart = performance.now(); inp.el.pause(); setInputStatus(inp, 'live'); this.armImage(inp); this.preload(inp);
         } else {
           inp._autoPaused = false;
           if (L.shufNext === index) L.shufNext = -1;
