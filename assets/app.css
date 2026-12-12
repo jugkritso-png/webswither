@@ -379,7 +379,7 @@ kbd {
   border-color: var(--line-2);
   background: linear-gradient(#1c2029, #14171e);
 }
-.key-ftb.is-on { color: #fff; background: #000; border-color: var(--pgm); box-shadow: 0 0 14px var(--pgm-glow); animation: blink 1.2s steps(2) infinite; }
+.key-ftb.is-on { color: #fff; background: #000; border-color: var(--pgm); box-shadow: 0 0 14px var(--pgm-glow); animation: blink 1.2s infinite; }
 
 .seg {
   display: grid;
