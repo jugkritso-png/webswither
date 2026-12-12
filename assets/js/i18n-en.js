@@ -815,6 +815,7 @@
 "บันทึกพรีเซ็ตป้ายชื่อแล้ว (ดูที่แท็บ “ป้ายชื่อ”)": "Lower-third preset saved (see the “Lower third” tab)",
 "ป้ายอยู่ใน Preview แล้ว": "The lower third is in Preview",
 "{}: เล่นไฟล์ “{}” ไม่ได้ — ข้ามไปรายการถัดไป": "{1}: can't play “{2}” — skipping to the next item",
+"{}: เปิดภาพ “{}” ไม่ได้ — ข้ามไปรายการถัดไป": "{1}: can't open image “{2}” — skipping to the next item",
 "{}: ไม่พบไฟล์ “{}” ในเครื่องนี้ — ข้ามไป (เพิ่มไฟล์ใหม่ในหน้าแก้ไข Playlist)": "{1}: file “{2}” not found on this device — skipped (add the file again in the playlist editor)",
 "ข้ามไฟล์ “{}” (ไม่ใช่วิดีโอหรือรูป)": "Skipped “{1}” (not a video or picture)",
 "รายการปัจจุบัน": "Current item",
