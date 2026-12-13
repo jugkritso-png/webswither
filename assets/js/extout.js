@@ -27,7 +27,7 @@
       S.settings.outputs = Array.from({ length: COUNT }, (_, i) => ({ ...defaults(i), ...(cur[i] && typeof cur[i] === 'object' ? cur[i] : {}), id: `o${i + 1}` }));
       return S.settings.outputs;
     }
-    const R = o => { let r = rt.get(o.id); if (!r) { r = { canvas: null, ctx: null, buf: null, busy: false, key: '', win: null, proc: null, sink: null, tapNode: null, err: '', sent: 0, fps: 0, fpsN: 0, fpsAt: 0 }; rt.set(o.id, r); } return r; };
+    const R = o => { let r = rt.get(o.id); if (!r) { r = { canvas: null, ctx: null, buf: null, busy: false, key: '', win: null, proc: null, sink: null, tapNode: null, err: '', sent: 0, fps: 0, fpsN: 0, fpsAt: 0, due: 0 }; rt.set(o.id, r); } return r; };
     const canAlpha = o => o.src === 'gfx' || (o.src === 'input' && GRAPHIC_TYPES.has(S.byId(o.input)?.type));
     const wantsNet = o => native && (o.ndi || o.omt);
     const active = o => o.on && (o.display || wantsNet(o));
@@ -99,7 +99,8 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
       let pb = r.pbo;
       if (!pb) pb = r.pbo = { b: [gl.createBuffer(), gl.createBuffer()], n: [0, 0], s: [null, null], m: [null, null], i: 0 };
       const i = pb.i;
-      if (pb.s[i]) { gl.deleteSync(pb.s[i]); pb.s[i] = null; }
+      // ยังอ่านเฟรมเก่าในช่องนี้ไม่เสร็จ (GPU ช้ากว่า 2 เฟรม) → ข้าม ไม่ลบ fence ที่รออยู่ทิ้ง (เดิมภาพหยุดส่งเมื่อ GPU ช้า)
+      if (pb.s[i]) return;
       convert(gl, src, ow, h, bgra);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pb.b[i]);
       if (pb.n[i] !== n) { gl.bufferData(gl.PIXEL_PACK_BUFFER, n, gl.STREAM_READ); pb.n[i] = n; }
@@ -260,11 +261,13 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
           if (f) send(o, r, f);
           return true;
         }
-        if (!gx.ready()) return false;
+        // Program วาดด้วย CPU: เฉพาะกราฟิกอย่างเดียว (ไม่ใช้ภาพ Program) ที่วาดบนการ์ดจอได้ — ไม่ต้องส่ง canvas 2D ขึ้น WebGL
+        const pgmGpu = gx.ready();
+        if (!pgmGpu && !(o.src === 'gfx' && gx.canGfx && gx.canGfx())) return false;
         if (!win && !net) return true;
         const e = gx.render(o, w, h, bgra);
         if (!e) return false;
-        if (win && !gx.show(e, canvasOf(r), w, h)) draw(o, r, w, h);
+        if (win && !(pgmGpu && gx.show(e, canvasOf(r), w, h))) draw(o, r, w, h);
         if (r.pbo) dropPbo(r);
         const f = net && gx.pack(o, e, w, h, bgra);
         if (f) send(o, r, f);
@@ -273,6 +276,14 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
         console.warn('[webmix] GPU output failed — using Canvas 2D', e);
         return false;
       }
+    }
+    /* ส่ง NDI / OMT ไม่เกินเฟรมเรตของช่อง (เฟรมเรตเอาต์พุตหลัก · ครึ่งหนึ่งถ้าตั้งไว้) — ลูปวาดเร็วกว่า (เช่นจอ 60 Hz ส่งออก 30)
+       → เฟรมส่วนเกินไม่ต้องวาด / แปลง / อ่านภาพกลับ · นับเวลาสะสมตามเป้า (แบบ rafLoop) ยอมคลาด ¼ เฟรม · ช้าไปเกิน 1 เฟรม → ตั้งจังหวะใหม่ */
+    function due(o, r, now) {
+      const iv = 1000 / Math.max(1, +S.fps() || 30) * (o.half ? 2 : 1);
+      if (now < r.due - iv * 0.25) return false;
+      r.due = now - r.due > iv ? now + iv : r.due + iv;
+      return true;
     }
     function tick(now, frameNo) {
       for (const o of S.settings.outputs || []) {
@@ -286,11 +297,12 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
         if (now - r.fpsAt >= 1000) { r.fps = r.fpsN * 1000 / (now - r.fpsAt || 1000); r.fpsN = 0; r.fpsAt = now; }
         const bgra = o.alpha && canAlpha(o), win = !!(o.display && r.win);
         if (!r.key && r.pbo) dropPbo(r);
-        if (gpuTick(o, r, w, h, bgra, win, !!r.key && !r.busy)) continue;
+        const net = !!r.key && !r.busy && due(o, r, now);
+        if (gpuTick(o, r, w, h, bgra, win, net)) continue;
+        if (!net && !win) continue;
         // Program ขนาดเท่าต้นฉบับ ไม่มีจอ → ใช้ภาพ Program โดยตรง ไม่ต้องคัดลอกอีกรอบ
         const c = o.src === 'program' && !win && S.pgmCanvas.width === w && S.pgmCanvas.height === h ? S.pgmCanvas : draw(o, r, w, h);
-        if (!r.key) continue;
-        if (r.busy) continue;
+        if (!net) continue;
         if (asyncOk()) {
           const got = collect(r);
           if (got) { r.busy = true; desktop.outFrame(o.id, r.buf, got.w, got.h, got.bgra ? 'bgra-alpha' : 'uyvy').then(() => { r.sent++; }, () => {}).finally(() => { r.busy = false; }); }

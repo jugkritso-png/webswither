@@ -1446,6 +1446,11 @@
     // วาดเอาต์พุตบน GPU ได้ (Program เฟรมนี้วาดด้วย GPU ในหน้าเว็บ)
     ready() { return this.grabbed === frameNo && renderer.active === 'gpu' && gpu === localGpu && !!localGpu && localGpu.ok && localGpu.packOk; },
     canProgram() { return this.ready() || !!(localGpu && localGpu.ok && localGpu.packOk); },
+    // เอาต์พุตกราฟิกอย่างเดียวไม่ใช้ภาพ Program → วาดบนการ์ดจอในหน้าเว็บได้แม้ Program วาดด้วย CPU
+    // (ไม่ต้องวาด canvas 2D แล้วส่งข้ามบริบท WebGL) · เฉพาะการ์ดจอจริง: GL ซอฟต์แวร์วาดช้ากว่า Canvas 2D (วัดแล้ว ส่งออกช้าลง ~10–20%)
+    // gfx: true = การ์ดจอจริงเท่านั้น · 'always' = ใช้แม้ GL ซอฟต์แวร์ · false = Canvas 2D แบบเดิมเสมอ (ชุดทดสอบใช้เทียบภาพ)
+    gfx: true,
+    canGfx() { return !!this.gfx && gpu === localGpu && !!localGpu && (this.gfx === 'always' || !localGpu.software) && localGpu.ok && localGpu.packOk; },
     // ภาพ Program แบบ UYVY ขนาด w×h · คืน { data, w, h, refs } (ผู้ส่ง refs++ ระหว่างส่ง) หรือ null
     program(w, h) {
       const g = localGpu;
@@ -1499,6 +1504,24 @@
     pack(o, e, w, h, bgra) { return gpu.packRead('xo:' + o.id, e, w, h, bgra, this.async(), frameNo); },
     drop(id) { if (localGpu) localGpu.dropOut('xo:' + id); }
   };
+
+  // ส่งออก NDI / เอาต์พุตเสริมด้วยตัววาด CPU ทั้งที่เครื่องมีการ์ดจอจริง → แนะนำครั้งเดียว (ไม่สลับเอง · ไม่ขึ้นระหว่างไลฟ์ / บันทึก)
+  let outHintAt = 0;
+  function outGpuHint(now) {
+    if (now - outHintAt < 1000) return;
+    outHintAt = now;
+    if (settings.renderer !== 'cpu' || renderer.active !== 'cpu' || !localGpu || localGpu.software || !localGpu.ok) return;
+    if (!(pfeed.on || (settings.outputs || []).some(o => o.on))) return;
+    if (rec.active || streamer.active || streamer.reconnecting || store.get('hint-gpu-out', false)) return;
+    store.set('hint-gpu-out', true);
+    toast('ส่งออก NDI / เอาต์พุตเสริมอยู่ แต่ตัววาดภาพตั้งเป็น CPU — เครื่องนี้มีการ์ดจอ เปลี่ยนเป็นอัตโนมัติจะเบาเครื่องกว่ามาก', 'info', 15000, { label: 'ใช้การ์ดจอ', run: () => {
+      if (rec.active || streamer.active || streamer.reconnecting) { toast('กำลังไลฟ์หรือบันทึกอยู่ — เปลี่ยนตัววาดภาพหลังหยุด (ตั้งค่า → ทั่วไป)', 'warn', 6000); return; }
+      settings.renderer = 'auto';
+      renderer.resolve();
+      saveSettings();
+      updateStatus();
+    } });
+  }
 
   function keepAudioAwake() {
     const ctx = audio.ctx;
@@ -1612,6 +1635,7 @@
     const tOut = performance.now();
     pfeedTick();
     if (extout) extout.tick(now, frameNo);
+    outGpuHint(now);
     readback.frame();
     const tEnd = performance.now();
     pstat.add({ pgm: tThumbs - t0, thumbs: tAudio - tThumbs, out: tEnd - tOut, total: tEnd - t0 });
@@ -11929,7 +11953,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), lowMem: LOW_MEM, renderCard, zcState: () => ({ capable: !!zc.pgm, on: zc.on, pvw: !!zc.pvwOn }), pgmOut, pvwOut, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop,
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), lowMem: LOW_MEM, renderCard, zcState: () => ({ capable: !!zc.pgm, on: zc.on, pvw: !!zc.pvwOn }), pgmOut, pvwOut, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gpuOut, gfxPop,
       // ชุดทดสอบ longrun (เพิ่ม/ลบแหล่งภาพซ้ำ): ขนาดแคชที่ต้องไม่โตตามจำนวนแหล่งภาพที่เคยลบ
       addImageFiles, leakStats: () => ({ inputs: inputs.length, genCanvases: genCanvases.size, jsonStamps: jsonStamps.size, thumbs: thumbs.size, textures: localGpu && localGpu.textureCount, vsBg: vsBgCache.size }) };
     window.webmix.openBenchmark = openBenchmark;

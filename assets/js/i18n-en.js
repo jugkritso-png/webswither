@@ -2903,5 +2903,8 @@
     "· เธรดแยก": "· background thread",
     "GPU (เธรดแยก)": "GPU (background thread)",
     "โหลดส่วนประกอบของหน้าไม่สำเร็จ — ตรวจการเชื่อมต่อแล้วรีเฟรช": "Couldn't load part of this page — check the connection and refresh",
+    "ส่งออก NDI / เอาต์พุตเสริมอยู่ แต่ตัววาดภาพตั้งเป็น CPU — เครื่องนี้มีการ์ดจอ เปลี่ยนเป็นอัตโนมัติจะเบาเครื่องกว่ามาก": "NDI / extra outputs are running but the renderer is set to CPU — this machine has a graphics card; switching to Automatic uses much less CPU",
+    "ใช้การ์ดจอ": "Use graphics card",
+    "กำลังไลฟ์หรือบันทึกอยู่ — เปลี่ยนตัววาดภาพหลังหยุด (ตั้งค่า → ทั่วไป)": "Live or recording — change the renderer after stopping (Settings → General)",
   });
 })(window.WebMix = window.WebMix || {});

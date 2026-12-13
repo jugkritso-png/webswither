@@ -193,6 +193,9 @@
         const useAsync = async && gl2;
         if (!useAsync && pk.pbo) dropPbo(pk);
         if (useAsync) pk.res = collect(pk);
+        // ช่องที่จะเขียนยังรอ GPU อ่านเฟรมเก่าไม่เสร็จ (GPU ช้ากว่า 2 เฟรม) → ข้ามเฟรมนี้ ไม่เขียนทับ
+        // (เดิมลบ fence ที่รออยู่ทิ้งทุกเฟรม — GPU ช้าเมื่อไรภาพหยุดส่งเลย)
+        if (useAsync && pk.pbo && pk.pbo.s[pk.pbo.i]) return pk.res;
         if (pk.ow !== ow || pk.h !== h) {
           gl.bindTexture(gl.TEXTURE_2D, pk.e.tex);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, ow, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);

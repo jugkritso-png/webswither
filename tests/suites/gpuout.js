@@ -75,9 +75,15 @@ const MOCK = () => {
     await p.waitForTimeout(2500);
     return p.evaluate(n0 => ({ ...window.WebMix.readback.snap(), fps: Math.round(window.webmix.perf().fps), renderer: window.webmix.renderer.active, feed: window.__out.pf.n - n0 }), n0);
   };
+  // Program วาดด้วย CPU: เอาต์พุตกราฟิกเดิมวาด Canvas 2D แล้วส่งขึ้น WebGL (upload) · ตอนนี้วาดบนการ์ดจอในหน้าเว็บ
+  // (ปกติเฉพาะการ์ดจอจริง — เครื่องทดสอบเป็น GL ซอฟต์แวร์ จึงบังคับด้วย gfx = 'always')
+  await p.evaluate(() => { window.webmix.gpuOut.gfx = false; });
+  const cpu2d = await measure('cpu');
+  await p.evaluate(() => { window.webmix.gpuOut.gfx = 'always'; });
   const cpu = await measure('cpu');
   const gpu = await measure('gpu');
   const fmt = m => `${m.renderer}: ${m.perFrame.toFixed(2)} readbacks/frame ${JSON.stringify(Object.fromEntries(Object.entries(m.avg).map(([k, v]) => [k, +v.toFixed(2)])))} · ${m.fps} fps · feed ${m.feed} frames/2.5s`;
+  console.log('BENCH ' + fmt(cpu2d) + ' (graphics output via Canvas 2D)');
   console.log('BENCH ' + fmt(cpu));
   console.log('BENCH ' + fmt(gpu));
   ok('GPU renderer active for the GPU run', gpu.renderer === 'gpu');
@@ -85,6 +91,7 @@ const MOCK = () => {
   // GPU: ไม่มีการส่ง canvas ข้ามบริบท WebGL เลย · NDI ตรง + เอาต์พุต Program ขนาดเดียวกันอ่านภาพกลับครั้งเดียวร่วมกัน
   ok('GPU: no cross-context canvas uploads', gpu.avg.upload === 0, JSON.stringify(gpu.avg));
   ok('GPU: Program read back once for feed + Program output (≤ 1 per output)', gpu.avg.readPixels <= outs.length + 0.01, JSON.stringify(gpu.avg));
+  ok('CPU: graphics output drawn on the GPU → one canvas upload less per frame', cpu.avg.upload <= cpu2d.avg.upload - 0.99, `${cpu2d.avg.upload.toFixed(2)} → ${cpu.avg.upload.toFixed(2)} uploads/frame`);
   ok('CPU: Program shared between feed and Program output too', cpu.avg.readPixels <= outs.length + 0.01, JSON.stringify(cpu.avg));
   ok('direct feed keeps flowing on both renderers', cpu.feed > 10 && gpu.feed > 10, `${cpu.feed} / ${gpu.feed}`);
 
@@ -102,12 +109,36 @@ const MOCK = () => {
       return r;
     });
   };
+  // กราฟิกบน GPU ตอน Program วาดด้วย CPU = ภาพเดิมแบบ Canvas 2D
+  await p.evaluate(() => { window.webmix.gpuOut.gfx = false; });
+  const A2d = await grab('cpu');
+  await p.evaluate(() => { window.webmix.gpuOut.gfx = 'always'; });
   const A = await grab('cpu'), B = await grab('gpu');
+  {
+    const a = A2d.o4, g = A.o4, bad = a.y.filter((v, i) => Math.abs(v - g.y[i]) > 8).length;
+    ok('CPU renderer: graphics output on GPU = Canvas 2D picture', a.w === g.w && a.h === g.h && bad === 0 && a.y.some(v => v > 40), `${bad}/${a.y.length} points differ · max |Δ| ${Math.max(...a.y.map((v, i) => Math.abs(v - g.y[i])))}`);
+  }
   for (const k of ['pf', ...outs.map((_, i) => 'o' + (i + 1))]) {
     const a = A[k], g = B[k];
     const bad = a.y.filter((v, i) => Math.abs(v - g.y[i]) > 24).length;
     ok(`GPU = CPU picture: ${k === 'pf' ? 'direct feed' : outs[+k.slice(1) - 1].src}`, a.w === g.w && a.h === g.h && bad <= Math.ceil(a.y.length * 0.04), `${bad}/${a.y.length} points differ · ${a.w}×${a.h} vs ${g.w}×${g.h}`);
   }
+
+  // ---- ตัววาด CPU + มีเอาต์พุต + เครื่องมีการ์ดจอจริง → แนะนำครั้งเดียว · ไม่ขึ้นระหว่างไลฟ์ · ไม่สลับเอง ----
+  const HINT = 'ตัววาดภาพตั้งเป็น CPU';
+  const hintShown = () => p.evaluate(t => [...document.querySelectorAll('#toasts .toast')].some(e => e.textContent.includes(t)), HINT);
+  await p.evaluate(() => { const w = window.webmix; localStorage.removeItem('webmix:hint-gpu-out'); w.localGpu.software = false; w.setRenderer('cpu'); w.streamer.active = true; });
+  await p.waitForTimeout(1800);
+  ok('GPU hint: not shown while live', !(await hintShown()));
+  ok('GPU hint: never switches the renderer by itself', await p.evaluate(() => window.webmix.settings.renderer === 'cpu' && window.webmix.renderer.active === 'cpu'));
+  await p.evaluate(() => { window.webmix.streamer.active = false; });
+  ok('GPU hint: shown once outputs run on CPU with a real GPU', await until(hintShown, 4000));
+  await p.click('#toasts .toast:has-text("ตัววาดภาพตั้งเป็น CPU") .toast-action');
+  ok('GPU hint: action switches to automatic (GPU)', await p.evaluate(() => window.webmix.settings.renderer === 'auto' && window.webmix.renderer.active === 'gpu'));
+  await p.evaluate(() => { document.querySelectorAll('#toasts .toast').forEach(e => e.remove()); window.webmix.setRenderer('cpu'); });
+  await p.waitForTimeout(1800);
+  ok('GPU hint: only once', !(await hintShown()));
+  await p.evaluate(() => { const w = window.webmix; w.localGpu.software = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(w.localGpu.rendererName); });
 
   // ---- ไม่มีผู้ใช้ภาพบน CPU → ไม่อ่านภาพกลับเลย ----
   await p.evaluate(() => { const w = window.webmix; for (const o of w.extout.list()) if (o.on) { o.on = false; w.extout.apply(o); } w.streamer.dests.delete('ndi1'); });

@@ -59,6 +59,22 @@ const MOCK = () => {
   ok('blocking readback still works when switched off', await until(() => p.evaluate(n => window.__out.frames.o1.n > n + 5 && !window.webmix.extout.rt.get('o1').pbo, nSync)));
   await p.evaluate(() => { window.webmix.settings.asyncRead = true; });
 
+  // ---- ลูปวาดเร็วกว่าเฟรมเรตเอาต์พุต → ไม่แปลง / อ่านภาพกลับเกินเฟรมเรตของช่อง ----
+  // เรียก tick เพิ่มทุก 4 ms (จำลองลูป ~250 ครั้ง/วินาที) แล้วนับ readPixels + เฟรมที่ส่งออก เทียบเฟรมเรตเป้าหมาย
+  const rate = await p.evaluate(async () => {
+    const w = window.webmix, rb = window.WebMix.readback, fps = +w.settings.fps || 30;
+    await new Promise(r => setTimeout(r, 300));
+    const r0 = rb.sum.readPixels + rb.cur.readPixels, f0 = window.__out.frames.o1.n, t0 = performance.now();
+    let extra = 0;
+    const id = setInterval(() => { w.extout.tick(performance.now(), w.perf().frameNo); extra++; }, 4);
+    await new Promise(r => setTimeout(r, 2000));
+    clearInterval(id);
+    const sec = (performance.now() - t0) / 1000;
+    return { fps, extra, sec, read: (rb.sum.readPixels + rb.cur.readPixels - r0) / sec, sent: (window.__out.frames.o1.n - f0) / sec, loop: w.perf().fps };
+  });
+  ok('surplus ticks do not pack / read back above the output frame rate', rate.extra > 150 && rate.read <= rate.fps * 1.1 + 2 && rate.sent <= rate.fps * 1.1 + 2, JSON.stringify(rate));
+  ok('…frames keep flowing', rate.sent > 3, JSON.stringify(rate));
+
   // ---- กราฟิกอย่างเดียว + alpha → BGRA ที่พื้นหลังโปร่งใส ----
   await p.evaluate(() => { const x = window.webmix.extout, o = x.list()[1]; Object.assign(o, { on: true, src: 'gfx', alpha: true, res: '720', ndi: true, ndiName: 'Graphics Key', audio: 'none' }); return x.apply(o); });
   ok('graphics output sends BGRA with alpha', await until(() => p.evaluate(() => { const f = window.__out.frames.o2; return f && f.n > 5 && f.fmt === 'bgra-alpha' && f.len === 1280 * 720 * 4; })));
