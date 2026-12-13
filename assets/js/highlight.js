@@ -12,7 +12,7 @@
   //   height()      ความสูงของ Program ตอนนี้ · recFolder()  โฟลเดอร์ REC ที่เลือกไว้ (หรือ null)
   //   seekableClip, dialog, confirmDialog
   WM.createHighlights = function (studio) {
-    const { output, audio, streamer, rec, pgmCanvas, seekableClip, dialog, confirmDialog } = studio;
+    const { output, audio, streamer, rec, seekableClip, dialog, confirmDialog } = studio;
     const HL_LENS = [15, 30, 60];
     // span = ความยาวต่อช่วง (ชุดทดสอบตั้งให้สั้นลงได้)
     const hl = { on: false, span: 60000, cur: null, prev: null, timer: null, mime: '', list: [], busy: null, cfg: { len: 30, frame: 'blur', x: 0.5, title: '' } };
@@ -261,7 +261,7 @@
           // ภาพตัวอย่างกรอบ 9:16 จาก Program ปัจจุบัน · เวลาที่มีในบัฟเฟอร์ · ความคืบหน้า
           const tick = setInterval(() => {
             if (!modal.isConnected) { clearInterval(tick); return; }
-            hlDrawFrame(pctx, pgmCanvas, pv.width, pv.height, c);
+            hlDrawFrame(pctx, studio.pgmCanvas, pv.width, pv.height, c);
             const sec = Math.floor(hlBuffered());
             $('.hl-buf', modal).textContent = sec < c.len ? `กำลังเก็บภาพย้อนหลัง — มีแล้ว ${sec} วินาที (ตัดตอนนี้ได้คลิปยาว ${sec} วินาที)` : `พร้อมตัด — มีภาพย้อนหลัง ${Math.min(sec, 120)} วินาที`;
             const busy = hl.busy, pr = $('.hl-progress', modal);

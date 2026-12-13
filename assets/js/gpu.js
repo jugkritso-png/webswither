@@ -3,8 +3,18 @@
 (function (WM) {
   'use strict';
 
+  // A (ระลอก 5): แสดงภาพบนจอโดยไม่คัดลอก — วาดบน OffscreenCanvas แล้วย้ายภาพ (transferToImageBitmap) ไปจอแบบ bitmaprenderer
+  // WebKit (แอป macOS / Linux) ยังไม่แน่ใจว่า captureStream ของจอแบบนี้ใช้ได้ทุกรุ่น → ใช้วิธีคัดลอกแบบเดิม
+  const zcCapable = (() => {
+    try {
+      const ua = navigator.userAgent || '';
+      if (/AppleWebKit/.test(ua) && !/Chrome\/|Chromium|Edg\//.test(ua)) return false;
+      return typeof OffscreenCanvas === 'function' && typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function'
+        && !!document.createElement('canvas').getContext('bitmaprenderer') && typeof HTMLCanvasElement.prototype.captureStream === 'function';
+    } catch (e) { return false; }
+  })();
   const createGpu = () => {
-    const canvas = document.createElement('canvas');
+    const canvas = zcCapable ? new OffscreenCanvas(1280, 720) : document.createElement('canvas');
     let gl = null;
     // WebGL2 ก่อน (อ่านภาพกลับแบบไม่รอด้วย PBO + fence สำหรับเอาต์พุตเสริม / NDI) — ไม่มี → WebGL1 (shader ชุดเดียวกัน)
     const opts = { alpha: false, antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' };
@@ -39,5 +49,5 @@
     }
   };
 
-  Object.assign(WM, { createGpu, readback });
+  Object.assign(WM, { createGpu, readback, zcCapable });
 })(window.WebMix);

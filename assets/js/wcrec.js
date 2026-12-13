@@ -240,10 +240,11 @@
   }
 
   /* ------------------------------------------------------------ recorder */
-  // canvas: ภาพ Program · audioNode: โหนดเสียง Master (null = ไม่มีเสียง)
+  // canvas: ภาพ Program (หรือฟังก์ชันที่คืน canvas ที่มีภาพล่าสุด — จอแบบไม่คัดลอก / จอ 2D สลับกันได้ระหว่างบันทึก) · audioNode: โหนดเสียง Master (null = ไม่มีเสียง)
   async function createRecorder({ canvas, audioNode, fps, videoBitsPerSecond, audioBitsPerSecond, preferAvc = true, requireAvc = false, constantBitrate = false, requireHw = false }) {
     if (!hasApi()) throw new Error('เบราว์เซอร์นี้ไม่มี WebCodecs');
-    const width = canvas.width & ~1, height = canvas.height & ~1;
+    const src = typeof canvas === 'function' ? canvas : () => canvas;
+    const width = src().width & ~1, height = src().height & ~1;
     const vsel = await pickVideoConfig(width, height, fps, videoBitsPerSecond, preferAvc, requireAvc, constantBitrate, requireHw);
     if (!vsel) throw new Error(requireAvc ? 'เข้ารหัส H.264 ด้วย WebCodecs ไม่ได้' : 'ไม่มีตัวเข้ารหัสวิดีโอ (H.264 / VP8) ใน WebCodecs');
 
@@ -406,7 +407,7 @@
       }
       const ts = Math.round(slot * frameMs * 1000);
       let frame;
-      try { frame = new VideoFrame(canvas, { timestamp: ts }); } catch (err) { return; }
+      try { frame = new VideoFrame(src(), { timestamp: ts }); } catch (err) { return; }
       const key = ts - lastKey >= 2e6;
       if (key) lastKey = ts;
       try { venc.encode(frame, { keyFrame: key }); } catch (err) { fail(err); }

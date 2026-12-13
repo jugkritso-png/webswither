@@ -217,6 +217,26 @@
   const pvwCanvas = $('#pvw-canvas');
   const pgmCtx = pgmCanvas.getContext('2d');
   const pvwCtx = pvwCanvas.getContext('2d');
+  /* A (ระลอก 5): จอแสดงภาพแบบไม่คัดลอก — วาดด้วย GPU (OffscreenCanvas) แล้ว "ย้าย" ภาพมาที่จอนี้ (bitmaprenderer)
+     แทนการคัดลอกจาก canvas ของ GPU ลง canvas 2D ทุกเฟรม (เธรดหลักไม่ต้องรอ GPU วาดเสร็จ)
+     วางทับจอเดิม (pointer-events: none) — จอ 2D เดิมยังรับคลิก / ใช้วัดว่ามองเห็นไหม · ใช้เฉพาะตอนวาดด้วย GPU ในหน้าเว็บ
+     ผู้ใช้ภาพ Program / Preview (บันทึก สตรีม ภาพนิ่ง หน้าต่าง Output …) อ่านจาก pgmOut() / pvwOut() = จอที่มีภาพล่าสุด */
+  const zc = { on: false, pgm: null, pvw: null, mirror: null, caps: new Map() };
+  if (window.WebMix.zcCapable) {
+    const mk = base => { const c = document.createElement('canvas'); c.className = 'zc-screen'; c.hidden = true; c.width = base.width; c.height = base.height; base.after(c); return { c, br: c.getContext('bitmaprenderer') }; };
+    zc.pgm = mk(pgmCanvas); zc.pvw = mk(pvwCanvas);
+    if (!zc.pgm.br || !zc.pvw.br) { zc.pgm.c.remove(); zc.pvw.c.remove(); zc.pgm = zc.pvw = null; }
+  }
+  const pgmOut = () => (zc.on ? zc.pgm.c : pgmCanvas);
+  const pvwOut = () => (zc.on && zc.pvwOn ? zc.pvw.c : pvwCanvas);
+  // สตรีม / บันทึกที่จับภาพจากจอหนึ่งไว้ แล้วสลับโหมดวาดภาพระหว่างนั้น → คัดลอกภาพไปจอนั้นด้วย (ภาพที่ส่งออกไม่ค้าง)
+  const hookCapture = c => {
+    const orig = c.captureStream && c.captureStream.bind(c);
+    if (!orig) return;
+    c.captureStream = (...a) => { const st = orig(...a); zc.caps.set(c, [...(zc.caps.get(c) || []).filter(t => t.readyState === 'live'), ...st.getVideoTracks()]); return st; };
+  };
+  const capturing = c => { const l = zc.caps.get(c); return !!l && l.some(t => t.readyState === 'live'); };
+  if (zc.pgm) [pgmCanvas, pvwCanvas, zc.pgm.c, zc.pvw.c].forEach(hookCapture);
   const keyCanvas = document.createElement('canvas');
   keyCanvas.width = 640; keyCanvas.height = 360;
   const keyCtx = keyCanvas.getContext('2d', { willReadFrequently: true });
@@ -230,6 +250,7 @@
     PW = W >= H ? Math.min(W, 1280) : Math.round(Math.min(H, 1280) * W / H); PH = Math.round(PW * H / W);
     pgmCanvas.width = W; pgmCanvas.height = H;
     pvwCanvas.width = PW; pvwCanvas.height = PH;
+    if (zc.pgm) { zc.pgm.c.width = W; zc.pgm.c.height = H; zc.pvw.c.width = PW; zc.pvw.c.height = PH; }
     $('#pgm-format').textContent = formatTag(Math.min(W, H), settings.fps) + (W < H ? ' · 9:16' : '');
     output.reset();
     ticker.setRate(settings.fps);
@@ -1052,6 +1073,29 @@
     },
     label() { return this.active === 'gpu' ? (gpu.remote ? 'GPU (เธรดแยก)' : 'GPU') : 'CPU'; }
   };
+  // A: ใช้จอแบบไม่คัดลอกไหม — วาดด้วย GPU ในหน้าเว็บ · auto = การ์ดจอจริง (GPU จำลองด้วยซอฟต์แวร์ใช้ได้เมื่อตั้ง 'on')
+  function zcUpdate() {
+    const mode = settings.zeroCopy || 'auto';
+    const on = !!zc.pgm && mode !== 'off' && renderer.active === 'gpu' && gpu === localGpu && !!localGpu && localGpu.ok
+      && typeof localGpu.canvas.transferToImageBitmap === 'function' && (mode === 'on' || !localGpu.software);
+    // Preview ไม่คัดลอกเฉพาะเมื่อขนาดเท่า Program (ย้ายภาพได้ทั้ง canvas) · Preview เล็กกว่า → คัดลอกส่วนเล็กแบบเดิม
+    const pvwOn = on && PW === W && PH === H;
+    if (on !== zc.on) { zc.on = on; zc.pgm.c.hidden = !on; }
+    if (zc.pvw && pvwOn !== !!zc.pvwOn) { zc.pvwOn = pvwOn; zc.pvw.c.hidden = !pvwOn; }
+  }
+  // หลังวาดเฟรม: จอที่มีคนจับภาพไว้แต่ไม่ได้รับภาพเฟรมนี้ → คัดลอกให้ (เกิดเฉพาะตอนสลับโหมดระหว่างบันทึก / สตรีม)
+  function zcSync() {
+    if (!zc.pgm) return;
+    for (const [d2, z, on] of [[pgmCanvas, zc.pgm, zc.on], [pvwCanvas, zc.pvw, zc.pvwOn]]) {
+      if (on && capturing(d2)) { d2.getContext('2d').drawImage(z.c, 0, 0, d2.width, d2.height); readback.count('copy'); }
+      else if (!on && capturing(z.c)) {
+        if (!zc.mirror || zc.mirror.width !== d2.width || zc.mirror.height !== d2.height) zc.mirror = new OffscreenCanvas(d2.width, d2.height);
+        zc.mirror.getContext('2d').drawImage(d2, 0, 0);
+        z.br.transferFromImageBitmap(zc.mirror.transferToImageBitmap());
+        readback.count('copy');
+      }
+    }
+  }
 
   const intersect = (a, b) => {
     const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
@@ -1356,6 +1400,7 @@
       gpu.begin(PW, PH);
       glPreviewScene(PW, PH);
       if (gpu.remote) gpu.markPreview(PW, PH);
+      else if (zc.pvwOn) zc.pvw.br.transferFromImageBitmap(gpu.canvas.transferToImageBitmap()); // A: ย้ายภาพ ไม่คัดลอก
       else { pvwCtx.drawImage(gpu.canvas, 0, 0, PW, PH, 0, 0, PW, PH); readback.count('copy'); }
     }
 
@@ -1371,9 +1416,11 @@
     if (ftb.level > 0) gpu.solid({ x: 0, y: 0, w: W, h: H }, C_BLACK, ftb.level);
     if (gpu.remote) gpu.flush();
     else {
-      pgmCtx.drawImage(gpu.canvas, 0, 0); readback.count('copy');
       // มีเอาต์พุตเสริม / NDI ตรง → เก็บภาพ Program เป็น texture (คัดลอกบน GPU) ให้แปลง + อ่านกลับครั้งเดียวต่อเฟรม
+      // (เก็บก่อนย้ายภาพออก — ย้ายแล้ว canvas ของ GPU ว่าง)
       if (gpuOut.wanted()) { gpu.grab('grab:pgm', W, H); gpuOut.grabbed = frameNo; }
+      if (zc.on) zc.pgm.br.transferFromImageBitmap(gpu.canvas.transferToImageBitmap()); // A: ย้ายภาพ ไม่คัดลอก
+      else { pgmCtx.drawImage(gpu.canvas, 0, 0); readback.count('copy'); }
     }
     feedReplay();
   }
@@ -1490,6 +1537,7 @@
     }
 
     let drawn = false;
+    zcUpdate();
     if (renderer.active === 'gpu') {
       if (gpu.ok) {
         try { gpuFrame(); drawn = true; } catch (e) { console.warn('GPU render failed', e); }
@@ -1517,6 +1565,8 @@
       }
     }
 
+    if (!drawn) zcUpdate(); // GPU ล่มกลางเฟรม → กลับไปใช้จอ 2D
+    zcSync();
     enforceMarks();
     const tThumbs = performance.now();
     const thumbsDue = now - lastThumbs > THUMB_MS[load.level];
@@ -4271,7 +4321,7 @@
         const draw = () => {
           if (!document.body.contains(cv)) return;
           ctx.clearRect(0, 0, CW, CH);
-          ctx.globalAlpha = 0.35; ctx.drawImage(pgmCanvas, 0, 0, CW, CH); ctx.globalAlpha = 1;
+          ctx.globalAlpha = 0.35; ctx.drawImage(pgmOut(), 0, 0, CW, CH); ctx.globalAlpha = 1;
           ctx.save(); ctx.globalAlpha = L.opacity; drawLayout(ctx, inp, L, CW, CH); ctx.restore();
           // กรอบที่ครอปออก (จาง) + กรอบที่มองเห็น + จุดจับ
           const { box, vis } = layoutRects(L, CW, CH);
@@ -4790,7 +4840,7 @@
 
   /* ------------------------------------------- ภาพ Program / Preview เป็นแหล่งภาพ (แบบ Mix input ของ vMix)
      อ่านจากจอ Program / Preview ของเฟรมก่อนหน้า — ใส่ในซีน / PIP เช่นจอทีวีหลังผู้ประกาศ (ใส่ Program ซ้อนใน Program = ภาพอุโมงค์แบบ vMix) */
-  const outCanvasOf = inp => inp.mix === 'preview' ? pvwCanvas : pgmCanvas;
+  const outCanvasOf = inp => inp.mix === 'preview' ? pvwOut() : pgmOut();
   function addMixInput(which) {
     const n = inputs.filter(i => i.type === 'mixsrc' && i.mix === which).length;
     return addInput({ type: 'mixsrc', mix: which, name: which === 'preview' ? `PREVIEW OUT${n ? ' ' + (n + 1) : ''}` : `PROGRAM OUT${n ? ' ' + (n + 1) : ''}`, status: 'live' });
@@ -5146,7 +5196,7 @@
     if (now - (replayFeed.at || 0) < step) return;
     replayFeed.at = now;
     const c = replayFeed.canvas;
-    replayFeed.ctx.drawImage(pgmCanvas, 0, 0, c.width, c.height);
+    replayFeed.ctx.drawImage(pgmOut(), 0, 0, c.width, c.height);
   }
   function replayStart(inp) {
     replayStop(inp);
@@ -5677,7 +5727,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         const fake = { title: draft };
         const paint = () => {
           if (!modal.isConnected) return;
-          const src = $('#pgm-canvas');
+          const src = pgmOut();
           pc.fillStyle = '#23324a'; pc.fillRect(0, 0, 960, 540);
           try { if (src) pc.drawImage(src, 0, 0, 960, 540); } catch (e) {}
           drawTitleInput(pc, fake, 960, 540);
@@ -5793,7 +5843,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         const paint = () => {
           if (!modal.isConnected) return;
           x.fillStyle = '#23324a'; x.fillRect(0, 0, 960, 540);
-          try { const src = $('#pgm-canvas'); if (src) x.drawImage(src, 0, 0, 960, 540); } catch (e) {}
+          try { const src = pgmOut(); if (src) x.drawImage(src, 0, 0, 960, 540); } catch (e) {}
           if (!ovl.some(o => o.on && o.inputId === inp.id)) drawGraphic(x, inp, 960, 540);
           requestAnimationFrame(paint);
         };
@@ -7039,7 +7089,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     addStreamInput, attachStream, cardSub, gatewayProblem, guestReturnStream, renderInputs, renderMixer, setInputStatus, tuneGuestReturn,
     updateStatus, get H() { return H; }, get audio() { return audio; }, get camCtl() { return camCtl; }, get gatewayUrl() { return gatewayUrl; },
     get guestPeerId() { return guestPeerId; }, get inputs() { return inputs; }, get isOnAir() { return isOnAir; },
-    get pageBase() { return pageBase; }, get pgmCanvas() { return pgmCanvas; }, get remoteCtl() { return remoteCtl; }, get show() { return show; },
+    get pageBase() { return pageBase; }, get pgmCanvas() { return pgmOut(); }, get remoteCtl() { return remoteCtl; }, get show() { return show; },
     get state() { return state; }
   });
   /* ---- remote control → assets/js/remotectl.js ---- */
@@ -7050,8 +7100,8 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     get byId() { return byId; }, get chanByKey() { return chanByKey; }, get chanKey() { return chanKey; }, get chatFeed() { return chatFeed; },
     get dbToPos() { return dbToPos; }, get fmtDb() { return fmtDb; }, get ftb() { return ftb; }, get inputs() { return inputs; },
     get isOnAir() { return isOnAir; }, get lufs() { return lufs; }, get macroRun() { return macroRun; }, get macros() { return macros; },
-    get onAirSince() { return onAirSince; }, get ovl() { return ovl; }, get pageBase() { return pageBase; }, get pgmCanvas() { return pgmCanvas; },
-    get playlist() { return playlist; }, get pvwCanvas() { return pvwCanvas; }, get rec() { return rec; }, get settings() { return settings; },
+    get onAirSince() { return onAirSince; }, get ovl() { return ovl; }, get pageBase() { return pageBase; }, get pgmCanvas() { return pgmOut(); },
+    get playlist() { return playlist; }, get pvwCanvas() { return pvwOut(); }, get rec() { return rec; }, get settings() { return settings; },
     get state() { return state; }, get stinger() { return stinger; }, get streamer() { return streamer; }, get thumbs() { return thumbs; },
     get timerControl() { return timerControl; }, get wireless() { return wireless; }
   });
@@ -7461,7 +7511,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
   const guestPeerId = slot => 'webmix-g-' + slot;
   // ภาพรายการที่ส่งกลับให้แขก: จับภาพ Program แยกต่อแขก (ไม่ผูกกับการบันทึก/สตรีม) + เสียง mix-minus
   function guestReturnStream(inp) {
-    if (!inp.returnVideo || inp.returnVideo.readyState === 'ended') inp.returnVideo = pgmCanvas.captureStream(Math.min(30, settings.fps)).getVideoTracks()[0];
+    if (!inp.returnVideo || inp.returnVideo.readyState === 'ended') inp.returnVideo = pgmOut().captureStream(Math.min(30, settings.fps)).getVideoTracks()[0];
     const tracks = [inp.returnVideo];
     const mm = audio.mixMinus(inp.id);
     if (mm) tracks.push(...mm.getAudioTracks());
@@ -7610,7 +7660,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     get() {
       if (!this.stream) {
         audio.ensure();
-        const video = pgmCanvas.captureStream(settings.fps).getVideoTracks();
+        const video = pgmOut().captureStream(settings.fps).getVideoTracks();
         const sound = audio.dest ? audio.dest.stream.getAudioTracks() : [];
         this.stream = new MediaStream([...video, ...sound]);
       }
@@ -7645,7 +7695,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     if (wcrec && wcrec.preferred()) {
       audio.ensure();
       return wcrec.recorder({
-        canvas: pgmCanvas, audioNode: audio.post || null, fps: settings.fps,
+        canvas: pgmOut, audioNode: audio.post || null, fps: settings.fps,
         videoBitsPerSecond: (purpose === 'stream' ? streamKbps() : recKbps()) * 1000, audioBitsPerSecond: 160000,
         // H.264 เบากว่า VP8 มากที่ความละเอียดสูง · สตรีมใช้ H.264 เสมอ (Gateway ถอดรหัสได้เร็ว)
         preferAvc: purpose === 'stream' || H >= 1080
@@ -8092,7 +8142,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     if (!pfeed.buf || pfeed.buf.length !== ow * h * 4) pfeed.buf = new Uint8Array(ow * h * 4);
     try {
       gl.bindTexture(gl.TEXTURE_2D, pfeed.tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pgmCanvas);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, pgmOut());
       readback.count('upload');
       gl.viewport(0, 0, ow, h);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -8413,7 +8463,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       if (vcopy) {
         audio.ensure();
         r = window.WebMix.wcrec.recorder({
-          canvas: pgmCanvas, audioNode: audio.post || null, fps: settings.fps,
+          canvas: pgmOut, audioNode: audio.post || null, fps: settings.fps,
           videoBitsPerSecond: streamKbps() * 1000, audioBitsPerSecond: 160000,
           requireAvc: true, constantBitrate: true, requireHw: !desktop?.mobile
         });
@@ -8747,14 +8797,14 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
 
   // คลิปไฮไลต์ 9:16 → assets/js/highlight.js
   const { hl, openHighlightDialog } = window.WebMix.createHighlights({
-    output, audio, streamer, rec, pgmCanvas, seekableClip, dialog, confirmDialog,
+    output, audio, streamer, rec, get pgmCanvas() { return pgmOut(); }, seekableClip, dialog, confirmDialog,
     height: () => H, recFolder: () => recFolder
   });
   /* ------------------------------------------------------------ extras */
   // ชื่อไฟล์ที่บันทึกจริง (ผู้ใช้อาจเปลี่ยนชื่อในหน้าต่าง Save As)
   function savedName(r, fallback) { return (r && r.path ? String(r.path).split(/[\\/]/).pop() : '') || fallback; }
   function snapshot() {
-    pgmCanvas.toBlob(blob => {
+    pgmOut().toBlob(blob => {
       if (!blob) { toast('บันทึกภาพไม่สำเร็จ', 'error'); return; }
       downloadBlob(blob, `WebMix-Snapshot-${stamp()}.png`).then(r => { if (r) toast('บันทึกภาพนิ่งจาก Program แล้ว', 'success'); });
     }, 'image/png');
@@ -8764,7 +8814,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
   // opts.clean = ซ่อนแถบควบคุมตั้งแต่เปิด (แชร์หน้าต่างนี้เข้าห้องประชุม — ผู้ชมไม่เห็นแถบ) · กด H เพื่อแสดง
   function openOutputWindow(opts = {}) {
     if (desktop && desktop.mobile) { toast('แอป Android เปิดหน้าต่างแยกไม่ได้ — ต่อจอผ่าน HDMI หรือ Cast แล้วกดปุ่มเต็มจอบนจอ Program แทน', 'warn', 6000); return; }
-    const TITLE = opts.title || 'WebMix — Program Output', MON_KEY = opts.monKey || 'webmix:output-monitor', SRC = opts.canvas || pgmCanvas;
+    const TITLE = opts.title || 'WebMix — Program Output', MON_KEY = opts.monKey || 'webmix:output-monitor', SRC = opts.canvas || pgmOut();
     const win = window.open('about:blank', opts.winName || 'webmix-program-output', 'width=1280,height=720');
     if (!win) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ — อนุญาต Pop-up สำหรับเว็บนี้ก่อน', 'warn'); return; }
     win.document.open();
@@ -8868,7 +8918,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
 
   const multiview = createMultiview({
     get inputs() { return inputs; }, get state() { return state; }, get ovl() { return ovl; }, get streamer() { return streamer; }, get rec() { return rec; },
-    get audio() { return audio; }, get H() { return H; }, get fps() { return settings.fps; }, pvwCanvas, pgmCanvas, byId, drawSource, meterPct, formatTag,
+    get audio() { return audio; }, get H() { return H; }, get fps() { return settings.fps; }, get pvwCanvas() { return pvwOut(); }, get pgmCanvas() { return pgmOut(); }, byId, drawSource, meterPct, formatTag,
     setPreview, cut, auto: autoTransition,
     onAirText: () => $('#onair-timer').textContent,
     // คีย์ของภาพช่องแหล่งภาพที่ไม่ขยับ (ภาพนิ่ง / สีพื้น / แถบสี / วิดีโอที่หยุดอยู่) — คีย์เดิม = ใช้ภาพที่วาดไว้แล้ว · '' = วาดใหม่ทุกรอบ
@@ -9125,7 +9175,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         pgm.height = Math.round(pgm.width * H / W);
         const paint = async () => {
           if (!modal.isConnected) { clearInterval(timer); return; }
-          try { g.drawImage(pgmCanvas, 0, 0, pgm.width, pgm.height); } catch (e) {}
+          try { g.drawImage(pgmOut(), 0, 0, pgm.width, pgm.height); } catch (e) {}
           checks = await preflightChecks();
           const ok = checks.filter(c => c.state === 'ok').length, err = checks.filter(c => c.state === 'error').length;
           $('.pf-sum b', modal).textContent = `ผ่าน ${ok} จาก ${checks.length}`;
@@ -9596,7 +9646,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
 
   // เอาต์พุตภายนอกแบบ vMix: 8 ช่อง · จอภายนอก / NDI / OMT (มี alpha) · เสียงแยกตามแหล่ง
   extout = window.WebMix.createExtOut({
-    desktop, esc, settings, pgmCanvas, state, audio, byId, toast,
+    desktop, esc, settings, get pgmCanvas() { return pgmOut(); }, state, audio, byId, toast,
     size: () => ({ W, H }), fps: () => settings.fps, inputs: () => inputs,
     drawSource, drawOverlayChannels, drawOverlays, drawProgramBase, drawGraphic, gpuOut,
     save: saveSettings, onChange: () => updateExtStat(),
@@ -9613,7 +9663,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
   setTimeout(() => extout.init(), 0);
   $('#st-ext')?.addEventListener('click', () => openSettings('outputs'));
   // ห้องประชุมออนไลน์ Zoom / Meet / Teams → assets/js/meeting.js
-  const { vcam, vcamInfo, vcamStart, vcamStop, vcamInstall, VCAM_SIZES } = window.WebMix.createVcam({ pgmCanvas, toast, desktop });
+  const { vcam, vcamInfo, vcamStart, vcamStop, vcamInstall, VCAM_SIZES } = window.WebMix.createVcam({ get pgmCanvas() { return pgmOut(); }, toast, desktop });
   const { openMeetingDialog } = window.WebMix.createMeeting({ dialog, addScreen, openOutputWindow, openRtmpInputDialog, vcam, vcamInfo, vcamInstall, VCAM_SIZES, toast,
     // เปิด/ปิดจากหน้าต่างห้องประชุมก็จำไว้ในตั้งค่าเหมือนกัน
     vcamStart: async size => { await vcamStart(size); settings.vcam = { on: true, size }; saveSettings(); },
@@ -10343,7 +10393,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       const vcopy = useVideoCopy();
       let r;
       try {
-        r = vcopy ? window.WebMix.wcrec.recorder({ canvas: pgmCanvas, audioNode: (audio.ensure(), audio.post || null), fps: settings.fps, videoBitsPerSecond: streamKbps() * 1000, audioBitsPerSecond: 160000, requireAvc: true, constantBitrate: true })
+        r = vcopy ? window.WebMix.wcrec.recorder({ canvas: pgmOut, audioNode: (audio.ensure(), audio.post || null), fps: settings.fps, videoBitsPerSecond: streamKbps() * 1000, audioBitsPerSecond: 160000, requireAvc: true, constantBitrate: true })
           : makeRecorder('stream');
       } catch (e) { resolve({ error: 'เริ่มทดสอบไม่ได้: ' + e.message }); return; }
       const ws = new WebSocket(gwSocketUrl(vcopy ? '&vcopy=1' : ''));
@@ -11634,7 +11684,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     thumb() {
       try {
         const c = document.createElement('canvas'); c.width = 192; c.height = Math.round(192 * H / W);
-        c.getContext('2d').drawImage(pgmCanvas, 0, 0, c.width, c.height);
+        c.getContext('2d').drawImage(pgmOut(), 0, 0, c.width, c.height);
         return c.toDataURL('image/jpeg', 0.6);
       } catch (e) { return ''; }
     },
@@ -11862,7 +11912,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), lowMem: LOW_MEM, renderCard, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop,
+    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), lowMem: LOW_MEM, renderCard, zcState: () => ({ capable: !!zc.pgm, on: zc.on, pvw: !!zc.pvwOn }), pgmOut, pvwOut, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop,
       // ชุดทดสอบ longrun (เพิ่ม/ลบแหล่งภาพซ้ำ): ขนาดแคชที่ต้องไม่โตตามจำนวนแหล่งภาพที่เคยลบ
       addImageFiles, leakStats: () => ({ inputs: inputs.length, genCanvases: genCanvases.size, jsonStamps: jsonStamps.size, thumbs: thumbs.size, textures: localGpu && localGpu.textureCount, vsBg: vsBgCache.size }) };
   }
