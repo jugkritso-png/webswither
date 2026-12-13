@@ -79,6 +79,7 @@
       rendererSetting: S.settings.renderer || 'auto',
       rendererActive: S.renderer.active,
       workerRender: !!S.settings.workerRender,
+      zeroCopy: { setting: S.settings.zeroCopy || 'auto', capable: !!(window.webmix && window.webmix.zcState && window.webmix.zcState().capable) },
       hwEncoder: {
         webCodecsH264: hw.key ? { checked: hw.key, ok: !!hw.ok, fps: hw.fps || null } : null,
         desktopEncoder: info.encoder || null,
@@ -191,7 +192,7 @@
       mean: frameMs.length ? frameMs.reduce((a, b) => a + b, 0) / frameMs.length : 0, p50: q(0.5), p95: q(0.95), max: sorted.length ? sorted[sorted.length - 1] : 0,
       pgm: avg('pgm'), thumbs: avg('thumbs'), out: avg('out'), dropped: samples.length ? samples[samples.length - 1].dropped || 0 : 0,
       longTasks: longs.length, longMs: longs.reduce((a, b) => a + b, 0), busy: avg('busy'),
-      readbacksPerFrame: rb ? rb.perFrame : null, readbacks: rb ? rb.avg : null, heapMB: mem, loadLevel: maxLevel,
+      readbacksPerFrame: rb ? rb.perFrame : null, readbacks: rb ? rb.avg : null, zeroCopy: !!(window.webmix && window.webmix.zcState && window.webmix.zcState().on), heapMB: mem, loadLevel: maxLevel,
       rendererActive: S.renderer.active, hidden
     };
     for (const k of Object.keys(m)) m[k] = r2(m[k]);
