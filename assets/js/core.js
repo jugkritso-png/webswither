@@ -145,7 +145,8 @@ window.WebMix = window.WebMix || {};
     });
   }
   // หน้ากล้องมือถือ (?call=) ใช้ caller.js + procam.js — หน้าสตูดิโอไม่ต้องโหลด · ตัวจริงเขียนทับ WM.initCaller เมื่อโหลดเสร็จ
-  const LAZY = { initCaller: ['assets/js/procam.js', 'assets/js/caller.js'] };
+  // ทดสอบประสิทธิภาพเครื่องนี้ (ตั้งค่า → ระบบและอัปเดต) ใช้ benchmark.js — ไม่โหลดจนกว่าจะกด
+  const LAZY = { initCaller: ['assets/js/procam.js', 'assets/js/caller.js'], openBenchmark: ['assets/js/benchmark.js'] };
   for (const [name, files] of Object.entries(LAZY)) {
     const stub = function (...args) {
       return Promise.all(files.map(loadScript)).then(() => {

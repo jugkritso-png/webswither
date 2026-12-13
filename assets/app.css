@@ -3189,3 +3189,29 @@ html.is-card-drag, html.is-card-drag * { cursor: grabbing !important; }
   .gfx-dd-menu button:hover, .gfx-dd-menu button:focus-visible { background: var(--panel-2); outline: none; }
   .gfx-dd-menu button .gfx-live { font: 700 10px var(--mono); letter-spacing: .5px; padding: 2px 6px; border-radius: 4px; background: #c8323a; color: #fff; }
 }
+
+/* ทดสอบประสิทธิภาพเครื่องนี้ (assets/js/benchmark.js) */
+.bm-list { margin: 8px 0 10px; padding-left: 20px; font-size: 13px; color: #c9d1db; line-height: 1.7; }
+.bm-list i { color: var(--muted); font-style: normal; }
+.bm-run { padding: 6px 0; }
+.bm-step { font-size: 14px; font-weight: 600; margin: 0 0 10px; }
+.bm-bar { height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+.bm-bar i { display: block; height: 100%; width: 0; background: var(--blue); transition: width .3s; }
+.bm-sum { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin: 0 0 12px; padding: 10px 12px; border-radius: var(--radius); background: var(--panel-2); border-left: 3px solid var(--muted); }
+.bm-sum span { font-size: 12px; color: var(--muted); }
+.bm-sum.bm-ok { border-left-color: var(--pvw); }
+.bm-sum.bm-heavy { border-left-color: var(--amber); }
+.bm-sum.bm-overload { border-left-color: var(--pgm); }
+.bm-table-wrap { overflow-x: auto; }
+.bm-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.bm-table th, .bm-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.bm-table th:nth-child(-n+2), .bm-table td:nth-child(-n+2), .bm-table td.bm-reason { text-align: left; }
+.bm-table th { color: var(--muted); font-weight: 600; }
+.bm-table td { font-family: var(--mono); }
+.bm-table td:nth-child(2), .bm-table td.bm-reason { font-family: var(--font); white-space: normal; }
+.bm-reason { color: var(--muted); }
+.bm-ok .bm-v { color: var(--pvw); }
+.bm-heavy .bm-v { color: var(--amber); }
+.bm-overload .bm-v, .bm-error .bm-v { color: var(--pgm); }
+.bm-skipped .bm-v { color: var(--dim); }
+.bm-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }

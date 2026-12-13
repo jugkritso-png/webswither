@@ -9925,6 +9925,21 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     return `<div class="set-row set-ver-row"><span>เวอร์ชัน</span><div><span class="set-ver">${cur}${nu ? ` <em>มี ${esc(nu.version || 'รุ่นใหม่')}</em>` : `<small>${when}</small>`}</span> <button type="button" class="btn btn-sm app-update-btn">${label}</button></div></div>`;
   }
 
+  // ทดสอบประสิทธิภาพเครื่องนี้ → assets/js/benchmark.js (โหลดเมื่อกด) · opts: { warmSec, measureSec, autoStart } สำหรับชุดทดสอบ
+  function openBenchmark(opts) {
+    return window.WebMix.openBenchmark({
+      dialog, inputs, state, settings, ovl, overlays, renderer, localGpu, pstat, load, extout, show, desktop, hwAvc, webBuild,
+      size: () => ({ W, H }), perf: () => window.webmix.perf(),
+      busy: () => streamer.active || streamer.reconnecting ? 'live' : rec.active || rec.starting || iso.list.length ? 'rec' : '',
+      addStream: (stream, props) => addStreamInput(stream, props),
+      restoreInput: (raw, base) => show.restoreInput(raw, base),
+      removeQuiet: id => { const inp = byId(id); if (inp) { disposeInput(inp, true); resetAfterRemoval(id); } },
+      setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); },
+      setOverlay, saveSettings,
+      refresh: () => { renderInputs(); refreshSourceSelects(); updateOverlayUI(); updateTally(); updateStatus(); }
+    }, opts);
+  }
+
   // หมวดตั้งค่าเพิ่ม: ทั่วไป · เสียง · ระบบและอัปเดต — เปลี่ยนแล้วมีผลทันที
   function settingsExtraHtml() {
     const info = desktop?.info || {};
@@ -9964,6 +9979,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         ${row('ตัววาดภาพ', `<span>${renderer.active === 'gpu' ? `GPU (WebGL) · ${esc(gpu.rendererName || '')}${gpu.remote ? ' · เธรดแยก' : ''}` : 'CPU (Canvas 2D)'}</span>`)}
         ${desktop ? row('ตัวเข้ารหัส', `<span>${esc(ENCODER_LABEL[info.encoder] || info.encoder || 'libx264')}</span>`) : ''}
         ${row('ข้อมูลในเครื่องนี้', '<button type="button" class="btn btn-sm" data-x-act="export">ส่งออกโชว์เป็นไฟล์</button>')}
+        ${row('ประสิทธิภาพ', '<button type="button" class="btn btn-sm" data-x-act="bench">ทดสอบประสิทธิภาพเครื่องนี้</button>')}
       </div>`;
   }
   // กล้องเสมือน WebMix Camera ในตั้งค่า (วิดีโอและเอาต์พุต): เปิด/ปิด และขนาดภาพ — มีผลทันที · จำไว้ เปิดแอปครั้งหน้าเริ่มเอง
@@ -10004,6 +10020,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       if (a === 'layout') { layoutSize.v = {}; layoutSize.save(); toast('คืนขนาดแผงเริ่มต้นแล้ว', 'success'); }
       else if (a === 'help') openHelp();
       else if (a === 'export') show.exportFile?.();
+      else if (a === 'bench') openBenchmark();
     });
     modal.addEventListener('change', e => {
       const k = e.target.dataset.x;
@@ -11915,6 +11932,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), lowMem: LOW_MEM, renderCard, zcState: () => ({ capable: !!zc.pgm, on: zc.on, pvw: !!zc.pvwOn }), pgmOut, pvwOut, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gfxPop,
       // ชุดทดสอบ longrun (เพิ่ม/ลบแหล่งภาพซ้ำ): ขนาดแคชที่ต้องไม่โตตามจำนวนแหล่งภาพที่เคยลบ
       addImageFiles, leakStats: () => ({ inputs: inputs.length, genCanvases: genCanvases.size, jsonStamps: jsonStamps.size, thumbs: thumbs.size, textures: localGpu && localGpu.textureCount, vsBg: vsBgCache.size }) };
+    window.webmix.openBenchmark = openBenchmark;
   }
 
   boot();
