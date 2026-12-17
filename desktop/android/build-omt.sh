@@ -46,7 +46,8 @@ S=$WORK/libvmx/src
 if [ "$ABI" = x86_64 ]; then
   # ตามคอมเมนต์ใน vmxcodec_avx2.cpp: ไฟล์ avx2 เท่านั้นที่คอมไพล์ด้วย AVX2 ที่เหลือ SSE4.2 (เลือกทางตอนรันเอง)
   "$CXX" "${CXXFLAGS[@]}" -mavx2 -mbmi -mbmi2 -mlzcnt -c "$S/vmxcodec_avx2.cpp" -o "$WORK/avx2.o"
-  "$CXX" "${CXXFLAGS[@]}" -msse4.2 "${LDFLAGS[@]}" "$S/vmxcodec_x86.cpp" "$S/vmxcodec.cpp" "$WORK/avx2.o" -o "$OUT/libvmx.so"
+  # -mlzcnt ตามสคริปต์ Linux ของ libvmx (vmxcodec_x86.cpp ใช้ lzcnt)
+  "$CXX" "${CXXFLAGS[@]}" -msse4.2 -mlzcnt "${LDFLAGS[@]}" "$S/vmxcodec_x86.cpp" "$S/vmxcodec.cpp" "$WORK/avx2.o" -o "$OUT/libvmx.so"
 else
   "$CXX" "${CXXFLAGS[@]}" "${LDFLAGS[@]}" "$S/vmxcodec_arm.cpp" "$S/vmxcodec.cpp" -o "$OUT/libvmx.so"
 fi
