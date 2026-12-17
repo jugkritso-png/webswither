@@ -46,6 +46,14 @@ jobs:
           "$BIN/${{ matrix.triple }}-clang++" -O3 -std=c++17 -fdeclspec -fPIC -shared -static-libstdc++ \
             ${{ matrix.vmxflags }} -Wl,-z,max-page-size=16384 -Wno-#warnings \
             ${{ matrix.vmx }} -o out/libvmx.so
+      - name: Patch libomtnet for Android (no Avahi)
+        # Android ถูกมองเป็น Linux แล้วไปเรียก libavahi ซึ่งไม่มีบน Android -> ใช้ OMTDiscovery พื้นฐาน
+        # (ต่อตรงด้วย omt://host:port หรือใช้ DiscoveryServer ได้ แต่ไม่มี DNS-SD)
+        run: |
+          f=libomtnet/src/OMTDiscovery.cs
+          grep -q 'instance = new linux.OMTDiscoveryAvahi();' $f
+          sed -i 's|instance = new linux.OMTDiscoveryAvahi();|instance = System.IO.File.Exists("/system/bin/app_process") ? new OMTDiscovery() : new linux.OMTDiscoveryAvahi();|' $f
+          grep -n 'app_process' $f
       - name: Build libomtnet
         run: dotnet build libomtnet/libomtnet.csproj -c Release
       - name: Publish libomt (NativeAOT ${{ matrix.rid }})
