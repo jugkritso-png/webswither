@@ -1,0 +1,76 @@
+name: OMT Android build (experiment)
+
+# ทดลอง build libvmx + libomt สำหรับ Android arm64 จากซอร์สทางการของ Open Media Transport
+# ยังไม่ผูกกับแอป แค่ดูว่า build ได้ไหม แล้วเก็บไฟล์ .so เป็น artifact
+on:
+  workflow_dispatch:
+
+jobs:
+  libvmx:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone libvmx
+        run: |
+          git clone --depth 1 https://github.com/openmediatransport/libvmx.git
+          git -C libvmx log -1 --format='libvmx %H %cd'
+      - name: Build with Android NDK (arm64, API 24)
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
+          echo "NDK: $NDK"
+          CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++"
+          mkdir -p out
+          "$CXX" -O3 -std=c++17 -fdeclspec -fPIC -shared -static-libstdc++ \
+            -Wl,-z,max-page-size=16384 \
+            libvmx/src/vmxcodec_arm.cpp libvmx/src/vmxcodec.cpp -o out/libvmx.so
+      - name: Inspect
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          file out/libvmx.so
+          ls -l out/libvmx.so
+          "$BIN/llvm-readelf" -d out/libvmx.so | grep NEEDED
+          "$BIN/llvm-nm" -D --defined-only out/libvmx.so | grep -i vmx | head -40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libvmx-android-arm64
+          path: out/libvmx.so
+
+  libomt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Clone libomtnet + libomt
+        run: |
+          git clone --depth 1 https://github.com/openmediatransport/libomtnet.git
+          git clone --depth 1 https://github.com/openmediatransport/libomt.git
+          git -C libomtnet log -1 --format='libomtnet %H %cd'
+          git -C libomt log -1 --format='libomt %H %cd'
+      - name: Build libomtnet (netstandard2.0)
+        run: dotnet build libomtnet/libomtnet.csproj -c Release
+      - name: Publish libomt NativeAOT linux-bionic-arm64
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
+          export PATH="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
+          cd libomt
+          dotnet publish libomt.csproj -c Release -r linux-bionic-arm64 \
+            -p:DisableUnsupportedError=true \
+            -p:PublishAotUsingRuntimePack=true \
+            -p:ObjCopyName=llvm-objcopy \
+            -o ../out -v:n 2>&1 | tail -150
+          test -f ../out/libomt.so
+      - name: Inspect
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ls -l out
+          file out/libomt.so
+          "$BIN/llvm-readelf" -d out/libomt.so | grep NEEDED
+          echo "exported omt_ symbols:"
+          "$BIN/llvm-nm" -D --defined-only out/libomt.so | grep -c ' omt_' || true
+          "$BIN/llvm-nm" -D --defined-only out/libomt.so | grep ' omt_' | head -60
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libomt-android-arm64
+          path: out/libomt.so
