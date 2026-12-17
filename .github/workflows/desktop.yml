@@ -404,6 +404,15 @@ jobs:
           path: dist-android/*.apk
           if-no-files-found: error
           retention-days: 30
+      # ไฟล์ .apk ตรง ๆ ไม่ใช่ zip — เปิดลิงก์บนมือถือแล้วติดตั้งได้เลย (รอบออก release ไม่ต้องใช้)
+      - name: Upload APK for phones, not zipped
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && !inputs.release }}
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist-android/WebMix-Pro_*_android-arm64.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload test output
         if: always()
         uses: actions/upload-artifact@v7
