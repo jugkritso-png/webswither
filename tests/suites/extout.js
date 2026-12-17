@@ -21,7 +21,7 @@ const MOCK = () => {
     out_frame: (body, h) => { const b = bytes(body); const f = O.frames[h['x-id']] = O.frames[h['x-id']] || { n: 0 }; Object.assign(f, { n: f.n + 1, w: +h['x-w'], h: +h['x-h'], fmt: h['x-fmt'], len: b.length, data: b.slice() }); return true; },
     out_audio: (body, h) => { const f = new Float32Array(bytes(body).slice().buffer); const a = O.audio[h['x-id']] = O.audio[h['x-id']] || { n: 0, peak: 0 }; a.n++; a.rate = +h['x-rate']; for (const v of f) a.peak = Math.max(a.peak, Math.abs(v)); return null; },
     set_live: a => { O.live = a.active; return null; },
-    out_status: () => Object.fromEntries(Object.keys(O.started).map(k => [k, { ndi: 2, omt: -1, dropped: 0 }]))
+    out_status: () => Object.fromEntries(Object.keys(O.started).map(k => [k, window.__omtUrl ? { ndi: -1, omt: 0, dropped: 0, omtUrl: window.__omtUrl } : { ndi: 2, omt: -1, dropped: 0 }]))
   };
   window.__TAURI__ = { core: { invoke: async (cmd, args, opts) => { if (!cmds[cmd]) throw new Error('unknown command ' + cmd); return cmds[cmd](args, (opts && opts.headers) || {}); } } };
 };
@@ -132,5 +132,19 @@ const MOCK = () => {
   await p.evaluate(() => { for (const o of window.webmix.extout.list()) if (o.on) { o.on = false; window.webmix.extout.apply(o); } });
   ok('after restart: all outputs off → throttling allowed again', await until(() => p.evaluate(() => window.__out.live === false)));
   ok('no page errors', errs.length === 0, JSON.stringify(errs));
+
+  // ---- แอป Android: ส่งได้เฉพาะ OMT · บอกที่อยู่ omt://IP:พอร์ต ให้เครื่องรับต่อตรง ----
+  const actx = await b.newContext({ viewport: { width: 1280, height: 800 }, userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36' });
+  await actx.route(/fonts\.(googleapis|gstatic)|qrcode|peerjs/, r => r.fulfill({ body: '' }));
+  await actx.addInitScript(MOCK);
+  await actx.addInitScript(() => { window.__omtUrl = 'omt://192.168.1.50:6400'; });
+  const ap = await actx.newPage(); const aerrs = []; ap.on('pageerror', e => aerrs.push(e.message));
+  await ap.goto('http://localhost:8765/index.html'); await ap.evaluate(() => { localStorage.clear(); localStorage.setItem('webmix:onboarded', '1'); }); await ap.reload(); await ap.waitForTimeout(1200);
+  await ap.evaluate(() => { const o = window.webmix.extout.list()[0]; Object.assign(o, { on: true, src: 'program', ndi: true, omt: true, omtName: 'Phone OMT' }); window.webmix.extout.apply(o); });
+  ok('Android: output starts OMT only (no NDI)', await until(() => ap.evaluate(() => { const s = window.__out.started.o1; return !!s && s.omt === 'Phone OMT' && s.ndi === null; })), await ap.evaluate(() => JSON.stringify(window.__out.started.o1)));
+  ok('Android: status shows the direct omt:// address', await until(() => ap.evaluate(() => /ต่อที่ omt:\/\/192\.168\.1\.50:6400/.test(window.webmix.extout.statusText(window.webmix.extout.list()[0])) && !/NDI/.test(window.webmix.extout.statusText(window.webmix.extout.list()[0])))), await ap.evaluate(() => window.webmix.extout.statusText(window.webmix.extout.list()[0])));
+  ok('Android: pane enables OMT, disables NDI', await ap.evaluate(() => { const d = document.createElement('div'); d.innerHTML = window.webmix.extout.paneHtml(); const c = d.querySelector('.eo-card[data-o="0"]'); return c.querySelector('[data-f=ndi]').disabled && !c.querySelector('[data-f=omt]').disabled && !c.querySelector('.eo-mon') && /เฉพาะ OMT/.test(d.textContent); }));
+  ok('Android: no page errors', aerrs.length === 0, JSON.stringify(aerrs));
+  await actx.close();
   console.log(results.join('\n')); await b.close();
 })().catch(e => { console.log(results.join('\n')); console.error('CRASH', e.message); process.exit(1); });

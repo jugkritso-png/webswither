@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # เตรียมโปรเจกต์ Android ของแอป (desktop/src-tauri/gen/android ที่ `tauri android init` สร้าง) ก่อน build
 #
-#   desktop/android/prepare.sh FFMPEG_DIR
+#   desktop/android/prepare.sh FFMPEG_DIR [OMT_DIR]
 #     FFMPEG_DIR/arm64-v8a/ffmpeg, FFMPEG_DIR/x86_64/ffmpeg  จาก build-ffmpeg.sh
+#     OMT_DIR/<abi>/libomt.so + libvmx.so                    จาก build-omt.sh (ไม่มี = แอปไม่มี OMT)
 #
 # - ใส่ ffmpeg เป็น jniLibs/<abi>/libffmpeg.so: Android ให้แอปรันโปรแกรมได้เฉพาะไฟล์ในโฟลเดอร์ native library
 #   และต้องให้ระบบแตกไฟล์ออกมาตอนติดตั้ง (useLegacyPackaging / extractNativeLibs)
@@ -18,6 +19,13 @@ for abi in arm64-v8a x86_64; do
     mkdir -p "$APP/src/main/jniLibs/$abi"
     cp "$FF/$abi/ffmpeg" "$APP/src/main/jniLibs/$abi/libffmpeg.so"
     chmod 755 "$APP/src/main/jniLibs/$abi/libffmpeg.so"
+  fi
+  if [ -n "${2:-}" ] && [ -f "$2/$abi/libomt.so" ] && [ -f "$2/$abi/libvmx.so" ]; then
+    mkdir -p "$APP/src/main/jniLibs/$abi"
+    cp "$2/$abi/libomt.so" "$2/$abi/libvmx.so" "$APP/src/main/jniLibs/$abi/"
+    mkdir -p "$APP/src/main/assets"
+    cp "$HERE/../omt-LICENSE.txt" "$APP/src/main/assets/LICENSE-OMT.txt"
+    echo "OMT: $abi"
   fi
 done
 

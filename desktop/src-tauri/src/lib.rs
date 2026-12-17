@@ -1288,6 +1288,10 @@ pub fn run() {
                 {
                     android::stderr_to_logcat();
                     android::keep_screen_on(&_main);
+                    // libomt เก็บค่าตั้งและ log ไว้ใน LocalApplicationData — บน Android ใช้โฟลเดอร์ข้อมูลของแอป
+                    if let Ok(d) = app.path().app_data_dir() {
+                        std::env::set_var("OMT_STORAGE_PATH", d.join("omt"));
+                    }
                 }
             }
             #[cfg(desktop)]

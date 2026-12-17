@@ -28,6 +28,8 @@ struct Out {
     /// จำนวนเครื่องรับ [NDI, OMT] (-1 = ไม่ได้เปิดช่องนั้น)
     conns: Arc<[AtomicI32; 2]>,
     dropped: Arc<AtomicI32>,
+    /// ที่อยู่สำหรับต่อตรง omt://IP:พอร์ต (แอป Android — ไม่ประกาศชื่อในวง LAN)
+    omt_url: Option<String>,
 }
 
 static OUTS: Mutex<Option<HashMap<String, Out>>> = Mutex::new(None);
@@ -50,7 +52,7 @@ pub async fn out_start(
     }
     let (tx, rx) = sync_channel::<Msg>(3);
     let conns = Arc::new([AtomicI32::new(-1), AtomicI32::new(-1)]);
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<Option<String>, String>>();
     let c2 = conns.clone();
     // 29.97 / 59.94 (NTSC) → 30000/1001 · 60000/1001
     let f = fps.clamp(1.0, 120.0);
@@ -67,7 +69,7 @@ pub async fn out_start(
     })
     .await
     .map_err(|e| e.to_string())?;
-    res?;
+    let omt_url = res?;
     with(|m| {
         m.insert(
             id,
@@ -75,6 +77,7 @@ pub async fn out_start(
                 tx,
                 conns,
                 dropped: Arc::new(AtomicI32::new(0)),
+                omt_url,
             },
         )
     });
@@ -87,7 +90,7 @@ fn run(
     omt: Option<String>,
     fps: (i32, i32),
     conns: Arc<[AtomicI32; 2]>,
-    ready: std::sync::mpsc::Sender<Result<(), String>>,
+    ready: std::sync::mpsc::Sender<Result<Option<String>, String>>,
 ) {
     let mut senders: Vec<(usize, Sender)> = Vec::new();
     for (i, proto, name) in [(0, Proto::Ndi, ndi), (1, Proto::Omt, omt)] {
@@ -103,7 +106,8 @@ fn run(
             }
         }
     }
-    let _ = ready.send(Ok(()));
+    let url = senders.iter().find_map(|(_, s)| s.direct_url());
+    let _ = ready.send(Ok(url));
     let mut checked = std::time::Instant::now();
     while let Ok(m) = rx.recv() {
         match m {
@@ -225,6 +229,7 @@ pub fn out_status() -> serde_json::Value {
                             "ndi": o.conns[0].load(Ordering::Relaxed),
                             "omt": o.conns[1].load(Ordering::Relaxed),
                             "dropped": o.dropped.load(Ordering::Relaxed),
+                            "omtUrl": o.omt_url,
                         }),
                     )
                 })

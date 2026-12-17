@@ -549,6 +549,8 @@ struct OmtLib {
     send_destroy: unsafe extern "C" fn(Inst),
     send: unsafe extern "C" fn(Inst, *const OmtFrame) -> i32,
     send_connections: unsafe extern "C" fn(Inst) -> i32,
+    /// เฉพาะ libomt ที่สร้างเองสำหรับ Android (build-omt.sh): ที่อยู่ omt://เครื่อง:พอร์ต ของตัวส่ง
+    send_url: Option<unsafe extern "C" fn(Inst, *mut c_char, i32) -> i32>,
 }
 
 unsafe impl Send for OmtLib {}
@@ -564,7 +566,7 @@ fn omt_names() -> (&'static str, &'static str) {
     }
 }
 
-pub const OMT_MISSING: &str = "ไม่พบไลบรารี OMT (libomt + libvmx) — แอปบน Windows / macOS มีมาให้แล้ว · บน Linux วาง libomt.so และ libvmx.so ไว้ข้างโปรแกรม";
+pub const OMT_MISSING: &str = "ไม่พบไลบรารี OMT (libomt + libvmx) — แอปบน Windows / macOS / Android มีมาให้แล้ว · บน Linux วาง libomt.so และ libvmx.so ไว้ข้างโปรแกรม";
 
 fn omt() -> Result<&'static OmtLib, String> {
     static LIB: OnceLock<Result<OmtLib, String>> = OnceLock::new();
@@ -579,7 +581,11 @@ fn omt() -> Result<&'static OmtLib, String> {
         dirs.extend(exe_dirs());
         // โหลด libvmx จากโฟลเดอร์เดียวกันก่อน — Windows ไม่ค้นหา DLL ข้างไลบรารีที่โหลดด้วยพาธเต็ม
         let dir = dirs.iter().find(|d| d.join(omt_name).exists());
-        let vmx = dir.and_then(|d| Library::new(d.join(vmx_name)).ok());
+        let mut vmx = dir.and_then(|d| Library::new(d.join(vmx_name)).ok());
+        // Android: ไลบรารีอยู่ในโฟลเดอร์ native library ของแอป — โหลดด้วยชื่อเปล่า
+        if vmx.is_none() && cfg!(target_os = "android") {
+            vmx = Library::new(vmx_name).ok();
+        }
         let mut cands: Vec<PathBuf> = std::env::var("WEBMIX_OMT_LIB").ok().map(PathBuf::from).into_iter().collect();
         cands.extend(dirs.iter().map(|d| d.join(omt_name)));
         cands.push(PathBuf::from(omt_name));
@@ -601,6 +607,7 @@ fn omt() -> Result<&'static OmtLib, String> {
             send_destroy: sym!("omt_send_destroy"),
             send: sym!("omt_send"),
             send_connections: sym!("omt_send_connections"),
+            send_url: lib.get(b"webmix_omt_send_geturl\0").ok().map(|f| *f),
             _vmx: vmx,
             _lib: lib,
         })
@@ -675,9 +682,10 @@ impl Receiver {
             }
             Proto::Omt => {
                 let lib = omt()?;
+                let url = omt_direct(source).map(|u| CString::new(u).unwrap());
                 unsafe {
                     (lib.recv_create)(
-                        name.as_ptr(),
+                        url.as_ref().map_or(name.as_ptr(), |u| u.as_ptr()),
                         OMT_VIDEO | OMT_AUDIO,
                         OMT_PREF_UYVY_OR_BGRA,
                         0,
@@ -816,6 +824,31 @@ impl Drop for Receiver {
             }
         }
     }
+}
+
+/// omt://IP:พอร์ต หรือ omt://ชื่อเครื่อง:พอร์ต (ต่อตรงไม่ผ่านการค้นหา) → URL เต็มที่ libomt รับ
+/// ชื่อจากการค้นหาเป็นแบบ "เครื่อง (ชื่อแหล่ง)" → None
+pub fn omt_direct(source: &str) -> Option<String> {
+    let (host, port) = source.rsplit_once(':')?;
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    let ok = !host.is_empty()
+        && !host.contains([' ', '(', ')', '/'])
+        && port.parse::<u16>().is_ok_and(|p| p > 0);
+    ok.then(|| {
+        if host.contains(':') {
+            format!("omt://[{host}]:{port}")
+        } else {
+            format!("omt://{host}:{port}")
+        }
+    })
+}
+
+/// IP ของเครื่องนี้ในวง LAN (เส้นทางออกหลัก — ไม่ได้ส่งข้อมูลจริง)
+pub fn lan_ip() -> Option<std::net::IpAddr> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;
+    let ip = s.local_addr().ok()?.ip();
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
 }
 
 pub struct Sender {
@@ -981,6 +1014,26 @@ impl Sender {
     }
 
     /// จำนวนเครื่องที่กำลังรับภาพนี้อยู่
+    /// ที่อยู่สำหรับต่อตรง omt://IP:พอร์ต (เฉพาะ OMT ที่มีฟังก์ชันนี้ — แอป Android ไม่ประกาศชื่อในวง LAN)
+    pub fn direct_url(&self) -> Option<String> {
+        if self.proto != Proto::Omt {
+            return None;
+        }
+        let f = omt().ok()?.send_url?;
+        let mut buf = [0 as c_char; 512];
+        let n = unsafe { f(self.inst, buf.as_mut_ptr(), buf.len() as i32) };
+        if n <= 0 {
+            return None;
+        }
+        let url = ptr_str(buf.as_ptr())?;
+        let port = url.rsplit_once(':')?.1.parse::<u16>().ok()?;
+        Some(match lan_ip() {
+            Some(std::net::IpAddr::V6(ip)) => format!("omt://[{ip}]:{port}"),
+            Some(ip) => format!("omt://{ip}:{port}"),
+            None => url,
+        })
+    }
+
     pub fn connections(&self) -> i32 {
         unsafe {
             match self.proto {
@@ -1070,6 +1123,26 @@ pub fn selftest(proto: Proto) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn omt_direct_address() {
+        assert_eq!(
+            omt_direct("192.168.1.5:6400").as_deref(),
+            Some("omt://192.168.1.5:6400")
+        );
+        assert_eq!(
+            omt_direct("studio-pc:6401").as_deref(),
+            Some("omt://studio-pc:6401")
+        );
+        assert_eq!(
+            omt_direct("[fe80::1]:6400").as_deref(),
+            Some("omt://[fe80::1]:6400")
+        );
+        assert_eq!(omt_direct("STUDIO (Output 1)"), None);
+        assert_eq!(omt_direct("STUDIO (Cam:1)"), None);
+        assert_eq!(omt_direct("host:0"), None);
+        assert_eq!(omt_direct("host:abc"), None);
+    }
 
     #[test]
     fn urls() {

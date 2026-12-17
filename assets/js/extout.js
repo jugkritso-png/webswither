@@ -14,7 +14,10 @@
 
   WM.createExtOut = function (S) {
     const { desktop, esc } = S;
-    const native = !!(desktop && !desktop.mobile && desktop.outStart);
+    const native = !!(desktop && desktop.outStart);
+    // Android: ส่ง OMT ได้ (libomt ที่สร้างเองมากับแอป) · NDI ไม่มีไลบรารีสำหรับ Android · ไม่มีจอภายนอกแบบหน้าต่าง
+    const mobile = !!(desktop && desktop.mobile);
+    const ndiOk = native && !mobile;
     const rt = new Map();
     let statusAt = 0, status = {}, tapReady = null;
 
@@ -29,7 +32,8 @@
     }
     const R = o => { let r = rt.get(o.id); if (!r) { r = { canvas: null, ctx: null, buf: null, busy: false, key: '', win: null, proc: null, sink: null, tapNode: null, err: '', sent: 0, fps: 0, fpsN: 0, fpsAt: 0, due: 0 }; rt.set(o.id, r); } return r; };
     const canAlpha = o => o.src === 'gfx' || (o.src === 'input' && GRAPHIC_TYPES.has(S.byId(o.input)?.type));
-    const wantsNet = o => native && (o.ndi || o.omt);
+    const ndiOn = o => ndiOk && o.ndi, omtOn = o => native && o.omt;
+    const wantsNet = o => ndiOn(o) || omtOn(o);
     const active = o => o.on && (o.display || wantsNet(o));
     function sizeOf(o) {
       const { W, H } = S.size();
@@ -39,7 +43,7 @@
     }
     const label = o => {
       const src = o.src === 'input' ? (S.byId(o.input)?.name || 'แหล่งภาพ (ยังไม่เลือก)') : SOURCES.find(s => s[0] === o.src)[1].split(' — ')[0];
-      const t = [o.display && 'จอ', wantsNet(o) && o.ndi && 'NDI', wantsNet(o) && o.omt && 'OMT'].filter(Boolean).join(' + ');
+      const t = [o.display && 'จอ', ndiOn(o) && 'NDI', omtOn(o) && 'OMT'].filter(Boolean).join(' + ');
       return `${src}${t ? ' → ' + t : ''}`;
     };
 
@@ -218,12 +222,12 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
     async function apply(o) {
       const r = R(o);
       // NDI / OMT
-      const key = o.on && wantsNet(o) ? `${o.ndi ? o.ndiName : ''}|${o.omt ? o.omtName : ''}|${S.fps()}` : '';
+      const key = o.on && wantsNet(o) ? `${ndiOn(o) ? o.ndiName : ''}|${omtOn(o) ? o.omtName : ''}|${S.fps()}` : '';
       if (key !== r.key) {
         r.key = '';
         r.err = '';
         try {
-          if (key) { await desktop.outStart(o.id, o.ndi ? o.ndiName.trim() || `WebMix ${o.id}` : null, o.omt ? o.omtName.trim() || `WebMix ${o.id}` : null, S.fps()); r.key = key; }
+          if (key) { await desktop.outStart(o.id, ndiOn(o) ? o.ndiName.trim() || `WebMix ${o.id}` : null, omtOn(o) ? o.omtName.trim() || `WebMix ${o.id}` : null, S.fps()); r.key = key; }
           else if (native) await desktop.outStop(o.id);
         } catch (e) { r.err = String(e && e.message || e); S.toast(`Output ${o.id.slice(1)}: ${r.err}`, 'error', 7000); }
       }
@@ -327,8 +331,9 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
       if (!active(o)) return 'ยังไม่ได้เลือกปลายทาง';
       const r = R(o), st = status[o.id] || {}, parts = [];
       if (r.err) return `⚠ ${r.err}`;
-      if (wantsNet(o) && o.ndi) parts.push(`NDI ${st.ndi > 0 ? `ผู้รับ ${st.ndi} เครื่อง` : 'ยังไม่มีเครื่องรับ'}`);
-      if (wantsNet(o) && o.omt) parts.push(`OMT ${st.omt > 0 ? `ผู้รับ ${st.omt} เครื่อง` : 'ยังไม่มีเครื่องรับ'}`);
+      if (ndiOn(o)) parts.push(`NDI ${st.ndi > 0 ? `ผู้รับ ${st.ndi} เครื่อง` : 'ยังไม่มีเครื่องรับ'}`);
+      // Android ไม่ประกาศชื่อในวง LAN → บอกที่อยู่ให้เครื่องรับต่อตรง
+      if (omtOn(o)) parts.push(`OMT ${st.omt > 0 ? `ผู้รับ ${st.omt} เครื่อง` : 'ยังไม่มีเครื่องรับ'}${st.omtUrl ? ` · ต่อที่ ${st.omtUrl}` : ''}`);
       if (o.display) parts.push(r.win && !r.win.closed ? 'จอเปิดอยู่' : 'จอ: รอเปิดหน้าต่าง');
       const { w, h } = sizeOf(o);
       parts.push(`${w}×${h} · ${Math.round(r.fps || 0)} fps`);
@@ -346,7 +351,7 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
       const opts = (arr, v) => arr.map(([k, n]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${esc(n)}</option>`).join('');
       const inputs = S.inputs();
       return `<div class="modal-pane" data-mpane="outputs">
-        <p class="modal-text">ส่งภาพแต่ละแบบออกไปจอภายนอก, NDI หรือ OMT ได้พร้อมกันสูงสุด ${COUNT} ช่อง — ทำงานทันทีโดยไม่ต้องเริ่มไลฟ์${native ? '' : ' · <b>NDI / OMT ใช้ได้ในแอปเดสก์ท็อป</b>'}</p>
+        <p class="modal-text">ส่งภาพแต่ละแบบออกไปจอภายนอก, NDI หรือ OMT ได้พร้อมกันสูงสุด ${COUNT} ช่อง — ทำงานทันทีโดยไม่ต้องเริ่มไลฟ์${!native ? ' · <b>NDI / OMT ใช้ได้ในแอป WebMix Pro</b>' : mobile ? ' · <b>บน Android ส่งได้เฉพาะ OMT</b> — เครื่องรับ (vMix, OBS ฯลฯ) ต่อตรงด้วยที่อยู่ omt://IP:พอร์ต ที่แสดงในแต่ละช่อง เพราะมือถือยังไม่ประกาศชื่อให้ค้นหาเจอเอง' : ''}</p>
         <p class="note">ทุกช่องที่เปิดใช้กำลังเครื่องเพิ่ม (ดูช่อง “เครื่อง” ในแถบสถานะ) · ช่องที่เลือกแหล่งเดียวกันหลายปลายทางคิดแรงเครื่องครั้งเดียว</p>
         ${outs.map((o, i) => `<details class="eo-card" data-o="${i}" ${o.on ? 'open' : ''}>
           <summary><label class="eo-on" title="เปิด / ปิด"><input type="checkbox" data-f="on" ${o.on ? 'checked' : ''}></label><b>Output ${i + 1}</b> <span class="eo-label">${esc(label(o))}</span> <span class="eo-st">${esc(statusText(o))}</span></summary>
@@ -362,8 +367,8 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
           <label class="check" ${canAlpha(o) ? '' : 'hidden'} data-show="alpha"><input type="checkbox" data-f="alpha" ${o.alpha ? 'checked' : ''}> พื้นหลังโปร่งใส (alpha) — ส่ง NDI / OMT แบบ BGRA ให้ระบบอื่นนำไปซ้อนได้</label>
           <div class="eo-targets">
             <label class="check"><input type="checkbox" data-f="display" ${o.display ? 'checked' : ''} ${desktop && desktop.mobile ? 'disabled' : ''}> จอภายนอก (เต็มจอ)</label>
-            ${native ? `<select class="select eo-mon" data-f="monitor"><option value="">เลือกจอในหน้าต่าง</option>${o.monitor ? `<option value="${esc(o.monitor)}" selected>${esc(o.monitor)}</option>` : ''}</select>` : '<span></span>'}
-            <label class="check"><input type="checkbox" data-f="ndi" ${o.ndi ? 'checked' : ''} ${native ? '' : 'disabled'}> NDI</label><input class="input eo-name" data-f="ndiName" value="${esc(o.ndiName)}" ${native ? '' : 'disabled'} aria-label="ชื่อ NDI">
+            ${native && !mobile ? `<select class="select eo-mon" data-f="monitor"><option value="">เลือกจอในหน้าต่าง</option>${o.monitor ? `<option value="${esc(o.monitor)}" selected>${esc(o.monitor)}</option>` : ''}</select>` : '<span></span>'}
+            <label class="check"><input type="checkbox" data-f="ndi" ${o.ndi ? 'checked' : ''} ${ndiOk ? '' : 'disabled'}> NDI</label><input class="input eo-name" data-f="ndiName" value="${esc(o.ndiName)}" ${ndiOk ? '' : 'disabled'} aria-label="ชื่อ NDI">
             <label class="check"><input type="checkbox" data-f="omt" ${o.omt ? 'checked' : ''} ${native ? '' : 'disabled'}> OMT</label><input class="input eo-name" data-f="omtName" value="${esc(o.omtName)}" ${native ? '' : 'disabled'} aria-label="ชื่อ OMT">
           </div>
           <label class="check"><input type="checkbox" data-f="auto" ${o.auto ? 'checked' : ''}> เริ่มเองเมื่อเปิดแอป</label>
@@ -397,7 +402,7 @@ void main(){o=texelFetch(s,ivec2(gl_FragCoord.xy),0).bgra;}`);
       };
       pane.addEventListener('change', onField);
       pane.addEventListener('input', e => { if (e.target.matches('.eo-name')) { const o = outs[+e.target.closest('.eo-card').dataset.o]; o[e.target.dataset.f] = e.target.value; S.save(); } });
-      if (native && desktop.monitors) {
+      if (native && !mobile && desktop.monitors) {
         desktop.monitors().then(ms => {
           for (const sel of pane.querySelectorAll('.eo-mon')) {
             const v = sel.value;

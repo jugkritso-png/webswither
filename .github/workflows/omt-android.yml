@@ -13,65 +13,21 @@ jobs:
       matrix:
         include:
           - abi: arm64-v8a
-            rid: linux-bionic-arm64
             triple: aarch64-linux-android24
-            vmx: libvmx/src/vmxcodec_arm.cpp libvmx/src/vmxcodec.cpp
-            vmxflags: ''
           - abi: x86_64
-            rid: linux-bionic-x64
             triple: x86_64-linux-android24
-            # ตามคอมเมนต์ใน vmxcodec_avx2.cpp: ไฟล์ avx2 เท่านั้นที่ใช้แฟล็ก AVX2 ที่เหลือ SSE4.2 (เลือกทางตอนรันเอง)
-            vmx: libvmx/src/vmxcodec_x86.cpp libvmx/src/vmxcodec.cpp avx2.o
-            vmxflags: -msse4.2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Clone OMT sources
-        run: |
-          for r in libvmx libomtnet libomt; do
-            git clone --depth 1 https://github.com/openmediatransport/$r.git
-            git -C $r log -1 --format="$r %H %cd"
-          done
-      - name: Build libvmx
-        run: |
-          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
-          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          mkdir -p out
-          if [ "${{ matrix.abi }}" = x86_64 ]; then
-            "$BIN/${{ matrix.triple }}-clang++" -O3 -std=c++17 -fdeclspec -fPIC -c -mavx2 -mbmi -mbmi2 -mlzcnt \
-              libvmx/src/vmxcodec_avx2.cpp -o avx2.o
-          fi
-          "$BIN/${{ matrix.triple }}-clang++" -O3 -std=c++17 -fdeclspec -fPIC -shared -static-libstdc++ \
-            ${{ matrix.vmxflags }} -Wl,-z,max-page-size=16384 -Wno-#warnings \
-            ${{ matrix.vmx }} -o out/libvmx.so
-      - name: Patch libomtnet for Android (no Avahi)
-        # Android ถูกมองเป็น Linux แล้วไปเรียก libavahi ซึ่งไม่มีบน Android -> ใช้ OMTDiscovery พื้นฐาน
-        # (ต่อตรงด้วย omt://host:port หรือใช้ DiscoveryServer ได้ แต่ไม่มี DNS-SD)
-        run: |
-          f=libomtnet/src/OMTDiscovery.cs
-          grep -q 'instance = new linux.OMTDiscoveryAvahi();' $f
-          sed -i 's|instance = new linux.OMTDiscoveryAvahi();|instance = System.IO.File.Exists("/system/bin/app_process") ? new OMTDiscovery() : new linux.OMTDiscoveryAvahi();|' $f
-          grep -n 'app_process' $f
-      - name: Build libomtnet
-        run: dotnet build libomtnet/libomtnet.csproj -c Release
-      - name: Publish libomt (NativeAOT ${{ matrix.rid }})
-        run: |
-          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
-          export PATH="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
-          cd libomt
-          dotnet publish libomt.csproj -c Release -r ${{ matrix.rid }} \
-            -p:DisableUnsupportedError=true \
-            -p:PublishAotUsingRuntimePack=true \
-            -p:ObjCopyName=llvm-objcopy \
-            -o ../aot 2>&1 | tail -60
-          cp ../aot/libomt.so ../out/
+      - name: Build OMT (libomt + libvmx)
+        run: WORK=$RUNNER_TEMP/omt desktop/android/build-omt.sh ${{ matrix.abi }} out
       - name: Build test program
         run: |
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
           BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          "$BIN/${{ matrix.triple }}-clang" -O2 -I libomt -o out/omttest \
+          "$BIN/${{ matrix.triple }}-clang" -O2 -I $RUNNER_TEMP/omt/libomt -o out/omttest \
             desktop/android/omt-test/omttest.c -ldl
       - name: Inspect
         run: |

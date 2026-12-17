@@ -64,6 +64,18 @@ node -e '
   if (!c || !/^h264_mediacodec/.test(c.detail)) { console.log("ไม่ได้ใช้ตัวเข้ารหัสฮาร์ดแวร์:", c && c.detail); process.exit(1); }
 ' "$OUT/android-selftest.json"
 
+# มี OMT ในแอป (build-omt.sh) → แอปต้องโหลด libomt + libvmx ได้จริง
+if unzip -l "$APK" | grep -q 'lib/x86_64/libomt.so'; then
+  node -e '
+    const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const c = (r.checks || []).find(c => c.name === "omt");
+    console.log("OMT ในแอป:", c && c.detail);
+    if (!c || !c.ok) process.exit(1);
+  ' "$OUT/android-selftest.json"
+else
+  echo "::warning::APK นี้ไม่มี OMT"
+fi
+
 # ปลายทางต้องได้สตรีมที่ถอดรหัสได้จริง
 PROBE=$(ffprobe -v error -show_entries stream=codec_name,width,height -show_entries format=duration -of compact=p=0 "$OUT/android-stream.flv" || true)
 echo "RTMP ที่ได้รับ: $PROBE"

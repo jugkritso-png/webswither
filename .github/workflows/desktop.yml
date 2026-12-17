@@ -338,6 +338,23 @@ jobs:
         run: |
           WORK=$RUNNER_TEMP/ffbuild desktop/android/build-ffmpeg.sh arm64-v8a desktop/android/ffmpeg-out/arm64-v8a
           WORK=$RUNNER_TEMP/ffbuild desktop/android/build-ffmpeg.sh x86_64 desktop/android/ffmpeg-out/x86_64
+      # OMT: ไม่มีไฟล์สำเร็จรูปสำหรับ Android → สร้างจากซอร์สทางการ (.NET NativeAOT + NDK) · สร้างไม่ได้ → แอปรอบนี้ไม่มี OMT
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Cache OMT for Android
+        id: omtcache
+        uses: actions/cache@v4
+        with:
+          path: desktop/android/omt-out
+          key: android-omt-${{ hashFiles('desktop/android/build-omt.sh') }}-${{ env.NDK_VERSION }}
+      - name: Build OMT for Android (libomt + libvmx)
+        if: steps.omtcache.outputs.cache-hit != 'true'
+        run: |
+          for abi in arm64-v8a x86_64; do
+            WORK=$RUNNER_TEMP/omtbuild desktop/android/build-omt.sh $abi desktop/android/omt-out/$abi || {
+              echo "::warning::สร้าง OMT สำหรับ Android ($abi) ไม่ได้ — แอปรอบนี้จะไม่มี OMT"; rm -rf desktop/android/omt-out; break; }
+          done
       # Gradle เรียก `npm run tauri ...` กลับมาระหว่าง build จึงต้องติดตั้ง CLI ตาม desktop/package.json
       - name: Android project
         working-directory: desktop
@@ -345,7 +362,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run tauri -- android init --ci
           npm run tauri -- icon src-tauri/icons/icon.png
-          android/prepare.sh android/ffmpeg-out
+          android/prepare.sh android/ffmpeg-out android/omt-out
       - name: Build APK
         working-directory: desktop
         run: npm run tauri -- android build --apk --split-per-abi --target aarch64 --target x86_64

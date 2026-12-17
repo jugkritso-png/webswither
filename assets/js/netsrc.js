@@ -124,7 +124,7 @@
           <div class="seg net-proto">${Object.entries(NET_PROTOS).map(([k, l]) => `<button type="button" data-value="${k}" class="${k === proto ? 'is-active' : ''}">${l}</button>`).join('')}</div>
           <div class="field"><span>แหล่งในวง LAN <button type="button" class="btn btn-sm net-refresh">ค้นหาใหม่</button></span>
             <div class="net-list" role="listbox"><p class="note">กำลังค้นหา…</p></div></div>
-          <label class="field"><span>หรือพิมพ์ชื่อแหล่งเอง (เช่น PC-VMIX (vMix - Output 1))</span><input name="source" class="input mono" value="${esc(cur)}" maxlength="200"></label>
+          <label class="field"><span>หรือพิมพ์ชื่อแหล่งเอง (เช่น PC-VMIX (vMix - Output 1)) · OMT ต่อตรงด้วย IP:พอร์ต ได้ (เช่น 192.168.1.20:6400)</span><input name="source" class="input mono" value="${esc(cur)}" maxlength="200"></label>
           <label class="field"><span>ชื่อแหล่งภาพ</span><input name="name" class="input" maxlength="32" value="${esc(inp ? inp.name : '')}" placeholder="ตั้งจากชื่อแหล่งให้อัตโนมัติ"></label>
           <p class="note net-help"></p>`,
         actions: [{ label: 'ยกเลิก' }, { label: inp ? 'บันทึก' : 'เพิ่มแหล่งภาพ', primary: true, value: 'ok' }],
@@ -136,6 +136,11 @@
             ndi: 'ต้องติดตั้ง NDI Tools (ฟรี) จาก ndi.video/tools ในเครื่องนี้ก่อน · เครื่องส่ง (vMix, OBS + DistroAV, กล้อง PTZ NDI) ต้องอยู่ในวง LAN เดียวกัน · ภาพจะช้ากว่าต้นทางราว 0.2–0.5 วินาที',
             omt: 'Open Media Transport ของ vMix (ฟรี โอเพนซอร์ส) — vMix 29 ขึ้นไปส่ง OMT ได้ · เครื่องส่งต้องอยู่ในวง LAN เดียวกัน · ภาพจะช้ากว่าต้นทางราว 0.2–0.5 วินาที'
           };
+          // Android: ไลบรารี OMT ในแอปยังค้นหาแหล่งในวง LAN เองไม่ได้ · NDI ไม่มีสำหรับ Android
+          if (/Android/i.test(navigator.userAgent)) {
+            HELP.omt += ' · บน Android ยังค้นหาเองไม่ได้ — พิมพ์ IP:พอร์ต ของเครื่องส่ง (OMT เริ่มที่พอร์ต 6400) ในช่องด้านล่าง';
+            HELP.ndi = 'NDI ยังไม่มีสำหรับแอป Android — ใช้ OMT แทน (vMix 29 ขึ้นไป, OBS + ปลั๊กอิน OMT)';
+          }
           let seq = 0;
           const scan = async () => {
             const my = ++seq;

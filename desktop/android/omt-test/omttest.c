@@ -50,6 +50,11 @@ int main(void) {
   char addr[1024] = {0};
   p_omt_send_getaddress(snd, addr, sizeof addr);
   printf("sender address: %s\n", addr);
+  // libomt ที่สร้างด้วย build-omt.sh มี webmix_omt_send_geturl (omt://เครื่อง:พอร์ต)
+  int (*geturl)(omt_send_t *, char *, int) = dlsym(h, "webmix_omt_send_geturl");
+  if (!geturl) { printf("FAIL: missing webmix_omt_send_geturl\n"); return 4; }
+  geturl(snd, addr, sizeof addr);
+  printf("sender url: %s\n", addr);
   const char *colon = strrchr(addr, ':');
   int port = colon ? atoi(colon + 1) : 6400;
   char url[128];
