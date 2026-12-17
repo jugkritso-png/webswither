@@ -1,76 +1,107 @@
 name: OMT Android build (experiment)
 
-# ทดลอง build libvmx + libomt สำหรับ Android arm64 จากซอร์สทางการของ Open Media Transport
-# ยังไม่ผูกกับแอป แค่ดูว่า build ได้ไหม แล้วเก็บไฟล์ .so เป็น artifact
+# ทดลอง build libvmx + libomt สำหรับ Android จากซอร์สทางการของ Open Media Transport
+# แล้วทดสอบส่ง/รับภาพแบบ loopback บน emulator (x86_64 เพราะ runner รัน emulator arm64 ไม่ได้)
 on:
   workflow_dispatch:
 
 jobs:
-  libvmx:
+  build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            rid: linux-bionic-arm64
+            triple: aarch64-linux-android24
+            vmx: libvmx/src/vmxcodec_arm.cpp libvmx/src/vmxcodec.cpp
+            vmxflags: ''
+          - abi: x86_64
+            rid: linux-bionic-x64
+            triple: x86_64-linux-android24
+            vmx: libvmx/src/vmxcodec_x86.cpp libvmx/src/vmxcodec_avx2.cpp libvmx/src/vmxcodec.cpp
+            vmxflags: -mlzcnt -mavx2 -mbmi
     steps:
-      - name: Clone libvmx
-        run: |
-          git clone --depth 1 https://github.com/openmediatransport/libvmx.git
-          git -C libvmx log -1 --format='libvmx %H %cd'
-      - name: Build with Android NDK (arm64, API 24)
-        run: |
-          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
-          echo "NDK: $NDK"
-          CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++"
-          mkdir -p out
-          "$CXX" -O3 -std=c++17 -fdeclspec -fPIC -shared -static-libstdc++ \
-            -Wl,-z,max-page-size=16384 \
-            libvmx/src/vmxcodec_arm.cpp libvmx/src/vmxcodec.cpp -o out/libvmx.so
-      - name: Inspect
-        run: |
-          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
-          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          file out/libvmx.so
-          ls -l out/libvmx.so
-          "$BIN/llvm-readelf" -d out/libvmx.so | grep NEEDED
-          "$BIN/llvm-nm" -D --defined-only out/libvmx.so | grep -i vmx | head -40
-      - uses: actions/upload-artifact@v4
-        with:
-          name: libvmx-android-arm64
-          path: out/libvmx.so
-
-  libomt:
-    runs-on: ubuntu-latest
-    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - name: Clone libomtnet + libomt
+      - name: Clone OMT sources
         run: |
-          git clone --depth 1 https://github.com/openmediatransport/libomtnet.git
-          git clone --depth 1 https://github.com/openmediatransport/libomt.git
-          git -C libomtnet log -1 --format='libomtnet %H %cd'
-          git -C libomt log -1 --format='libomt %H %cd'
-      - name: Build libomtnet (netstandard2.0)
+          for r in libvmx libomtnet libomt; do
+            git clone --depth 1 https://github.com/openmediatransport/$r.git
+            git -C $r log -1 --format="$r %H %cd"
+          done
+      - name: Build libvmx
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p out
+          "$BIN/${{ matrix.triple }}-clang++" -O3 -std=c++17 -fdeclspec -fPIC -shared -static-libstdc++ \
+            ${{ matrix.vmxflags }} -Wl,-z,max-page-size=16384 -Wno-#warnings \
+            ${{ matrix.vmx }} -o out/libvmx.so
+      - name: Build libomtnet
         run: dotnet build libomtnet/libomtnet.csproj -c Release
-      - name: Publish libomt NativeAOT linux-bionic-arm64
+      - name: Publish libomt (NativeAOT ${{ matrix.rid }})
         run: |
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
           export PATH="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           cd libomt
-          dotnet publish libomt.csproj -c Release -r linux-bionic-arm64 \
+          dotnet publish libomt.csproj -c Release -r ${{ matrix.rid }} \
             -p:DisableUnsupportedError=true \
             -p:PublishAotUsingRuntimePack=true \
             -p:ObjCopyName=llvm-objcopy \
-            -o ../out -v:n 2>&1 | tail -150
-          test -f ../out/libomt.so
+            -o ../aot 2>&1 | tail -60
+          cp ../aot/libomt.so ../out/
+      - name: Build test program
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$BIN/${{ matrix.triple }}-clang" -O2 -I libomt -o out/omttest \
+            desktop/android/omt-test/omttest.c -L out -lomt -Wl,-rpath,'$ORIGIN'
       - name: Inspect
         run: |
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
           BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           ls -l out
-          file out/libomt.so
-          "$BIN/llvm-readelf" -d out/libomt.so | grep NEEDED
-          echo "exported omt_ symbols:"
-          "$BIN/llvm-nm" -D --defined-only out/libomt.so | grep -c ' omt_' || true
-          "$BIN/llvm-nm" -D --defined-only out/libomt.so | grep ' omt_' | head -60
+          file out/*
+          for f in out/*.so; do echo "$f"; "$BIN/llvm-readelf" -d $f | grep NEEDED; done
+          echo "omt_ exports: $("$BIN/llvm-nm" -D --defined-only out/libomt.so | grep -c ' omt_')"
       - uses: actions/upload-artifact@v4
         with:
-          name: libomt-android-arm64
-          path: out/libomt.so
+          name: omt-android-${{ matrix.abi }}
+          path: out/
+
+  emulator-test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: omt-android-x86_64
+          path: omtbin
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Loopback send/receive on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          cores: 2
+          emulator-options: -no-window -gpu swiftshader_indirect -no-boot-anim -no-audio -camera-back none -camera-front none -memory 4096
+          disable-animations: true
+          script: bash desktop/android/omt-test/run-on-emulator.sh omtbin
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: omt-emulator-logs
+          path: |
+            omttest.log
+            logcat.txt
