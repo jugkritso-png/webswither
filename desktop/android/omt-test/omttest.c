@@ -4,7 +4,23 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <dlfcn.h>
 #include "libomt.h"
+
+// โหลด libomt.so ด้วย dlopen แบบเดียวกับที่ gateway ของแอปทำ (libloading)
+#define FN(ret, name, args) static ret (*p_##name) args;
+FN(void, omt_setloggingcallback, (OMTLoggingCallback))
+FN(omt_send_t *, omt_send_create, (const char *, OMTQuality))
+FN(int, omt_send_getaddress, (omt_send_t *, char *, int))
+FN(omt_receive_t *, omt_receive_create, (const char *, OMTFrameType, OMTPreferredVideoFormat, OMTReceiveFlags))
+FN(int, omt_send, (omt_send_t *, OMTMediaFrame *))
+FN(OMTMediaFrame *, omt_receive, (omt_receive_t *, OMTFrameType, int))
+FN(void, omt_send_getvideostatistics, (omt_send_t *, OMTStatistics *))
+FN(int, omt_send_connections, (omt_send_t *))
+FN(void, omt_receive_destroy, (omt_receive_t *))
+FN(void, omt_send_destroy, (omt_send_t *))
+FN(void, omt_shutdown, (void))
+#define LOAD(name) if (!(p_##name = dlsym(h, #name))) { printf("FAIL: missing %s\n", #name); return 4; }
 
 #define W 1280
 #define H 720
@@ -18,14 +34,21 @@ static void logcb(const char *m) { printf("[omt] %s\n", m); fflush(stdout); }
 
 int main(void) {
   setvbuf(stdout, NULL, _IONBF, 0);
-  omt_setloggingcallback(logcb);
+  double tl = now_ms();
+  void *h = dlopen("libomt.so", RTLD_NOW);
+  if (!h) { printf("FAIL: dlopen: %s\n", dlerror()); return 5; }
+  printf("dlopen libomt.so: %.0f ms\n", now_ms() - tl);
+  LOAD(omt_setloggingcallback) LOAD(omt_send_create) LOAD(omt_send_getaddress) LOAD(omt_receive_create)
+  LOAD(omt_send) LOAD(omt_receive) LOAD(omt_send_getvideostatistics) LOAD(omt_send_connections)
+  LOAD(omt_receive_destroy) LOAD(omt_send_destroy) LOAD(omt_shutdown)
+  p_omt_setloggingcallback(logcb);
   double t0 = now_ms();
-  omt_send_t *snd = omt_send_create("WebMix OMT test", OMTQuality_Default);
+  omt_send_t *snd = p_omt_send_create("WebMix OMT test", OMTQuality_Default);
   printf("send_create: %p (%.0f ms)\n", (void *)snd, now_ms() - t0);
   if (!snd) { printf("FAIL: send_create returned NULL\n"); return 2; }
 
   char addr[1024] = {0};
-  omt_send_getaddress(snd, addr, sizeof addr);
+  p_omt_send_getaddress(snd, addr, sizeof addr);
   printf("sender address: %s\n", addr);
   const char *colon = strrchr(addr, ':');
   int port = colon ? atoi(colon + 1) : 6400;
@@ -33,7 +56,7 @@ int main(void) {
   snprintf(url, sizeof url, "omt://127.0.0.1:%d", port);
   printf("receiver connects to: %s\n", url);
 
-  omt_receive_t *rcv = omt_receive_create(url, OMTFrameType_Video, OMTPreferredVideoFormat_BGRA, OMTReceiveFlags_None);
+  omt_receive_t *rcv = p_omt_receive_create(url, OMTFrameType_Video, OMTPreferredVideoFormat_BGRA, OMTReceiveFlags_None);
   printf("receive_create: %p\n", (void *)rcv);
   if (!rcv) { printf("FAIL: receive_create returned NULL\n"); return 3; }
 
@@ -56,9 +79,9 @@ int main(void) {
       p[3] = 255;
     }
     double s = now_ms();
-    omt_send(snd, &f);
+    p_omt_send(snd, &f);
     sendMs += now_ms() - s; sent++;
-    OMTMediaFrame *r = omt_receive(rcv, OMTFrameType_Video, 100);
+    OMTMediaFrame *r = p_omt_receive(rcv, OMTFrameType_Video, 100);
     if (r && r->Type == OMTFrameType_Video) {
       got++;
       unsigned char *d = r->Data;
@@ -72,13 +95,13 @@ int main(void) {
     }
   }
   OMTStatistics vs; memset(&vs, 0, sizeof vs);
-  omt_send_getvideostatistics(snd, &vs);
+  p_omt_send_getvideostatistics(snd, &vs);
   printf("sent=%d received=%d bad=%d connections=%d avg omt_send=%.1f ms sender codec time=%lld bytes sent=%lld\n",
-         sent, got, bad, omt_send_connections(snd), sent ? sendMs / sent : 0,
+         sent, got, bad, p_omt_send_connections(snd), sent ? sendMs / sent : 0,
          (long long)vs.CodecTime, (long long)vs.BytesSent);
-  omt_receive_destroy(rcv);
-  omt_send_destroy(snd);
-  omt_shutdown();
+  p_omt_receive_destroy(rcv);
+  p_omt_send_destroy(snd);
+  p_omt_shutdown();
   if (got >= WANT && bad == 0) { printf("PASS\n"); return 0; }
   printf("FAIL\n");
   return 1;

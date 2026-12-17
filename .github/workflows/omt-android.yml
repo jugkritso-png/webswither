@@ -20,8 +20,9 @@ jobs:
           - abi: x86_64
             rid: linux-bionic-x64
             triple: x86_64-linux-android24
-            vmx: libvmx/src/vmxcodec_x86.cpp libvmx/src/vmxcodec_avx2.cpp libvmx/src/vmxcodec.cpp
-            vmxflags: -mlzcnt -mavx2 -mbmi
+            # ตามคอมเมนต์ใน vmxcodec_avx2.cpp: ไฟล์ avx2 เท่านั้นที่ใช้แฟล็ก AVX2 ที่เหลือ SSE4.2 (เลือกทางตอนรันเอง)
+            vmx: libvmx/src/vmxcodec_x86.cpp libvmx/src/vmxcodec.cpp avx2.o
+            vmxflags: -msse4.2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -38,6 +39,10 @@ jobs:
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
           BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           mkdir -p out
+          if [ "${{ matrix.abi }}" = x86_64 ]; then
+            "$BIN/${{ matrix.triple }}-clang++" -O3 -std=c++17 -fdeclspec -fPIC -c -mavx2 -mbmi -mbmi2 -mlzcnt \
+              libvmx/src/vmxcodec_avx2.cpp -o avx2.o
+          fi
           "$BIN/${{ matrix.triple }}-clang++" -O3 -std=c++17 -fdeclspec -fPIC -shared -static-libstdc++ \
             ${{ matrix.vmxflags }} -Wl,-z,max-page-size=16384 -Wno-#warnings \
             ${{ matrix.vmx }} -o out/libvmx.so
@@ -59,7 +64,7 @@ jobs:
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
           BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           "$BIN/${{ matrix.triple }}-clang" -O2 -I libomt -o out/omttest \
-            desktop/android/omt-test/omttest.c -L out -lomt -Wl,-rpath,'$ORIGIN'
+            desktop/android/omt-test/omttest.c -ldl
       - name: Inspect
         run: |
           NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
