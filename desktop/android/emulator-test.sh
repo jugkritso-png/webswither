@@ -65,7 +65,9 @@ node -e '
 ' "$OUT/android-selftest.json"
 
 # มี OMT ในแอป (build-omt.sh) → แอปต้องโหลด libomt + libvmx ได้จริง
-if unzip -l "$APK" | grep -q 'lib/x86_64/libomt.so'; then
+# (เก็บรายชื่อไฟล์ก่อน — grep -q ปิด pipe เร็ว ทำให้ unzip ล้มด้วย SIGPIPE ภายใต้ pipefail)
+APK_FILES=$(unzip -l "$APK")
+if grep -q 'lib/x86_64/libomt.so' <<<"$APK_FILES"; then
   node -e '
     const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
     const c = (r.checks || []).find(c => c.name === "omt");
