@@ -22,21 +22,25 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
 
   const px = (x, y) => p.evaluate(([x, y]) => Array.from(window.webmix.multiview.ctx.getImageData(x, y, 1, 1).data.slice(0, 3)), [x, y]);
   const near = (a, c, t = 40) => a.every((v, i) => Math.abs(v - c[i]) <= t);
-  ok('preview framed in green', near(await px(8, 300), [46, 163, 107]), JSON.stringify(await px(8, 300)));
-  ok('program framed in red', near(await px(966, 300), [229, 72, 77]), JSON.stringify(await px(966, 300)));
-  const L = await p.evaluate(() => window.webmix.multiview.layout(window.webmix.inputs.length));
-  const tile = i => [Math.round((i % L.cols) * L.tw + 5), Math.round(L.gridTop + Math.floor(i / L.cols) * L.th + L.th / 3)];
+  const L = await p.evaluate(() => window.webmix.multiview.layout(window.webmix.inputs.length).rects);
+  const R = k => L.find(r => r.k === k);
+  const edge = k => [Math.floor(R(k).x) + 1, Math.round(R(k).y + R(k).h / 3)];
+  ok('default layout: Preview + Program on top, all 16:9', R('pvw').y === R('pgm').y && R('pvw').x < R('pgm').x && L.every(r => Math.abs(r.w / r.h - 16 / 9) < 0.01), JSON.stringify(L.slice(0, 3)));
+  ok('preview framed in green', near(await px(...edge('pvw')), [46, 163, 107]), JSON.stringify(await px(...edge('pvw'))));
+  ok('program framed in red', near(await px(...edge('pgm')), [229, 72, 77]), JSON.stringify(await px(...edge('pgm'))));
+  ok('borders are thin (inside the program frame is picture, not border)', !near(await px(Math.floor(R('pgm').x) + 6, Math.round(R('pgm').y + R('pgm').h / 3)), [229, 72, 77], 20));
+  const tile = i => edge(i);
   ok('program input tile has a red tally border', near(await px(...tile(1)), [229, 72, 77]), JSON.stringify(await px(...tile(1))));
   ok('preview input tile has a green tally border', near(await px(...tile(2)), [46, 163, 107]), JSON.stringify(await px(...tile(2))));
   ok('overlay input counts as on air (red)', near(await px(...tile(4)), [229, 72, 77]));
   ok('idle input tile has a plain border', !near(await px(...tile(3)), [229, 72, 77]) && !near(await px(...tile(3)), [46, 163, 107]));
   // มิเตอร์เสียงของวิดีโอที่มีเสียง (แถบขวาของการ์ด)
   await p.click('body'); await p.waitForTimeout(1500);
-  const meterLit = await p.evaluate(L => {
-    const g = window.webmix.multiview.ctx, i = 4, tx = (i % L.cols) * L.tw + 3, ty = L.gridTop + Math.floor(i / L.cols) * L.th + 3, tw = L.tw - 6, th = L.th - 6;
-    const lh = Math.min(38, Math.max(26, th * 0.17)), ly = ty + th - lh - 3;
-    const d = g.getImageData(tx + tw - 14 - 80 + 3, ly + lh / 2, 1, 1).data; return d[1] > 120 || d[0] > 200;
-  }, L);
+  const meterLit = await p.evaluate(r => {
+    const g = window.webmix.multiview.ctx, tx = r.x, ty = r.y, tw = r.w, th = r.h;
+    const lh = Math.min(38, Math.max(22, th * 0.15)), ly = ty + th - lh - 1, mw = Math.min(80, tw * 0.18);
+    const d = g.getImageData(tx + tw - 14 - mw + 3, ly + lh / 2, 1, 1).data; return d[1] > 120 || d[0] > 200;
+  }, R(4));
   ok('audio meter moves for an input with sound', meterLit);
   // สลับภาพจาก Multiview: แตะครั้งแรก = Preview (เขียว) · แตะซ้ำ = Program (แดง)
   const at = async ([cx, cy]) => {
@@ -44,7 +48,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
       return [r.left + (r.width - 1920 * k) / 2 + cx * k, r.top + (r.height - 1080 * k) / 2 + cy * k]; }, [cx, cy]);
     await win.mouse.click(pt[0], pt[1]); await win.waitForTimeout(250);
   };
-  const center = i => [Math.round((i % L.cols) * L.tw + L.tw / 2), Math.round(L.gridTop + Math.floor(i / L.cols) * L.th + L.th / 2)];
+  const center = k => [Math.round(R(k).x + R(k).w / 2), Math.round(R(k).y + R(k).h / 2)];
   const bus = () => p.evaluate(() => { const w = window.webmix; return { pgm: w.inputs.findIndex(i => i.id === w.state.programId), pvw: w.inputs.findIndex(i => i.id === w.state.previewId) }; });
   await at(center(3));
   let s = await bus();
@@ -59,7 +63,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await at(center(3));
   s = await bus();
   ok('multiview: tapping the on-air source changes nothing', s.pgm === 3 && s.pvw === 1, JSON.stringify(s));
-  await at([480, 300]);
+  await at(center('pvw'));
   s = await bus();
   ok('multiview: tapping the big PREVIEW takes it to Program', s.pgm === 1 && s.pvw === 3, JSON.stringify(s));
   await win.keyboard.press('1'); await win.waitForTimeout(150);
@@ -70,11 +74,44 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   ok('multiview: Space cuts', s.pgm === 0, JSON.stringify(s));
   await win.screenshot({ path: S + '/multiview-pick.png' });
 
+  // ---- รูปแบบจอ: ทุกแบบเป็น 16:9 ไม่ซ้อนกัน อยู่ในจอ · เปลี่ยนจากตัวเลือกในหน้าต่าง / ปุ่ม L ----
+  const modes = await p.evaluate(() => window.webmix.multiview.LAYOUTS.map(l => l[0]));
+  for (const mode of modes) for (const n of [0, 3, 8, 23]) {
+    const bad = await p.evaluate(([mode, n]) => {
+      const rs = window.webmix.multiview.layout(n, mode).rects;
+      const want = mode === 'main' ? 2 : (mode === 'inputs' ? 0 : 2) + n;
+      if (rs.length !== want) return `count ${rs.length} != ${want}`;
+      for (const r of rs) {
+        if (Math.abs(r.w / r.h - 16 / 9) > 0.01) return `ratio ${r.k}`;
+        if (r.x < 0 || r.y < 54 || r.x + r.w > 1920.5 || r.y + r.h > 1080.5) return `outside ${r.k}`;
+        if (n && n <= 8 && r.w < 200) return `tiny ${r.k} ${r.w}`;
+      }
+      for (const a of rs) for (const b of rs) if (a !== b && a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5) return `overlap ${a.k}/${b.k}`;
+      return '';
+    }, [mode, n]);
+    ok(`layout ${mode} with ${n} inputs: 16:9, inside, no overlap`, !bad, bad);
+  }
+  await win.hover('video'); await win.selectOption('select.mv-layout', 'pgm'); await win.waitForTimeout(250);
+  const big = await p.evaluate(() => { const L = window.webmix.multiview.layout(window.webmix.inputs.length); return { mode: L.mode, pgm: L.rect('pgm'), pvw: L.rect('pvw') }; });
+  ok('layout picker in the window switches to big Program', big.mode === 'pgm' && big.pgm.w > big.pvw.w * 1.5, JSON.stringify(big));
+  ok('…and the choice is remembered', await p.evaluate(() => JSON.parse(localStorage.getItem('webmix:mv-layout') || 'null') === 'pgm' || localStorage.getItem('webmix:mv-layout') === 'pgm'));
+  await win.screenshot({ path: S + '/multiview-layout-pgm.png' });
+  // แตะในรูปแบบใหม่ยังเลือกถูกช่อง
+  const L3 = await p.evaluate(() => window.webmix.multiview.layout(window.webmix.inputs.length).rects);
+  const r2 = L3.find(r => r.k === 2);
+  await at([Math.round(r2.x + r2.w / 2), Math.round(r2.y + r2.h / 2)]);
+  s = await bus();
+  ok('big-Program layout: tapping a tile picks that source', s.pvw === 2, JSON.stringify(s));
+  await win.keyboard.press('l'); await win.waitForTimeout(150);
+  ok('L cycles to the next layout', await p.evaluate(() => window.webmix.multiview.mode === 'grid') && await win.inputValue('select.mv-layout') === 'grid');
+  await win.screenshot({ path: S + '/multiview-layout-grid.png' });
+  await p.evaluate(() => window.webmix.multiview.setLayout('classic'));
+
   // แสดงได้ถึง 24 Input
   for (let i = 0; i < 18; i++) { await p.click('[data-action=add-menu]'); await p.click('.menu button:has-text("Black")'); }
   await p.waitForTimeout(300);
-  const L2 = await p.evaluate(() => window.webmix.multiview.layout(window.webmix.inputs.length));
-  ok('grid adapts to many inputs (23 tiles fit)', L2.gridTop + Math.ceil(23 / L2.cols) * L2.th <= 1080, JSON.stringify({ cols: L2.cols, n: 23 }));
+  const L2 = await p.evaluate(() => window.webmix.multiview.layout(window.webmix.inputs.length).rects);
+  ok('grid adapts to many inputs (23 tiles fit)', L2.length === 25 && L2.every(r => r.y + r.h <= 1080.5), JSON.stringify({ n: L2.length }));
   // ภาพนิ่ง (Black / แถบสี) ไม่ต้องวาดแหล่งภาพใหม่ทุกรอบ — ใช้ภาพที่เก็บไว้ (วาดใหม่เฉพาะเมื่อขนาดช่อง / ภาพเปลี่ยน)
   const tileN = () => p.evaluate(() => { const w = window.webmix, m = w.multiview; return w.inputs.filter(i => i.type === 'black' || i.type === 'bars').map(i => m.tiles.get(i.id)?.n ?? -1); });
   await p.waitForTimeout(500);
@@ -96,8 +133,8 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await m.tap('.menu button:has-text("Multiview")'); await m.waitForTimeout(400);
   ok('phone: Multiview opens full screen inside the app', await m.isVisible('.mv-inline canvas') && (await m.evaluate(() => !window.webmix.multiview.win)));
   const mtap = async i => {
-    const pt = await m.evaluate(i => { const mv = window.webmix.multiview, L = mv.layout(window.webmix.inputs.length), c = document.querySelector('.mv-inline canvas').getBoundingClientRect(), k = Math.min(c.width / 1920, c.height / 1080);
-      const cx = (i % L.cols) * L.tw + L.tw / 2, cy = L.gridTop + Math.floor(i / L.cols) * L.th + L.th / 2;
+    const pt = await m.evaluate(i => { const mv = window.webmix.multiview, r = mv.layout(window.webmix.inputs.length).rect(i), c = document.querySelector('.mv-inline canvas').getBoundingClientRect(), k = Math.min(c.width / 1920, c.height / 1080);
+      const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
       return [c.left + (c.width - 1920 * k) / 2 + cx * k, c.top + (c.height - 1080 * k) / 2 + cy * k]; }, i);
     await m.touchscreen.tap(pt[0], pt[1]); await m.waitForTimeout(250);
   };
@@ -109,6 +146,9 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   ms = await mbus();
   ok('phone Multiview: second tap → Program', ms.pgm === 2, JSON.stringify(ms));
   await m.screenshot({ path: S + '/multiview-phone.png' });
+  ok('phone Multiview: layout picker is there', await m.isVisible('.mv-inline select.mv-layout'));
+  await m.selectOption('.mv-inline select.mv-layout', 'inputs'); await m.waitForTimeout(200);
+  ok('phone Multiview: picker switches layout', await m.evaluate(() => window.webmix.multiview.mode === 'inputs'));
   await m.tap('.mv-close'); await m.waitForTimeout(300);
   ok('phone Multiview: closes and stops drawing', (await m.locator('.mv-inline').count()) === 0 && await m.evaluate(() => window.webmix.multiview.timer === null));
   await mctx.close();
