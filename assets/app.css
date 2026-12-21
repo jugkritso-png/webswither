@@ -1910,6 +1910,12 @@ html.remote-mode body > *:not(#remote):not(svg):not(.toasts):not(.modal-backdrop
 /* กล่องเวลา (แบบนาฬิกา TIME / ON AIR) */
 .tp-tcs { margin-left: auto; display: flex; gap: 4px; min-width: 0; }
 .tp-tc { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; height: 32px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: #05070a; flex: none; }
+/* เวลาไม่ล้นการ์ด: วัดความกว้างของแถบควบคุมเอง — แคบลงซ่อน ความยาว → ตำแหน่ง ตามลำดับ (เหลือ "เหลือ" ไว้เสมอ) */
+.transport { container: tp / inline-size; }
+.tp-ctl { overflow: hidden; }
+@container tp (max-width: 620px) { .tp-dur-w { display: none !important; } }
+@container tp (max-width: 470px) { .tp-cur-w { display: none !important; } }
+@container tp (max-width: 360px) { .tp-marks { display: none !important; } }
 .tp-tc[hidden] { display: none; }
 .transport .tc-label { font-size: 8px; letter-spacing: .14em; line-height: 1.2; }
 .transport .tc-value { font-size: 12px; line-height: 1.25; color: var(--text); }

@@ -109,6 +109,21 @@ const until = async (fn, ms = 8000) => { const end = Date.now() + ms; while (Dat
   await p.click(`${pv} [data-tp=next]`);
   ok('next goes to item 2', await until(async () => (await p.textContent(`${pv} .tp-pos`)).trim() === '2/2'));
 
+  // เวลาไม่ล้นการ์ด: แถบแคบลง → ซ่อน ความยาว / ตำแหน่ง ตามลำดับ · "เหลือ" อยู่ในแถบเสมอ
+  await p.evaluate(id => window.webmix.setPreview(id), id); await p.waitForTimeout(300);
+  for (const w of [900, 640, 560, 460, 400, 330]) {
+    const r = await p.evaluate(([sel, w]) => {
+      const t = document.querySelector(sel); t.style.width = w + 'px'; t.style.maxWidth = w + 'px';
+      const tb = t.getBoundingClientRect();
+      const kids = [...t.querySelectorAll('.tp-ctl > *, .tp-tc')].filter(e => e.offsetParent);
+      const over = kids.filter(e => e.getBoundingClientRect().right > tb.right - 2 || e.getBoundingClientRect().left < tb.left).map(e => e.className);
+      const rem = t.querySelector('.tp-rem-w');
+      return { over, rem: !!(rem && rem.offsetParent && rem.getBoundingClientRect().right <= tb.right), cur: !!t.querySelector('.tp-cur-w')?.offsetParent, dur: !!t.querySelector('.tp-dur-w')?.offsetParent };
+    }, [pv, w]);
+    ok(`transport ${w}px: times stay inside the bar`, !r.over.length && r.rem, JSON.stringify(r));
+  }
+  ok('wide bar shows all three times', await p.evaluate(sel => { const t = document.querySelector(sel); t.style.width = '900px'; t.style.maxWidth = '900px'; return ['.tp-cur-w', '.tp-dur-w', '.tp-rem-w'].every(c => !!t.querySelector(c)?.offsetParent); }, pv));
+  await p.evaluate(sel => { const t = document.querySelector(sel); t.style.width = ''; t.style.maxWidth = ''; }, pv);
   ok('no page errors', errs.length === 0, JSON.stringify(errs));
   console.log(results.join('\n')); await b.close();
 })().catch(e => { console.log(results.join('\n')); console.error('CRASH', e.message); process.exit(1); });
