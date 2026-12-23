@@ -3134,11 +3134,16 @@
   // ไฟล์ที่ลากมาวาง / เลือกจากหน้าว่าง: แยกตามชนิดไฟล์
   function addDroppedFiles(files) {
     const by = re => files.filter(f => re.test(f.type) || re.test(f.name));
-    const vids = by(/^video\/|\.(mp4|webm|mov|mkv)$/i), imgs = by(/^image\/|\.(png|jpe?g|gif|webp)$/i), pdfs = by(/pdf$/i);
+    const vids = by(/^video\/|\.(mp4|m4v|webm|mov|mkv)$/i), imgs = by(/^image\/|\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i), pdfs = by(/pdf$/i);
+    const auds = by(/^audio\/|\.(mp3|wav|m4a|aac|ogg|opus|flac)$/i).filter(f => !vids.includes(f));
     if (vids.length) addVideoFiles(vids);
     if (imgs.length) addImageFiles(imgs);
     if (pdfs.length) addSlidesFiles(pdfs);
-    if (!vids.length && !imgs.length && !pdfs.length) toast('ไฟล์ชนิดนี้ใช้เป็นแหล่งภาพไม่ได้ — รองรับวิดีโอ รูป และ PDF', 'warn');
+    // ไฟล์เสียง → เครื่องเล่นเพลง (หลายไฟล์ เล่นต่อกัน)
+    if (auds.length) { audio.ensure(); addMusicPlayer(auds.sort(natSort)); }
+    const n = vids.length + imgs.length + pdfs.length + auds.length;
+    if (!n) toast('ไฟล์ชนิดนี้ใช้เป็นแหล่งภาพไม่ได้ — รองรับวิดีโอ รูป PDF และไฟล์เสียง', 'warn');
+    else if (n < files.length) toast(`ข้าม ${files.length - n} ไฟล์ที่ใช้ไม่ได้ — รองรับวิดีโอ รูป PDF และไฟล์เสียง`, 'warn');
   }
 
   const baseName = name => name.replace(/\.[^.]+$/, '').slice(0, 32);
@@ -11247,6 +11252,36 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       e.preventDefault();
       addDroppedFiles(files);
     });
+    // ลากไฟล์จาก Explorer / Finder มาวางตรงไหนก็ได้ในหน้าต่าง → เพิ่มเป็นแหล่งภาพทันที (ไม่ต้องกดเพิ่ม)
+    // จุดที่มีตัวรับของตัวเอง (แผงแหล่งภาพ เมนูเพิ่ม การ์ด หน้าต่างย่อย) จัดการก่อน — ที่นี่รับเฉพาะที่เหลือ
+    const dropHint = document.createElement('div');
+    dropHint.className = 'drop-hint'; dropHint.hidden = true;
+    dropHint.innerHTML = '<div><b>วางไฟล์เพื่อเพิ่มเป็นแหล่งภาพ</b><span>วิดีโอ · รูป · PDF · ไฟล์เสียง</span></div>';
+    document.body.appendChild(dropHint);
+    const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+    const inDialog = e => !!(e.target.closest && e.target.closest('.modal, .mv-inline'));
+    let dragDepth = 0;
+    const hideHint = () => { dragDepth = 0; dropHint.hidden = true; };
+    document.addEventListener('dragenter', e => { if (!hasFiles(e)) return; dragDepth++; if (!inDialog(e)) dropHint.hidden = false; });
+    document.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--dragDepth <= 0) hideHint(); });
+    document.addEventListener('dragover', e => {
+      if (!hasFiles(e)) return;
+      // ไม่ให้เบราว์เซอร์ / WebView เปิดไฟล์แทนหน้า WebMix
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = inDialog(e) ? 'none' : 'copy';
+    });
+    document.addEventListener('drop', e => {
+      if (!hasFiles(e)) return;
+      hideHint();
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      if (inDialog(e)) return;
+      const files = [...(e.dataTransfer?.files || [])];
+      if (!files.length) return;
+      audio.ensure();
+      addDroppedFiles(files);
+    });
+    window.addEventListener('blur', hideHint);
     bindMacroPane();
 
     // มือถือ: แท็บล่าง และปุ่ม "หยุดไลฟ์…" บนแจ้งเตือนของ Android (MainActivity เรียก WebMix.nativeAction)

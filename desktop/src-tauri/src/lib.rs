@@ -1351,6 +1351,8 @@ fn create_desktop_window(app: &mut tauri::App) -> tauri::Result<()> {
         WebviewUrl::default(),
     ))
     .title("WebMix Pro")
+    // ให้หน้าเว็บรับไฟล์ที่ลากมาจาก Explorer / Finder เอง (HTML5 drag & drop) — ตัวรับของ Tauri กินเหตุการณ์ไว้
+    .disable_drag_drop_handler()
     .inner_size(1440.0, 900.0)
     .min_inner_size(1024.0, 640.0)
     .center()

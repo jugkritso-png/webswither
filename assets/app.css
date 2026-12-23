@@ -534,6 +534,11 @@ kbd {
 .es-steps { margin: 0 !important; font-size: 12px; color: var(--dim); }
 @media (max-width: 760px) { .es-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .panel.is-drop { outline: 2px dashed #4f86f0; outline-offset: -4px; }
+/* ลากไฟล์เข้าหน้าต่าง: บอกว่าวางได้ทุกที่ (ไม่รับเหตุการณ์ — ตัวรับเดิมยังทำงาน) */
+.drop-hint { position: fixed; inset: 10px; z-index: 400; pointer-events: none; display: grid; place-items: center; border: 2px dashed #4f86f0; border-radius: 14px; background: rgba(9, 11, 15, .55); }
+.drop-hint[hidden] { display: none; }
+.drop-hint > div { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 26px; border-radius: 12px; background: rgba(15, 18, 24, .92); border: 1px solid var(--line-2); color: var(--text); }
+.drop-hint b { font-size: 18px; } .drop-hint span { font-size: 13px; color: var(--muted); }
 
 /* Overlays */
 .tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); flex: none; }
