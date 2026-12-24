@@ -981,6 +981,42 @@ mod android {
     }
 }
 
+/// ดึงข้อความจากเว็บให้กราฟิก CG (ฟีด RSS / JSON, Google Sheets / CSV) — แทน fetch ของหน้าเว็บที่ติด CORS
+/// http/https เท่านั้น · ไม่เกิน 2 MB · หมดเวลา 15 วินาที · Android ใช้ fetch ของหน้าเว็บแทน
+#[tauri::command]
+async fn net_fetch_text(url: String) -> Result<String, String> {
+    #[cfg(desktop)]
+    {
+        const MAX: usize = 2 * 1024 * 1024;
+        let lower = url.to_ascii_lowercase();
+        if !(lower.starts_with("https://") || lower.starts_with("http://")) || url.len() > 2048 {
+            return Err("bad url".into());
+        }
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(15))
+            .user_agent("WebMix")
+            .build()
+            .map_err(|e| e.to_string())?;
+        let mut res = client.get(&url).send().await.map_err(|e| e.to_string())?;
+        if !res.status().is_success() {
+            return Err(format!("HTTP {}", res.status().as_u16()));
+        }
+        let mut body: Vec<u8> = Vec::new();
+        while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+            if body.len() + chunk.len() > MAX {
+                return Err("too large".into());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(String::from_utf8_lossy(&body).into_owned())
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = url;
+        Err("unsupported".into())
+    }
+}
+
 /// อัปเดตแอป: ตรวจเวอร์ชันใหม่จาก GitHub Release (latest.json ที่ลงลายเซ็นไว้) — คืน null ถ้าเป็นเวอร์ชันล่าสุดแล้ว
 /// Android ไม่มีตัวอัปเดตในแอป (หน้าเว็บเช็กจาก GitHub แล้วบอกให้ดาวน์โหลด APK เอง)
 #[tauri::command]
@@ -1242,6 +1278,7 @@ pub fn run() {
         .manage(vcam::Vcam::default())
         .invoke_handler(tauri::generate_handler![
             desktop_info,
+            net_fetch_text,
             pick_folder,
             rec_open,
             disk_free,

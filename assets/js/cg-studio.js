@@ -164,6 +164,9 @@
     if (!element) {
       const sc = activeScene(); $('#hotkey-scene').textContent = sc ? `· ${sc.name}` : '';
       if (document.activeElement !== $('#scene-hotkey')) $('#scene-hotkey').value = sc?.hotkey || '';
+      const data = doc.data;
+      if (document.activeElement !== $('#data-url')) $('#data-url').value = data?.url || '';
+      $('#data-header').checked = data ? data.header !== false : true; $('#data-refresh').value = String(data ? data.refresh : 30);
       return;
     }
     const canField = api.fieldTypes.includes(element.type);
@@ -171,6 +174,10 @@
     if (canField) {
       $('#field-on').checked = !!element.field; $('#field-detail').hidden = !element.field;
       if (element.field) { if (document.activeElement !== $('#field-label')) $('#field-label').value = element.field.label; $('#field-kind').value = element.field.kind; }
+      if (element.field) {
+        if (document.activeElement !== $('#field-column')) $('#field-column').value = element.field.column || '';
+        $('#field-column-hint').textContent = doc.data ? '' : 'ใส่ลิงก์ชีตที่แผง Document (คลิกพื้นที่ว่าง) ก่อน';
+      }
     }
     const put = (selector, value) => { const field = $(selector); if (document.activeElement !== field) field.value = value; };
     put('#element-name', element.name);
@@ -188,6 +195,13 @@
     for (const t of ['clock', 'timer', 'badge', 'progress']) $(`#${t}-properties`).hidden = element.type !== t;
     const hex = (v, d) => /^#[\da-f]{6}$/i.test(v || '') ? v : d;
     if (element.type === 'ticker') put('#ticker-direction', element.style.direction || 'left');
+    $('#ticker-feed-fields').hidden = element.type !== 'ticker';
+    if (element.type === 'ticker') {
+      const feed = element.content.feed;
+      $('#ticker-source').value = feed ? 'feed' : 'manual'; $('#ticker-feed-detail').hidden = !feed;
+      $('#text-content').disabled = !!feed;
+      if (feed) { put('#ticker-feed-url', feed.url); put('#ticker-feed-every', String(feed.every)); put('#ticker-feed-max', feed.max); }
+    } else $('#text-content').disabled = false;
     if (element.type === 'clock') { put('#clock-format', element.content.format); put('#clock-tz', String(element.content.tz)); }
     if (element.type === 'timer') {
       const c = element.content; put('#timer-mode', c.mode); put('#timer-min', Math.floor(c.seconds / 60)); put('#timer-sec', c.seconds % 60);
@@ -554,6 +568,35 @@
   }));
   bindValue('#field-label', value => patchElement(el => { if (el.field) el.field.label = value.slice(0, 40) || el.name; }, { history: false }));
   bindValue('#field-kind', value => patchElement(el => { if (el.field) el.field.kind = value; }), 'change');
+  bindValue('#field-column', value => patchElement(el => { if (!el.field) return; const v = value.trim().slice(0, 40); if (v) el.field.column = v; else delete el.field.column; }, { history: false }));
+  // แหล่งข้อมูลของเอกสาร (Google Sheets / CSV) — WebMix เป็นคนดึง
+  const validUrl = v => /^https?:\/\/\S+$/i.test(v.trim());
+  function setData(patch) {
+    mutate(next => {
+      const cur = next.data || { url: '', header: true, refresh: 30 }, d = { ...cur, ...patch };
+      if (!d.url) delete next.data; else next.data = d;
+    });
+  }
+  $('#data-url').addEventListener('change', e => {
+    const v = e.target.value.trim();
+    if (v && !validUrl(v)) { tell('ลิงก์ต้องขึ้นต้นด้วย https://'); e.target.value = doc.data?.url || ''; return; }
+    setData({ url: v });
+  });
+  $('#data-header').addEventListener('change', e => { if (doc.data) setData({ header: e.target.checked }); });
+  $('#data-refresh').addEventListener('change', e => { if (doc.data) setData({ refresh: Number(e.target.value) }); });
+  // ตัววิ่งจากฟีด RSS / JSON
+  $('#ticker-source').addEventListener('change', e => {
+    if (e.target.value === 'manual') { patchElement(el => { delete el.content.feed; }); return; }
+    $('#ticker-feed-detail').hidden = false; $('#ticker-feed-url').focus();
+  });
+  $('#ticker-feed-url').addEventListener('change', e => {
+    const v = e.target.value.trim();
+    if (!v) { patchElement(el => { delete el.content.feed; }); return; }
+    if (!validUrl(v)) { tell('ลิงก์ต้องขึ้นต้นด้วย https://'); return; }
+    patchElement(el => { el.content.feed = { every: 5, max: 10, ...(el.content.feed || {}), url: v }; });
+  });
+  bindValue('#ticker-feed-every', value => patchElement(el => { if (el.content.feed) el.content.feed.every = Number(value); }), 'change');
+  bindValue('#ticker-feed-max', value => patchElement(el => { if (el.content.feed) el.content.feed.max = Math.max(1, Math.min(30, Number(value) || 10)); }, { history: false }));
   // ปุ่มลัดของ Scene: ปุ่มเดียวใช้ได้ฉากเดียว (ย้ายจากฉากเดิมมา)
   $('#scene-hotkey').addEventListener('change', e => mutate(next => {
     const key = e.target.value;

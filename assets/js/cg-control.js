@@ -100,15 +100,16 @@
     p.className = 'big' + (on && dirty ? ' upd' : on ? ' down' : '');
     p.textContent = on && dirty ? '⟳ อัปเดตบนจอ' : on ? '■ เอาลง' : '▶ ขึ้นจอ';
     $('#revert').hidden = !dirty;
-    const sig = JSON.stringify([src.id, sc.id, fields.map(f => [f.id, f.label, f.kind, f.value]), timers.map(t => [t.id, t.name, t.content.start, t.content.mode])]);
+    const sig = JSON.stringify([src.id, sc.id, fields.map(f => [f.id, f.label, f.kind, f.value, f.column]), timers.map(t => [t.id, t.name, t.content.start, t.content.mode])]);
     if (force || sig !== sigEd) {
       sigEd = sig;
       const box = $('#fields'), focusId = document.activeElement?.dataset?.el;
       box.innerHTML = fields.length ? fields.map(f => {
         const k = dkey(src.id, f.id), v = drafts.has(k) ? drafts.get(k) : f.value, d = drafts.has(k) ? ' dirty' : '';
-        if (f.kind === 'number') return `<div class="fld${d}"><label for="f-${esc(f.id)}">${esc(f.label)}</label><div class="num"><button data-step="-1" data-el="${esc(f.id)}" aria-label="ลด 1">−1</button><input id="f-${esc(f.id)}" data-el="${esc(f.id)}" inputmode="numeric" value="${esc(v)}"><button data-step="1" data-el="${esc(f.id)}" aria-label="เพิ่ม 1">+1</button></div></div>`;
+        const col = f.column ? `<span class="col">↔ ${esc(f.column)}</span>` : '';
+        if (f.kind === 'number') return `<div class="fld${d}"><label for="f-${esc(f.id)}">${esc(f.label)}${col}</label><div class="num"><button data-step="-1" data-el="${esc(f.id)}" aria-label="ลด 1">−1</button><input id="f-${esc(f.id)}" data-el="${esc(f.id)}" inputmode="numeric" value="${esc(v)}"><button data-step="1" data-el="${esc(f.id)}" aria-label="เพิ่ม 1">+1</button></div></div>`;
         const area = f.type === 'ticker' || /\n/.test(v);
-        return `<div class="fld${d}"><label for="f-${esc(f.id)}">${esc(f.label)}</label>${area ? `<textarea id="f-${esc(f.id)}" data-el="${esc(f.id)}" rows="3">${esc(v)}</textarea>` : `<input id="f-${esc(f.id)}" data-el="${esc(f.id)}" value="${esc(v)}" maxlength="4000">`}</div>`;
+        return `<div class="fld${d}"><label for="f-${esc(f.id)}">${esc(f.label)}${col}</label>${area ? `<textarea id="f-${esc(f.id)}" data-el="${esc(f.id)}" rows="3">${esc(v)}</textarea>` : `<input id="f-${esc(f.id)}" data-el="${esc(f.id)}" value="${esc(v)}" maxlength="4000">`}</div>`;
       }).join('') : '<p class="tm-note">Scene นี้ยังไม่มีช่องแก้สด — เลือกข้อความใน CG Studio แล้วติ๊ก “ให้แก้ได้ตอนออกอากาศ”</p>';
       if (focusId) box.querySelector(`[data-el="${CSS.escape(focusId)}"]:not(button)`)?.focus();
       $('#timers').innerHTML = timers.map(t => t.content.start === 'manual'
@@ -116,7 +117,29 @@
             <div class="tm-btns"><button class="go" data-ta="toggle"></button><button data-ta="reset">⟲ ตั้งใหม่</button><button data-ta="sub">−10 วิ</button><button data-ta="add">+10 วิ</button></div></div>`
         : `<div class="tm"><div class="tm-head"><b>${esc(t.name)}</b><span class="tv mono"></span></div><p class="tm-note">นับเองเมื่อขึ้นจอ — ตั้ง “เริ่มนับ: เมื่อกดเริ่มเอง” ใน CG Studio เพื่อสั่งจากที่นี่</p></div>`).join('');
     }
+    renderData(src, sc);
     tickTimers();
+  }
+  // แถบข้อมูลจากชีต / ฟีด (ระลอก 3)
+  const ago = at => { if (!at) return 'ยังไม่ได้ดึง'; const s = Math.max(0, Math.round((Date.now() - at) / 1000)); return s < 5 ? 'อัปเดตเมื่อกี้' : s < 60 ? `อัปเดต ${s} วิที่แล้ว` : `อัปเดต ${Math.round(s / 60)} นาทีที่แล้ว`; };
+  function renderData(src, sc) {
+    const box = $('#data'), d = src.data, feeds = src.feeds || {};
+    const tickers = sc.elements.filter(el => el.type === 'ticker' && el.content.feed && feeds[el.id]);
+    const bound = api.fieldsOf(sc).some(f => f.column);
+    const parts = [];
+    if (d && (bound || !tickers.length)) {
+      const label = d.rows ? `แถว ${d.row + 1} / ${d.rows}` : d.loading ? 'กำลังดึงข้อมูล…' : 'ยังไม่มีข้อมูล';
+      parts.push(`<div class="data-row"><b>ข้อมูลจากชีต</b><span class="mono">${esc(label)}</span><span class="sp"></span><button data-dr="-1" aria-label="แถวก่อนหน้า" ${d.rows > 1 ? '' : 'disabled'}>◀</button><button data-dr="1" aria-label="แถวถัดไป" ${d.rows > 1 ? '' : 'disabled'}>▶</button><button data-dref aria-label="ดึงข้อมูลใหม่" title="ดึงข้อมูลใหม่">⟳</button></div>`);
+      if (d.cells && d.cells.length) parts.push(`<div class="data-cells">${esc(d.cells.filter(Boolean).slice(0, 6).join(' · '))}</div>`);
+      parts.push(`<div class="data-st${d.error ? ' err' : ''}">${esc(d.error || (bound ? ago(d.at) : 'ยังไม่มีช่องที่ผูกกับคอลัมน์ — ตั้งใน CG Studio'))}</div>`);
+    }
+    for (const el of tickers) {
+      const f = feeds[el.id];
+      parts.push(`<div class="data-row"><b>${esc(el.name)}</b><span class="data-st">ฟีด · ${f.count ? `${f.count} หัวข้อ` : '—'}</span><span class="sp"></span><button data-dref aria-label="ดึงข้อมูลใหม่" title="ดึงข้อมูลใหม่">⟳</button></div><div class="data-st${f.error ? ' err' : ''}">${esc(f.error || `${ago(f.at)} · ดึงใหม่ทุก ${f.every} นาที`)}</div>`);
+    }
+    const html = parts.join('');
+    box.hidden = !html;
+    if (box.innerHTML !== html) box.innerHTML = html;
   }
   function tickTimers() {
     const src = sel && srcOf(sel.inputId), sc = sel && sceneOf(sel.inputId, sel.sceneId);
@@ -200,6 +223,7 @@
   function showBanner(text) { const b = $('#banner'); b.textContent = text; b.hidden = false; }
   const started = Date.now();
   setInterval(checkConn, 2000);
+  setInterval(() => { const src = sel && srcOf(sel.inputId), sc = sel && sceneOf(sel.inputId, sel.sceneId); if (sc) renderData(src, sc); }, 1000);
   send('hello');
   setTimeout(checkConn, 2600);
 
@@ -251,6 +275,12 @@
   });
   $('#revert').addEventListener('click', () => { if (!sel) return; for (const k of [...drafts.keys()]) if (k.startsWith(sel.inputId + '|')) drafts.delete(k); renderEditor(true); });
   $('#studio').addEventListener('click', () => { if (sel) send('studio', { inputId: sel.inputId }); });
+  $('#data').addEventListener('click', e => {
+    if (!sel) return;
+    const r = e.target.closest('[data-dr]');
+    if (r) { send('dataRow', { inputId: sel.inputId, delta: Number(r.dataset.dr) }); return; }
+    if (e.target.closest('[data-dref]')) send('dataRefresh', { inputId: sel.inputId });
+  });
   $('#next').addEventListener('click', () => send('next'));
   $('#prev').addEventListener('click', () => send('prev'));
   $('#clearAll').addEventListener('click', () => send('clearAll'));

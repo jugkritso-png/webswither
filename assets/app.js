@@ -2216,6 +2216,100 @@
     renderInputs(); show.autosave(); cgCtl.push();
     return true;
   }
+  // ผูกข้อมูลภายนอกเข้ากราฟิก CG (ระลอก 3): Google Sheets / CSV → ช่องแก้สด · ฟีด RSS / JSON → ตัววิ่ง
+  // ดึงในหน้าต่างหลักเท่านั้น แล้วเขียนค่าลงเอกสาร (หน้าต่างอื่นได้ค่าผ่านทางเดิม) · แอปเดสก์ท็อปดึงฝั่ง Rust จึงไม่ติด CORS
+  const cgData = {
+    live: new WeakMap(),
+    of(inp) { let st = this.live.get(inp); if (!st) { st = { sheet: null, feeds: {}, applied: {} }; this.live.set(inp, st); } return st; },
+    async fetchText(url) {
+      const d = desktop;
+      if (d && !d.mobile && d.fetchText) {
+        try { return await d.fetchText(url); } catch (e) { throw new Error(/^HTTP \d+$/.test(String(e)) ? String(e) : 'ดึงข้อมูลไม่ได้ (ตรวจลิงก์และอินเทอร์เน็ต)'); }
+      }
+      let res;
+      try { res = await fetch(url, { cache: 'no-store' }); } catch (e) { throw new Error('ดึงไม่ได้ — เว็บนี้อาจไม่อนุญาตให้ดึงข้ามโดเมน (CORS) หรือเน็ตหลุด · แอปเดสก์ท็อปดึงได้ทุกเว็บ'); }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.text();
+    },
+    async sheet(inp, force) {
+      const design = window.WebMixCG.sanitize(inp.cg.design), cfg = design.data, st = this.of(inp);
+      if (!cfg) { st.sheet = null; return; }
+      const sh = st.sheet && st.sheet.url === cfg.url ? st.sheet : (st.sheet = { url: cfg.url, rows: [], headers: [], at: 0, error: '', loading: false });
+      if (sh.loading || (!force && sh.at && (!cfg.refresh || Date.now() - sh.at < cfg.refresh * 1000))) return;
+      sh.loading = true; sh.at = Date.now();
+      try {
+        const text = await this.fetchText(sheetCsvUrl(cfg.url));
+        if (/^\s*<(!doctype|html)/i.test(text)) throw new Error('ได้หน้าเว็บแทน CSV — ตรวจว่าแชร์ชีตแบบทุกคนดูได้');
+        let rows = parseCsv(text).slice(0, 1001);
+        sh.headers = cfg.header && rows.length ? rows[0] : [];
+        if (cfg.header) rows = rows.slice(1);
+        sh.rows = rows.slice(0, 1000); sh.error = '';
+        this.apply(inp);
+      } catch (e) { sh.error = e.message || String(e); }
+      finally { sh.loading = false; cgCtl.push(); }
+    },
+    async feed(inp, f, force) {
+      const st = this.of(inp), key = `${f.url}|${f.max}`;
+      const fd = st.feeds[f.elementId] && st.feeds[f.elementId].key === key ? st.feeds[f.elementId] : (st.feeds[f.elementId] = { key, at: 0, error: '', count: 0, loading: false });
+      if (fd.loading || (!force && fd.at && Date.now() - fd.at < f.every * 60000)) return;
+      fd.loading = true; fd.at = Date.now();
+      try {
+        let items;
+        try { items = window.WebMixCG.parseFeed(await this.fetchText(f.url), f.max); } catch (e) { throw e.message === 'json' || e.message === 'format' ? new Error('ไม่ใช่ฟีด RSS / Atom / JSON') : e; }
+        if (!items.length) throw new Error('ฟีดไม่มีหัวข้อ');
+        fd.count = items.length; fd.error = '';
+        this.write(inp, { [f.elementId]: items.join('   •   ') });
+      } catch (e) { fd.error = e.message || String(e); }
+      finally { fd.loading = false; cgCtl.push(); }
+    },
+    // ค่าจากแถวที่เลือก → ช่องที่ผูกไว้ · เขียนเฉพาะช่องที่ค่าในชีตเปลี่ยน (ค่าที่ผู้คุมพิมพ์เองอยู่จนกว่าชีตจะเปลี่ยน)
+    apply(inp, all) {
+      const st = this.of(inp), sh = st.sheet;
+      if (!sh || !sh.rows.length) return;
+      const row = Math.min(inp.cg.dataRow || 0, sh.rows.length - 1), cells = sh.rows[row], updates = {};
+      for (const b of window.WebMixCG.bindingsOf(inp.cg.design)) {
+        const idx = window.WebMixCG.columnIndex(sh.headers, b.column);
+        if (idx < 0) continue;
+        const v = String(cells[idx] ?? '');
+        if (all || st.applied[b.elementId] !== v) { updates[b.elementId] = v; st.applied[b.elementId] = v; }
+      }
+      if (Object.keys(updates).length) this.write(inp, updates);
+    },
+    write(inp, updates) {
+      const next = window.WebMixCG.setValues(inp.cg.design, updates);
+      if (!next) return;
+      inp.cg.design = next;
+      inp.cgPush?.();
+      renderInputs(); show.autosave(); cgCtl.push();
+    },
+    row(inp, delta, abs) {
+      const sh = this.of(inp).sheet;
+      if (!sh || !sh.rows.length) return;
+      const n = sh.rows.length, cur = Math.min(inp.cg.dataRow || 0, n - 1);
+      inp.cg.dataRow = Number.isFinite(abs) ? Math.max(0, Math.min(n - 1, abs)) : (cur + delta + n) % n;
+      this.apply(inp, true); show.autosave(); cgCtl.push();
+    },
+    refresh(inp) { this.sheet(inp, true); for (const f of window.WebMixCG.feedsOf(inp.cg.design)) this.feed(inp, f, true); },
+    tick() {
+      for (const inp of inputs) {
+        if (inp.type !== 'cg' || inp.removed) continue;
+        this.sheet(inp); this.apply(inp);
+        for (const f of window.WebMixCG.feedsOf(inp.cg.design)) this.feed(inp, f);
+      }
+    },
+    // สถานะสำหรับแผงควบคุม
+    state(inp) {
+      const st = this.live.get(inp), cfg = window.WebMixCG.sanitize(inp.cg.design).data, out = {};
+      if (cfg) {
+        const sh = st && st.sheet && st.sheet.url === cfg.url ? st.sheet : null, rows = sh ? sh.rows.length : 0, row = rows ? Math.min(inp.cg.dataRow || 0, rows - 1) : 0;
+        out.data = { rows, row, at: sh ? sh.at : 0, error: sh ? sh.error : '', loading: !!(sh && sh.loading), refresh: cfg.refresh, headers: sh ? sh.headers.slice(0, 26) : [], cells: rows ? sh.rows[row].slice(0, 26) : [] };
+      }
+      const feeds = window.WebMixCG.feedsOf(inp.cg.design);
+      if (feeds.length) out.feeds = Object.fromEntries(feeds.map(f => { const fd = st && st.feeds[f.elementId]; return [f.elementId, { at: fd ? fd.at : 0, error: fd ? fd.error : '', count: fd ? fd.count : 0, every: f.every }]; }));
+      return out;
+    }
+  };
+  setInterval(() => cgData.tick(), 1000);
   // แผงควบคุม CG (หน้าต่างแยก cg-control.html) ↔ WebMix ผ่าน BroadcastChannel
   var cgCtl = { // var: renderInputs / updateOverlayUI อาจถูกเรียกก่อนบรรทัดนี้ตอนเริ่มโปรแกรม
     bus: null, token: '', cursor: null, sent: new Map(), last: '', timer: 0,
@@ -2241,7 +2335,7 @@
         const live = cgLiveSlot(i);
         return { id: i.id, name: i.name, rev: cgRev(i.cg.design), onAirSceneId: live >= 0 ? i.cg.onAirSceneId : '', slot: live, outro: !!i.cg.outStart,
           staged: ovl.some(c => c.staged && c.inputId === i.id) ? i.cg.previewSceneId || '' : '', timers: i.cg.timers || {},
-          airAt: live >= 0 && i.cg.onAirAt ? Math.round(Date.now() - (performance.now() - i.cg.onAirAt)) : 0, outAt: i.cg.outStart ? Math.round(Date.now() - (performance.now() - i.cg.outStart)) : 0 };
+          airAt: live >= 0 && i.cg.onAirAt ? Math.round(Date.now() - (performance.now() - i.cg.onAirAt)) : 0, outAt: i.cg.outStart ? Math.round(Date.now() - (performance.now() - i.cg.outStart)) : 0, ...cgData.state(i) };
       });
       return { sources, cursor: this.cursor, now: Date.now(), macroKeys: macros.map(m => m.key).filter(Boolean) };
     },
@@ -2275,6 +2369,8 @@
         case 'prev': cgStep(-1); break;
         case 'timer': if (cg && ['start', 'stop', 'toggle', 'reset', 'add'].includes(m.action)) cgTimerAction(cg, m.elementId, m.action, m.ms); break;
         case 'studio': if (cg) openCGStudio(cg); break;
+        case 'dataRow': if (cg) cgData.row(cg, m.delta === -1 ? -1 : 1, Number.isFinite(m.row) ? Math.round(m.row) : undefined); break;
+        case 'dataRefresh': if (cg) cgData.refresh(cg); break;
         case 'select': if (cg && cg.cg.design.scenes.some(sc => sc.id === m.sceneId)) this.cursor = { inputId: cg.id, sceneId: m.sceneId }; break;
       }
       this.push();
@@ -11680,7 +11776,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
           if (i.type === 'wireless') o.peerId = i.peerId;
           if (i.type === 'srt') o.srt = { ...i.srt, passphrase: secrets ? i.srt.passphrase : '', pass: secrets ? i.srt.pass || '' : '' };
           if (i.type === 'title') o.title = { ...i.title };
-          if (i.type === 'cg') o.cg = { channel: i.cg.channel, design: window.WebMixCG.sanitize(i.cg.design), onAirSceneId: i.cg.onAirSceneId || i.cg.design.activeSceneId };
+          if (i.type === 'cg') o.cg = { channel: i.cg.channel, design: window.WebMixCG.sanitize(i.cg.design), onAirSceneId: i.cg.onAirSceneId || i.cg.design.activeSceneId, ...(i.cg.dataRow ? { dataRow: i.cg.dataRow } : {}) };
           // เวลาที่เดินอยู่บันทึกเป็นเวลาที่ผ่านไปแล้ว (เปิดหน้าใหม่แล้วหยุดรอให้กดเริ่ม)
           const freeze = t => ({ ...t, base: (t.base || 0) + (t.running && t.since ? Date.now() - t.since : 0), running: false, since: 0 });
           if (i.type === 'timer') o.timer = freeze(i.timer);
@@ -11858,7 +11954,8 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
           const channel = typeof raw.cg?.channel === 'string' && /^[a-z\d]{8,64}$/i.test(raw.cg.channel) ? raw.cg.channel : `${uid()}${uid()}`;
           const design = window.WebMixCG.sanitize(raw.cg?.design);
           const onAirSceneId = design.scenes.some(scene => scene.id === raw.cg?.onAirSceneId) ? raw.cg.onAirSceneId : design.activeSceneId;
-          const inp = addInput({ type: 'cg', ...base, status: 'live', cg: { channel, design, onAirSceneId } });
+          const dataRow = Math.max(0, Math.min(9999, parseInt(raw.cg?.dataRow, 10) || 0));
+          const inp = addInput({ type: 'cg', ...base, status: 'live', cg: { channel, design, onAirSceneId, ...(dataRow ? { dataRow } : {}) } });
           attachCGBridge(inp);
           break;
         }

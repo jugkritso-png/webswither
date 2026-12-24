@@ -9,7 +9,7 @@
   const MAX_IMAGE_DATA = 3_000_000;
   const ALLOWED_FONTS = ['Inter', 'IBM Plex Sans Thai', 'system-ui', 'Arial', 'sans-serif'];
   const MOTIONS = ['cut', 'fade', 'zoom', 'slide-left', 'slide-right', 'slide-up', 'slide-down', 'wipe'];
-  const LEGACY_TEMPLATES = ['lower-third', 'top-banner', 'live-bug', 'ticker', 'score-card', 'full-screen', 'clock-bug', 'countdown'];
+  const LEGACY_TEMPLATES = ['lower-third', 'top-banner', 'live-bug', 'ticker', 'score-card', 'full-screen', 'clock-bug', 'countdown', 'scoreboard'];
   // ชนิดชิ้นงาน: ข้อความ · ตัววิ่ง · รูปทรง · ภาพ · นาฬิกา · ตัวจับเวลา · ป้าย (LIVE / REC) · แถบความคืบหน้า
   const TYPES = ['text', 'ticker', 'shape', 'image', 'clock', 'timer', 'badge', 'progress'];
   const TEXTUAL = ['text', 'ticker', 'clock', 'timer', 'badge', 'progress'];
@@ -17,6 +17,8 @@
   const TIMER_FORMATS = ['auto', 'mm:ss', 'hh:mm:ss', 'ss'];
   // ชิ้นที่เปิดเป็นช่องแก้สดได้ · ปุ่มลัดต่อ Scene
   const FIELD_TYPES = ['text', 'ticker', 'badge'];
+  const DATA_REFRESH = [0, 10, 30, 60, 300];
+  const webUrl = v => { const u = String(v || '').trim(); return u.length <= 2048 && /^https?:\/\/[^\s/$.?#][^\s]*$/i.test(u) ? u : ''; };
   const HOTKEYS = Array.from({ length: 12 }, (_, i) => `F${i + 1}`);
   // คีย์เฟรม: คุณสมบัติที่ทำแอนิเมชันได้ · ชนิดการเร่ง/ผ่อน (ใช้กับช่วงจากคีย์นี้ไปคีย์ถัดไป)
   const ANIM_PROPS = ['x', 'y', 'width', 'height', 'rotation', 'opacity', 'scale', 'progress'];
@@ -75,6 +77,20 @@
       bar('พื้นคะแนน', 326, 62, 160, 56, 6), txt('คะแนน', `${cleanText(v.scoreA, 4, '2')} – ${cleanText(v.scoreB, 4, '1')}`, 326, 62, 160, 56, 38, { weight: 800, align: 'center' }),
       txt('ทีม B', cleanText(v.teamB, 24, 'ทีม B'), 496, 54, 230, 72, 30, { weight: 800, upper: true, spacing: 1, align: 'center' }),
       panel('พื้นเวลา', 96, 126, 220, 44, 8, 0), txt('สถานะ', label, 96, 126, 220, 44, 22, { weight: 700, align: 'center', upper: true, spacing: 2, color: withAlpha(text, 0.9) })];
+    // กระดานคะแนนสำเร็จรูป (ระลอก 3): ทุกช่องเป็นช่องแก้สด + นาฬิกาการแข่งแบบกดเริ่มเอง — คุมจากแผงควบคุม CG หรือผูกกับ Google Sheets
+    if (template === 'scoreboard') {
+      const live = (el, key, label, kind = 'text') => Object.assign(el, { field: { key, label: tr(label), kind } });
+      const num = { weight: 800, align: 'center' };
+      return [
+        panel('กรอบคะแนน', 96, 54, 680, 76, 8, 0),
+        live(txt('ทีม A', cleanText(v.teamA, 24, tr('ทีม A')), 106, 54, 220, 76, 30, { weight: 800, upper: true, spacing: 1, align: 'center' }), 'team_a', 'ทีม A'),
+        bar('พื้นคะแนน A', 334, 62, 90, 60, 6), live(txt('คะแนน A', '0', 334, 62, 90, 60, 40, num), 'score_a', 'คะแนน A', 'number'),
+        bar('พื้นคะแนน B', 432, 62, 90, 60, 6), live(txt('คะแนน B', '0', 432, 62, 90, 60, 40, num), 'score_b', 'คะแนน B', 'number'),
+        live(txt('ทีม B', cleanText(v.teamB, 24, tr('ทีม B')), 530, 54, 236, 76, 30, { weight: 800, upper: true, spacing: 1, align: 'center' }), 'team_b', 'ทีม B'),
+        panel('พื้นช่วงเวลา', 96, 134, 150, 46, 8, 0), live(txt('ช่วงเวลา', 'Q1', 96, 134, 150, 46, 24, { weight: 800, align: 'center', upper: true, spacing: 2 }), 'period', 'ช่วงเวลา'),
+        panel('พื้นนาฬิกา', 252, 134, 172, 46, 8, 0),
+        makeElement('timer', 'นาฬิกาการแข่ง', 252, 134, 172, 46, { color: text, fontFamily: 'IBM Plex Sans Thai', fontSize: 28, fontWeight: 700, align: 'center', vAlign: 'middle', fit: 'shrink', letterSpacing: 1 }, { mode: 'up', seconds: 0, format: 'auto', endText: '', start: 'manual' })];
+    }
     if (template === 'full-screen') return [
       panel('พื้นประกาศ', 240, 300, 1440, 480, 14, 90), bar('เส้นเน้นบน', 240, 300, 1440, 10, 0),
       txt('หัวข้อ', headline, 300, 380, 1320, 150, 76, { weight: 800, align: 'center' }),
@@ -145,6 +161,9 @@
     if (FIELD_TYPES.includes(type) && raw?.field && typeof raw.field === 'object') {
       const key = String(raw.field.key || '').toLowerCase().replace(/[^a-z\d_-]+/g, '').slice(0, 32);
       result.field = { key: key || `f${index + 1}`, label: cleanText(raw.field.label, 40, result.name), kind: raw.field.kind === 'number' ? 'number' : 'text' };
+      // ผูกกับคอลัมน์ในชีต (ระลอก 3): ชื่อหัวคอลัมน์ หรืออักษรคอลัมน์ A–Z
+      const column = cleanText(raw.field.column, 40, '');
+      if (column) result.field.column = column;
     }
     if (TEXTUAL.includes(type)) {
       const font = ALLOWED_FONTS.includes(st.fontFamily) || families?.has(st.fontFamily) ? st.fontFamily : 'IBM Plex Sans Thai';
@@ -158,6 +177,11 @@
       };
       result.content = { mode: 'static', value: cleanText(content.value ?? raw?.text, 4000, type === 'badge' ? 'LIVE' : 'ข้อความ') };
       if (type === 'ticker') result.style.direction = st.direction === 'up' ? 'up' : 'left';
+      // ตัววิ่งจากฟีด RSS / JSON (ระลอก 3): WebMix ดึงใหม่ทุก n นาที แล้วเขียนหัวข้อลง content.value
+      if (type === 'ticker' && content.feed && typeof content.feed === 'object') {
+        const url = webUrl(content.feed.url);
+        if (url) result.content.feed = { url, every: Math.round(clamp(content.feed.every, 1, 30, 5)), max: Math.round(clamp(content.feed.max, 1, 30, 10)) };
+      }
       if (type === 'clock') {
         const tz = content.tz === 'local' || content.tz == null ? 'local' : Math.round(clamp(content.tz, -720, 840, 0) / 15) * 15;
         result.content = { format: CLOCK_FORMATS.includes(content.format) ? content.format : 'HH:mm', tz };
@@ -253,6 +277,9 @@
       playback: { in: MOTIONS.includes(playback.in) ? playback.in : 'fade', out: MOTIONS.includes(playback.out) ? playback.out : 'fade', durationMs: clamp(playback.durationMs, 150, 3000, 500) }
     };
     if (fonts.length) result.fonts = fonts;
+    // แหล่งข้อมูลของเอกสาร (ระลอก 3): Google Sheets / CSV · refresh = วินาที (0 = ดึงเมื่อกดเท่านั้น)
+    const data = migrated.data && typeof migrated.data === 'object' ? migrated.data : null, dataUrl = data && webUrl(data.url);
+    if (dataUrl) result.data = { url: dataUrl, header: data.header !== false, refresh: DATA_REFRESH.includes(+data.refresh) ? +data.refresh : 30 };
     const guides = sanitizeGuides(migrated.guides);
     if (guides.x.length || guides.y.length) result.guides = guides;
     sanitizedCache.set(source, result);
@@ -339,7 +366,7 @@
   }
   // รายการช่องแก้สดของ Scene (สำหรับแผงควบคุม)
   function fieldsOf(scene) {
-    return (scene?.elements || []).filter(el => el.field).map(el => ({ id: el.id, key: el.field.key, label: el.field.label, kind: el.field.kind, type: el.type, value: el.content.value }));
+    return (scene?.elements || []).filter(el => el.field).map(el => ({ id: el.id, key: el.field.key, label: el.field.label, kind: el.field.kind, type: el.type, value: el.content.value, column: el.field.column || '' }));
   }
   // เขียนค่าลงช่องแก้สด → เอกสารใหม่ (ของเดิมไม่ถูกแก้)
   function setField(raw, sceneId, elementId, value) {
@@ -350,6 +377,57 @@
     t.content.value = cleanText(value, 4000, '');
     if (!t.content.value && el.field.kind === 'number') t.content.value = '0';
     return sanitize(next);
+  }
+  /* ---------------------------------------------- ผูกข้อมูลภายนอก (ระลอก 3) */
+  // ช่องที่ผูกคอลัมน์ไว้ (ทุก Scene) · ตัววิ่งที่ดึงจากฟีด
+  function bindingsOf(raw) {
+    const doc = sanitize(raw);
+    return doc.scenes.flatMap(sc => sc.elements.filter(el => el.field && el.field.column).map(el => ({ sceneId: sc.id, elementId: el.id, column: el.field.column, label: el.field.label })));
+  }
+  function feedsOf(raw) {
+    const doc = sanitize(raw);
+    return doc.scenes.flatMap(sc => sc.elements.filter(el => el.type === 'ticker' && el.content.feed).map(el => ({ sceneId: sc.id, elementId: el.id, name: el.name, ...el.content.feed })));
+  }
+  // คอลัมน์: ชื่อหัวตาราง (ไม่สนตัวพิมพ์) ก่อน แล้วค่อยอักษร A, B, … AA หรือเลข 1, 2, …
+  function columnIndex(headers, column) {
+    const c = String(column || '').trim();
+    if (!c) return -1;
+    const lower = c.toLowerCase(), byName = (headers || []).findIndex(h => String(h).trim().toLowerCase() === lower);
+    if (byName >= 0) return byName;
+    if (/^[a-z]{1,2}$/i.test(c)) return c.toUpperCase().split('').reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+    if (/^\d{1,3}$/.test(c) && +c >= 1) return +c - 1;
+    return -1;
+  }
+  // หัวข้อจากฟีด: JSON (อาร์เรย์ข้อความ / วัตถุที่มี title · headline · text · name / { items | articles | data | entries: [...] }) หรือ RSS / Atom
+  function parseFeed(text, max = 30) {
+    const src = String(text || '').replace(/^\uFEFF/, '').trim(), out = [];
+    const pick = o => typeof o === 'string' || typeof o === 'number' ? String(o) : o && typeof o === 'object' ? String(o.title?.rendered ?? o.title ?? o.headline ?? o.text ?? o.name ?? o.summary ?? '') : '';
+    const decode = t => t.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, '').replace(/&(#x?[\da-f]+|amp|lt|gt|quot|apos|nbsp);/gi, (m, e) => {
+      const k = e.toLowerCase(); if (k[0] === '#') { const n = k[1] === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10); return n > 0 && n < 0x110000 ? String.fromCodePoint(n) : ''; }
+      return { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }[k];
+    });
+    if (/^[[{]/.test(src)) {
+      let data = null; try { data = JSON.parse(src); } catch (e) { throw new Error('json'); }
+      const list = Array.isArray(data) ? data : ['items', 'articles', 'data', 'entries', 'results', 'news'].map(k => data && data[k]).find(Array.isArray) || [];
+      for (const item of list) out.push(pick(item));
+    } else if (/<(rss|feed|rdf:RDF|channel)[\s>]/i.test(src)) {
+      const blocks = src.match(/<(item|entry)[\s>][\s\S]*?<\/\1>/gi) || [];
+      for (const b of blocks) { const m = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(b); if (m) out.push(decode(m[1])); }
+    } else throw new Error('format');
+    const seen = new Set();
+    return out.map(t => t.replace(/\s+/g, ' ').trim().slice(0, 300)).filter(t => t && !seen.has(t) && seen.add(t)).slice(0, max);
+  }
+  // เขียนค่าหลายช่องพร้อมกัน ({ elementId: ข้อความ }) → เอกสารใหม่ หรือ null ถ้าไม่มีอะไรเปลี่ยน
+  function setValues(raw, updates) {
+    const doc = sanitize(raw); let changed = false;
+    const next = JSON.parse(JSON.stringify(doc));
+    for (const sc of next.scenes) for (const el of sc.elements) {
+      if (!Object.prototype.hasOwnProperty.call(updates, el.id) || !(FIELD_TYPES.includes(el.type))) continue;
+      let v = cleanText(updates[el.id], 4000, '');
+      if (!v && el.field && el.field.kind === 'number') v = '0';
+      if (el.content.value !== v) { el.content.value = v; changed = true; }
+    }
+    return changed ? sanitize(next) : null;
   }
   function draw(ctx, raw, w, h, options = {}) {
     const doc = sanitize(raw), scene = doc.scenes.find(item => item.id === (options.sceneId || doc.activeSceneId)) || doc.scenes[0];
@@ -471,5 +549,5 @@
   }
   // ชิ้นที่ต้องวาดใหม่ทุกเฟรมแม้ไม่มีคีย์เฟรม (ตัววิ่ง นาฬิกา ตัวจับเวลา ป้ายกะพริบ)
   const isLive = el => el.visible && (el.type === 'ticker' || el.type === 'clock' || el.type === 'timer' || (el.type === 'badge' && el.style?.dot && el.style?.blink !== false));
-  root.WebMixCG = { ensureFonts, fontReady, maxFonts: MAX_FONTS, maxFontData: MAX_FONT_DATA, allowedFonts: ALLOWED_FONTS, fieldTypes: FIELD_TYPES, hotkeys: HOTKEYS, fieldsOf, setField, types: TYPES, clockFormats: CLOCK_FORMATS, clockText, timerState, isLive, animProps: ANIM_PROPS, eases: EASES, valueAt, resolve, sceneTimeline, localTime, animating, schemaVersion: SCHEMA_VERSION, templates: LEGACY_TEMPLATES, defaults, sanitize, draw, createTemplate, addScene, migrateLegacy, get assetRevision() { return assetRevision; } };
+  root.WebMixCG = { bindingsOf, feedsOf, columnIndex, parseFeed, setValues, dataRefresh: DATA_REFRESH, ensureFonts, fontReady, maxFonts: MAX_FONTS, maxFontData: MAX_FONT_DATA, allowedFonts: ALLOWED_FONTS, fieldTypes: FIELD_TYPES, hotkeys: HOTKEYS, fieldsOf, setField, types: TYPES, clockFormats: CLOCK_FORMATS, clockText, timerState, isLive, animProps: ANIM_PROPS, eases: EASES, valueAt, resolve, sceneTimeline, localTime, animating, schemaVersion: SCHEMA_VERSION, templates: LEGACY_TEMPLATES, defaults, sanitize, draw, createTemplate, addScene, migrateLegacy, get assetRevision() { return assetRevision; } };
 })(window);

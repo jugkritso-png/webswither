@@ -28,6 +28,8 @@
     mobile: /Android/i.test(navigator.userAgent),
 
     pickFolder: () => invoke('pick_folder'),
+    // ดึงข้อความจากเว็บฝั่ง Rust (ฟีด RSS / JSON / CSV ของกราฟิก CG — ไม่ติด CORS) · Android ใช้ fetch ของหน้าเว็บ
+    fetchText: url => invoke('net_fetch_text', { url: String(url) }),
     // พื้นที่ว่างของดิสก์ที่บันทึก → { free, total, dir } (ไบต์) หรือ null
     // การใช้เครื่อง → { cpu, app, ffmpeg, ffmpegCount, appMem, memUsed, memTotal, cores } (CPU เป็น % ของทั้งเครื่อง) หรือ null
     sysUsage: () => invoke('sys_usage').catch(() => null),

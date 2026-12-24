@@ -242,3 +242,5 @@ body { font-size: 13px; background: var(--bg); padding: 8px; display: flex; flex
 .canvas-stage { overflow: visible; min-height: 0; min-width: 0; }
 .canvas-stage > canvas { border-radius: inherit; }
 @media (max-width: 860px) { .ruler { display: none; } }
+.template-swatch.scorelive:after { left: 8px; top: 6px; width: 40px; height: 9px; background: #0f172a; border-radius: 2px; box-shadow: 14px 0 0 -1px #e11d2e, 0 11px 0 -2px #0f172a; }
+#text-content:disabled { opacity: .5; }
