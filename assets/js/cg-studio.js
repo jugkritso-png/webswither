@@ -461,7 +461,11 @@
     $('#kf-inner').style.setProperty('--p', String(Math.min(1, playhead / duration())));
     $('#kf-time').textContent = fmtTime(playhead);
     const sel = selectedElement();
-    if (sel) $$('#kf-rows [data-val]').forEach(node => { node.textContent = fmtVal(node.dataset.val, api.valueAt(sel, node.dataset.val, playhead)); });
+    if (sel) {
+      $$('#kf-rows [data-val]').forEach(node => { node.textContent = fmtVal(node.dataset.val, api.valueAt(sel, node.dataset.val, playhead)); });
+      // ช่องตัวเลขใน Properties ตามหัวอ่าน (ข้ามช่องที่กำลังพิมพ์)
+      if (playing) { const rt = tf(sel); for (const [id, prop] of [['#pos-x', 'x'], ['#pos-y', 'y'], ['#pos-w', 'width'], ['#pos-h', 'height'], ['#pos-rotation', 'rotation'], ['#pos-opacity', 'opacity'], ['#pos-scale', 'scale']]) if (document.activeElement !== $(id)) $(id).value = Math.round(rt[prop]); }
+    }
   }
   function playLoop(now) {
     if (!playing) return;
@@ -473,7 +477,7 @@
   function togglePlay() { playing ? stopPlay() : startPlay(); }
   function startPlay() {
     if (playhead >= duration() - 1) playhead = 0;
-    playing = true; playStart = performance.now() - playhead; $('#kf-play').textContent = '⏸'; $('#kf-play').classList.add('is-on'); requestAnimationFrame(playLoop);
+    playing = true; playStart = performance.now() - playhead; $('#kf-play').textContent = '❚❚'; $('#kf-play').classList.add('is-on'); requestAnimationFrame(playLoop);
   }
   function stopPlay() { if (!playing) return; playing = false; $('#kf-play').textContent = '▶'; $('#kf-play').classList.remove('is-on'); renderInspector(); }
   function renderTimeline() {
