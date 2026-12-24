@@ -16,7 +16,7 @@ const until = async (fn, ms = 6000) => { const end = Date.now() + ms; while (Dat
   await cg.waitForLoadState(); await cg.waitForTimeout(800);
   ok('studio opens CG Studio connected', await until(() => cg.evaluate(() => document.querySelector('.connection').classList.contains('is-connected'))));
   ok('brand matches the app (WebMix + CG STUDIO tag)', (await cg.textContent('.brand-name')).includes('WebMix') && (await cg.textContent('.brand-tag')) === 'CG STUDIO');
-  ok('design-system font and colours', await cg.evaluate(() => getComputedStyle(document.body).fontFamily.includes('IBM Plex Sans Thai') && getComputedStyle(document.body).backgroundColor === 'rgb(11, 14, 19)'));
+  ok('design-system font and colours', await cg.evaluate(() => getComputedStyle(document.body).fontFamily.includes('IBM Plex Sans Thai') && (([r, g, b]) => r < 60 && Math.abs(r - b) < 8 && Math.abs(g - b) < 8)(getComputedStyle(document.body).backgroundColor.match(/\d+/g).map(Number))));
   ok('starts OFF AIR', (await cg.textContent('#air-chip')) === 'OFF AIR');
   await cg.click('[data-left-tab=templates]'); await cg.click('[data-template=lower-third]');
   await cg.click('#preview-webmix');

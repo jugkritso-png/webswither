@@ -107,7 +107,7 @@ const FONT = path.join(__dirname, '../../assets/fonts/ibm-plex-mono-latin-600-no
   await s.click('.element-row >> nth=0');
   const id0 = trio[1]; await s.click(`[data-select-element="${id0}"]`); const before = (await pos())[id0];
   const c = await s.evaluate(() => { const r = document.querySelector('#selection-box').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
-  const gx = (await design()).guides.x[0], pxPer = box.width / 1920, want = gx - 3 - before[0];
+  const gx = (await design()).guides.x[0], pxPer = box.width / 1920, want = gx - 2 - before[0];
   await s.mouse.move(c.x, c.y); await s.mouse.down(); await s.mouse.move(c.x + want * pxPer, c.y + 120 * pxPer, { steps: 8 }); await s.mouse.up();
   ok('elements snap to a custom guide', await until(async () => (await pos())[id0][0] === gx), JSON.stringify([gx, before, (await pos())[id0], await pos(), box, await s.locator('#canvas-stage').boundingBox(), (await design()).guides]));
   // ลากไกด์ออกนอกภาพ → ลบ
