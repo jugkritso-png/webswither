@@ -16,7 +16,7 @@
       director: '*',
       switcher: ['pvw', 'take', 'cut', 'auto', 'ftb', 'trans'],
       sound: ['vol', 'mute', 'sfx', 'music'],
-      cg: ['ovl', 'gfx', 'title', 'ticker', 'cap', 'chathide', 'timer', 'score'],
+      cg: ['ovl', 'gfx', 'title', 'ticker', 'cap', 'chathide', 'timer', 'score', 'cg'],
       insert: ['media', 'pvw'],
       camera: [],
       monitor: []
@@ -194,6 +194,13 @@
           else if (i.type === 'playlist') Object.assign(o, { play: !!i.list.playing, pos: i.list.items.length ? `${i.list.index + 1}/${i.list.items.length}` : '', item: i.list.items[i.list.index]?.name || '' });
           else if (i.type === 'slides') o.pos = i.slides.count ? `${i.slides.page}/${i.slides.count}` : '';
           else if (i.type === 'captions') o.on = !!i.capRun?.on;
+          else if (i.type === 'cg') {
+            // CG: Scene ที่อยู่บนจอ · ตัวจับเวลาแบบกดเริ่มเองของ Scene นั้น (หรือ Scene แรก)
+            const live = studio.ovl.some(c => c.on && c.inputId === i.id), scenes = i.cg.design.scenes;
+            const sc = scenes.find(s => s.id === (live ? i.cg.onAirSceneId : studio.cgCtl.cursor?.inputId === i.id ? studio.cgCtl.cursor.sceneId : '')) || scenes[0];
+            o.sc = live ? sc?.name || '' : '';
+            o.tm = (sc?.elements || []).filter(e => e.type === 'timer' && e.content.start === 'manual').map(e => [e.id, e.name, !!i.cg.timers?.[e.id]?.running]);
+          }
           return o;
         };
         return {
@@ -278,6 +285,12 @@
             if (inp && inp.type === 'score' && (v === 'a' || v === 'b')) { const k = v === 'a' ? 'scoreA' : 'scoreB'; inp.score[k] = Math.max(0, (+inp.score[k] || 0) + (m.d > 0 ? 1 : -1)); }
             break;
           case 'chathide': chatHide(); break;
+          case 'cg': {
+            if (v === 'next' || v === 'prev') studio.cgStep(v === 'next' ? 1 : -1);
+            else if (v === 'clear' && inp && inp.type === 'cg') studio.cgClear(inp);
+            else if (v === 'timer' && inp && inp.type === 'cg' && typeof m.el === 'string') studio.cgTimerAction(inp, m.el, 'toggle');
+            break;
+          }
           case 'media': {
             if (!inp || !INSERT_TYPES.includes(inp.type)) break;
             const vid = inp.el && inp.el.tagName === 'VIDEO' && inp.type === 'media';

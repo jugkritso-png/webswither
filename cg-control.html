@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0B0E13">
+  <title>WebMix · แผงควบคุมกราฟิก</title>
+  <link rel="stylesheet" href="assets/fonts/fonts.css">
+  <link rel="stylesheet" href="assets/cg-control.css">
+  <script src="assets/js/i18n-en.js"></script>
+  <script src="assets/js/i18n.js"></script>
+  <script src="assets/js/cg.js" defer></script>
+  <script src="assets/js/cg-control.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="mark"></span><b>WebMix</b><span class="tag">แผงควบคุมกราฟิก</span></div>
+    <span id="conn" class="conn">กำลังเชื่อมต่อ…</span>
+    <span class="sp"></span>
+    <span id="clock" class="clock mono">--:--:--</span>
+    <span id="tally" class="tally">ไม่มีกราฟิกบนจอ</span>
+    <div class="run">
+      <button id="prev" class="btn" title="ขึ้นจอกราฟิกก่อนหน้า (← / Page Up)">◀ ก่อนหน้า</button>
+      <button id="next" class="btn primary" title="ขึ้นจอกราฟิกถัดไป — อันที่อยู่บนจอจะเล่นขาออกก่อน (→ / Page Down)">ถัดไป ▶</button>
+      <button id="clearAll" class="btn" title="เอากราฟิก CG ลงทั้งหมด">■ เอาลงทั้งหมด</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main class="main">
+    <section class="ed" aria-label="แก้กราฟิกที่เลือก">
+      <div id="edEmpty" class="empty">เลือกกราฟิกจากรายการด้านล่าง</div>
+      <div id="edBody" hidden>
+        <div class="ed-head">
+          <div><b id="edName"></b><small id="edSub"></small></div>
+          <span id="edAir" class="pill" hidden>● บนจอ</span>
+        </div>
+        <div class="pv"><canvas id="pv" width="640" height="360" aria-label="ตัวอย่างกราฟิกที่เลือก"></canvas></div>
+        <p class="pv-cap"><span id="pvCap">ตัวอย่าง (ผู้ชมยังไม่เห็น)</span></p>
+        <div id="fields" class="fields"></div>
+        <div id="timers" class="timers"></div>
+        <button id="primary" class="big">▶ ขึ้นจอ</button>
+        <div class="ed-foot">
+          <button id="revert" class="link" hidden>ยกเลิกที่แก้</button>
+          <span class="sp"></span>
+          <button id="studio" class="link">เปิดใน CG Studio</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="mon" aria-label="บนจอตอนนี้">
+      <div class="mon-head"><b>บนจอตอนนี้</b><small id="onList">ไม่มีกราฟิกบนจอ</small></div>
+      <div class="stage"><canvas id="mon" width="960" height="540"></canvas></div>
+    </section>
+  </main>
+
+  <section class="lib" aria-label="รายการกราฟิก">
+    <div class="lib-head"><b>รายการกราฟิก</b><small>คลิกเพื่อแก้ · ปุ่มใต้การ์ดขึ้นจอ / เอาลงทันที · ถัดไปเรียงตามลำดับนี้</small></div>
+    <div id="grid" class="grid"></div>
+  </section>
+
+  <footer class="keys">ปุ่มลัด: <kbd>F1</kbd>–<kbd>F12</kbd> ตามที่ตั้งใน CG Studio · <kbd>→</kbd> ถัดไป · <kbd>←</kbd> ก่อนหน้า · <kbd>Enter</kbd> ในช่อง = อัปเดตบนจอ</footer>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

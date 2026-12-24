@@ -24,7 +24,7 @@
     camera: ['tally'],
     monitor: ['mons', 'mv', 'audio']
   };
-  const GFX = ['title', 'ticker', 'score', 'timer', 'chat', 'captions', 'visualizer'];
+  const GFX = ['title', 'ticker', 'score', 'timer', 'chat', 'captions', 'visualizer', 'cg'];
   const INS = ['media', 'playlist', 'slides', 'replay'];
 
   function initRemote(target) {
@@ -399,7 +399,7 @@
       const box = $('.rmt-gfx', root);
       const list = st.inputs.filter(i => GFX.includes(i.t));
       const onAir = id => st.ovl.some(c => c.on && c.id === id) || st.pgm === id;
-      part('gfx', list.map(i => [i.id, i.name, i.t, i.hl, i.sub, i.items, i.ta, i.tb, i.sa, i.sb, i.run, i.on, onAir(i.id)]).concat([st.chat]), () => {
+      part('gfx', list.map(i => [i.id, i.name, i.t, i.hl, i.sub, i.items, i.ta, i.tb, i.sa, i.sb, i.run, i.on, onAir(i.id), i.sc, i.tm]).concat([st.chat]), () => {
         if (editing(box)) { delete sig2.gfx; return; }
         box.innerHTML = list.length ? list.map(i => {
           const on = onAir(i.id);
@@ -410,6 +410,8 @@
             <span>${esc(i.tb)}</span><button data-r="score" data-v="b" data-id="${esc(i.id)}" data-d="-1">−</button><b class="mono">${i.sb}</b><button data-r="score" data-v="b" data-id="${esc(i.id)}" data-d="1">+</button></div>`;
           else if (i.t === 'timer') body = `<button class="btn btn-sm" data-r="timer" data-v="toggle" data-id="${esc(i.id)}">${i.run ? '⏸ หยุดเวลา' : '▶ เริ่มเวลา'}</button><button class="btn btn-sm" data-r="timer" data-v="reset" data-id="${esc(i.id)}">รีเซ็ต</button>`;
           else if (i.t === 'chat') body = st.chat ? `<button class="btn btn-sm" data-r="chathide">ซ่อนคอมเมนต์ที่ขึ้นจอ</button>` : '';
+          else if (i.t === 'cg') body = `${i.sc ? `<p class="note">บนจอ: ${esc(i.sc)}</p>` : ''}<div class="rmt-ix-ctl"><button class="btn btn-sm" data-r="cg" data-v="prev">◀ ก่อนหน้า</button><button class="btn btn-sm" data-r="cg" data-v="next">ถัดไป ▶</button></div>`
+            + (i.tm || []).map(([el, name, run]) => `<button class="btn btn-sm ${run ? 'is-on' : ''}" data-r="cg" data-v="timer" data-id="${esc(i.id)}" data-el="${esc(el)}">${run ? '⏸' : '▶'} ${esc(name)}</button>`).join('');
           else if (i.t === 'captions') body = `<button class="btn btn-sm ${i.on ? 'is-on' : ''}" data-r="cap" data-v="${esc(i.id)}">${i.on ? 'คำบรรยาย: กำลังฟัง' : 'คำบรรยาย: หยุดอยู่'}</button>`;
           return `<div class="rmt-g ${on ? 'on' : ''}" data-id="${esc(i.id)}"><div class="rmt-g-head"><b>${esc(i.name)}</b><button class="rmt-g-air ${on ? 'is-on' : ''}" data-r="gfx" data-v="${esc(i.id)}">${on ? 'ON AIR — เอาลง' : 'ขึ้นจอ'}</button></div>${body}</div>`;
         }).join('') : '<p class="note">ยังไม่มีกราฟิก — เพิ่ม Title / ตัววิ่ง / สกอร์ ที่เครื่องหลัก</p>';
@@ -481,6 +483,7 @@
       } else if (r === 'score') cmd('score', { id: b.dataset.id, v, d: +b.dataset.d });
       else if (r === 'timer' || r === 'media') cmd(r, { id: b.dataset.id, v });
       else if (r === 'gfx') cmd('gfx', { id: v });
+      else if (r === 'cg') cmd('cg', { v, id: b.dataset.id || '', el: b.dataset.el || '' });
       else if (r === 'cap') cmd('cap', { id: v });
       else if (r === 'sfx') cmd('sfx', { v, i: +b.dataset.i });
       else if (r === 'music') cmd('music', { v, a: b.dataset.a });

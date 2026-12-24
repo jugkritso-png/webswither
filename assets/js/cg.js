@@ -15,6 +15,9 @@
   const TEXTUAL = ['text', 'ticker', 'clock', 'timer', 'badge', 'progress'];
   const CLOCK_FORMATS = ['HH:mm', 'HH:mm:ss', 'h:mm a', 'h:mm:ss a', 'date', 'day-date', 'date-time'];
   const TIMER_FORMATS = ['auto', 'mm:ss', 'hh:mm:ss', 'ss'];
+  // ชิ้นที่เปิดเป็นช่องแก้สดได้ · ปุ่มลัดต่อ Scene
+  const FIELD_TYPES = ['text', 'ticker', 'badge'];
+  const HOTKEYS = Array.from({ length: 12 }, (_, i) => `F${i + 1}`);
   // คีย์เฟรม: คุณสมบัติที่ทำแอนิเมชันได้ · ชนิดการเร่ง/ผ่อน (ใช้กับช่วงจากคีย์นี้ไปคีย์ถัดไป)
   const ANIM_PROPS = ['x', 'y', 'width', 'height', 'rotation', 'opacity', 'scale', 'progress'];
   const EASES = ['linear', 'ease', 'in', 'out', 'hold', 'back'];
@@ -118,6 +121,11 @@
     if (type === 'progress') result.transform.progress = clamp(tr.progress, 0, 100, 60);
     const anim = sanitizeAnim(raw?.anim);
     if (anim) { if (type !== 'progress') delete anim.progress; if (Object.keys(anim).length) result.anim = anim; }
+    // ช่องแก้สด (ระลอก 2): ผู้คุมรายการแก้ค่าได้จากแผงควบคุม โดยไม่ต้องเปิดตัวออกแบบ
+    if (FIELD_TYPES.includes(type) && raw?.field && typeof raw.field === 'object') {
+      const key = String(raw.field.key || '').toLowerCase().replace(/[^a-z\d_-]+/g, '').slice(0, 32);
+      result.field = { key: key || `f${index + 1}`, label: cleanText(raw.field.label, 40, result.name), kind: raw.field.kind === 'number' ? 'number' : 'text' };
+    }
     if (TEXTUAL.includes(type)) {
       const font = ALLOWED_FONTS.includes(st.fontFamily) ? st.fontFamily : 'IBM Plex Sans Thai';
       result.style = {
@@ -135,7 +143,7 @@
         result.content = { format: CLOCK_FORMATS.includes(content.format) ? content.format : 'HH:mm', tz };
       }
       if (type === 'timer') {
-        result.content = { mode: content.mode === 'up' ? 'up' : 'down', seconds: Math.round(clamp(content.seconds, 0, 86400, 60)), format: TIMER_FORMATS.includes(content.format) ? content.format : 'auto', endText: cleanText(content.endText, 40, '') };
+        result.content = { mode: content.mode === 'up' ? 'up' : 'down', seconds: Math.round(clamp(content.seconds, 0, 86400, 60)), format: TIMER_FORMATS.includes(content.format) ? content.format : 'auto', endText: cleanText(content.endText, 40, ''), start: content.start === 'manual' ? 'manual' : 'take' };
         result.style.warnAt = Math.round(clamp(st.warnAt, 0, 3600, 0)); result.style.warnColor = color(st.warnColor, '#ef4444');
       }
       if (type === 'badge') Object.assign(result.style, { fill: color(st.fill, '#e11d2e'), dot: st.dot !== false, dotColor: color(st.dotColor, '#ffffff'), blink: st.blink !== false, radius: clamp(st.radius, 0, 300, 6) });
@@ -212,7 +220,8 @@
       const safeElements = (Array.isArray(scene?.elements) ? scene.elements : []).slice(0, Math.min(MAX_ELEMENTS_PER_SCENE, remainingElements)).map(sanitizeElement);
       remainingElements -= safeElements.length;
       const tl = scene?.timeline && typeof scene.timeline === 'object' ? scene.timeline : {};
-      return { id: cleanText(scene?.id, 80, uid()), name: cleanText(scene?.name, 80, `Scene ${sceneIndex + 1}`), elements: safeElements, timeline: (() => { const duration = Math.round(clamp(tl.duration, 500, 60000, 3000)), outAt = Math.round(clamp(tl.outAt, 0, 60000, 0)); return outAt > 0 && outAt < duration ? { duration, loop: !!tl.loop, outAt } : { duration, loop: !!tl.loop }; })() };
+      const hotkey = HOTKEYS.includes(scene?.hotkey) ? scene.hotkey : '';
+      return { id: cleanText(scene?.id, 80, uid()), name: cleanText(scene?.name, 80, `Scene ${sceneIndex + 1}`), elements: safeElements, ...(hotkey ? { hotkey } : {}), timeline: (() => { const duration = Math.round(clamp(tl.duration, 500, 60000, 3000)), outAt = Math.round(clamp(tl.outAt, 0, 60000, 0)); return outAt > 0 && outAt < duration ? { duration, loop: !!tl.loop, outAt } : { duration, loop: !!tl.loop }; })() };
     });
     if (!scenes.length) scenes.push({ id: 'scene-main', name: 'Scene 1', elements: [] });
     const activeSceneId = scenes.some(scene => scene.id === migrated.activeSceneId) ? migrated.activeSceneId : scenes[0].id;
@@ -269,7 +278,8 @@
   }
   // ตัวจับเวลา: นับจากตอนขึ้นจอ (ms) · นับถอยหลังปัดขึ้น (แสดง 0 เมื่อหมดจริง)
   function timerState(c, ms) {
-    const el = Math.max(0, Number.isFinite(ms) ? ms / 1000 : 0);
+    // ms ติดลบได้เมื่อทดเวลาเพิ่มให้นับถอยหลัง (+10 วิ จากแผงควบคุม)
+    const raw = Number.isFinite(ms) ? ms / 1000 : 0, el = c.mode === 'up' ? Math.max(0, raw) : raw;
     const v = c.mode === 'up' ? (c.seconds > 0 ? Math.min(el, c.seconds) : el) : Math.max(0, c.seconds - el);
     const secs = c.mode === 'up' ? Math.floor(v) : Math.ceil(v - 1e-6);
     const hh = Math.floor(secs / 3600), mm = Math.floor(secs % 3600 / 60), ss = secs % 60;
@@ -279,6 +289,27 @@
     else if (c.format === 'hh:mm:ss' || (c.format === 'auto' && hh > 0)) text = `${two(hh)}:${two(mm)}:${two(ss)}`;
     else text = `${two(Math.floor(secs / 60))}:${two(ss)}`;
     return { text, secs };
+  }
+  // ตัวจับเวลาแบบกดเริ่มเอง: เวลาที่ WebMix ส่งมา (options.timers[id] = ms) · ไม่มี = นับจากตอนขึ้นจอเหมือนเดิม
+  function timerMs(el, rawTime, options) {
+    const v = options.timers && options.timers[el.id];
+    if (Number.isFinite(v)) return v;
+    if (el.content.start === 'manual' && !options.edit) return 0;
+    return rawTime;
+  }
+  // รายการช่องแก้สดของ Scene (สำหรับแผงควบคุม)
+  function fieldsOf(scene) {
+    return (scene?.elements || []).filter(el => el.field).map(el => ({ id: el.id, key: el.field.key, label: el.field.label, kind: el.field.kind, type: el.type, value: el.content.value }));
+  }
+  // เขียนค่าลงช่องแก้สด → เอกสารใหม่ (ของเดิมไม่ถูกแก้)
+  function setField(raw, sceneId, elementId, value) {
+    const doc = sanitize(raw), sc = doc.scenes.find(s => s.id === sceneId), el = sc && sc.elements.find(e => e.id === elementId);
+    if (!el || !el.field) return null;
+    const next = JSON.parse(JSON.stringify(doc));
+    const t = next.scenes.find(s => s.id === sceneId).elements.find(e => e.id === elementId);
+    t.content.value = cleanText(value, 4000, '');
+    if (!t.content.value && el.field.kind === 'number') t.content.value = '0';
+    return sanitize(next);
   }
   function draw(ctx, raw, w, h, options = {}) {
     const doc = sanitize(raw), scene = doc.scenes.find(item => item.id === (options.sceneId || doc.activeSceneId)) || doc.scenes[0];
@@ -337,7 +368,7 @@
         const roll = el.type === 'ticker' && st.direction === 'up';
         let warn = false;
         const lines = el.type === 'clock' ? [up(clockText(el.content))]
-          : el.type === 'timer' ? (() => { const tsx = timerState(el.content, rawTime); warn = el.content.mode === 'down' && st.warnAt > 0 && tsx.secs <= st.warnAt; return [up(tsx.text)]; })()
+          : el.type === 'timer' ? (() => { const tsx = timerState(el.content, timerMs(el, rawTime, options)); warn = el.content.mode === 'down' && st.warnAt > 0 && tsx.secs <= st.warnAt; return [up(tsx.text)]; })()
           : el.type === 'ticker' && !roll ? [up(el.content.value)] : el.content.value.split('\n').slice(0, roll ? 300 : 12).map(up);
         let size = st.fontSize;
         const setFont = px => { ctx.font = `${st.fontWeight} ${px}px "${st.fontFamily}"`; if ('letterSpacing' in ctx) ctx.letterSpacing = `${st.letterSpacing * px / st.fontSize}px`; };
@@ -399,5 +430,5 @@
   }
   // ชิ้นที่ต้องวาดใหม่ทุกเฟรมแม้ไม่มีคีย์เฟรม (ตัววิ่ง นาฬิกา ตัวจับเวลา ป้ายกะพริบ)
   const isLive = el => el.visible && (el.type === 'ticker' || el.type === 'clock' || el.type === 'timer' || (el.type === 'badge' && el.style?.dot && el.style?.blink !== false));
-  root.WebMixCG = { types: TYPES, clockFormats: CLOCK_FORMATS, clockText, timerState, isLive, animProps: ANIM_PROPS, eases: EASES, valueAt, resolve, sceneTimeline, localTime, animating, schemaVersion: SCHEMA_VERSION, templates: LEGACY_TEMPLATES, defaults, sanitize, draw, createTemplate, addScene, migrateLegacy, get assetRevision() { return assetRevision; } };
+  root.WebMixCG = { fieldTypes: FIELD_TYPES, hotkeys: HOTKEYS, fieldsOf, setField, types: TYPES, clockFormats: CLOCK_FORMATS, clockText, timerState, isLive, animProps: ANIM_PROPS, eases: EASES, valueAt, resolve, sceneTimeline, localTime, animating, schemaVersion: SCHEMA_VERSION, templates: LEGACY_TEMPLATES, defaults, sanitize, draw, createTemplate, addScene, migrateLegacy, get assetRevision() { return assetRevision; } };
 })(window);

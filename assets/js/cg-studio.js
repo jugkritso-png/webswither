@@ -140,7 +140,17 @@
     const element = selectedElement(), documentMode = !element;
     $('#inspector-title').textContent = element ? element.name : 'Document';
     $('#document-inspector').hidden = !documentMode; $('#element-inspector').hidden = documentMode; $('#delete-element').hidden = documentMode;
-    if (!element) return;
+    if (!element) {
+      const sc = activeScene(); $('#hotkey-scene').textContent = sc ? `· ${sc.name}` : '';
+      if (document.activeElement !== $('#scene-hotkey')) $('#scene-hotkey').value = sc?.hotkey || '';
+      return;
+    }
+    const canField = api.fieldTypes.includes(element.type);
+    $('#live-field-properties').hidden = !canField;
+    if (canField) {
+      $('#field-on').checked = !!element.field; $('#field-detail').hidden = !element.field;
+      if (element.field) { if (document.activeElement !== $('#field-label')) $('#field-label').value = element.field.label; $('#field-kind').value = element.field.kind; }
+    }
     const put = (selector, value) => { const field = $(selector); if (document.activeElement !== field) field.value = value; };
     put('#element-name', element.name);
     const rt = tf(element);
@@ -161,6 +171,7 @@
     if (element.type === 'timer') {
       const c = element.content; put('#timer-mode', c.mode); put('#timer-min', Math.floor(c.seconds / 60)); put('#timer-sec', c.seconds % 60);
       put('#timer-format', c.format); put('#timer-warn', element.style.warnAt || 0); put('#timer-warn-color', hex(element.style.warnColor, '#ef4444')); put('#timer-end', c.endText || '');
+      put('#timer-start', c.start || 'take');
     }
     if (element.type === 'badge') { put('#badge-fill', hex(element.style.fill, '#e11d2e')); $('#badge-dot').checked = !!element.style.dot; put('#badge-dot-color', hex(element.style.dotColor, '#ffffff')); $('#badge-blink').checked = !!element.style.blink; }
     if (element.type === 'progress') {
@@ -472,6 +483,21 @@
   bindValue('#shape-kind', value => patchElement(el => { el.style.kind = value; }), 'change');
   bindValue('#clock-format', value => patchElement(el => { el.content.format = value; }), 'change');
   bindValue('#clock-tz', value => patchElement(el => { el.content.tz = value === 'local' ? 'local' : Number(value); }), 'change');
+  bindValue('#timer-start', value => patchElement(el => { el.content.start = value; }), 'change');
+  // ช่องแก้สด: เปิดแล้วตั้งชื่อช่องตามชื่อ Element · คีย์ไม่ซ้ำในฉาก
+  $('#field-on').addEventListener('change', e => patchElement(el => {
+    if (!e.target.checked) { delete el.field; return; }
+    const used = new Set(activeScene().elements.filter(x => x.field && x.id !== el.id).map(x => x.field.key));
+    let n = 1; while (used.has(`f${n}`)) n++;
+    el.field = { key: `f${n}`, label: el.name.slice(0, 40), kind: /^\s*-?\d+\s*$/.test(el.content.value || '') ? 'number' : 'text' };
+  }));
+  bindValue('#field-label', value => patchElement(el => { if (el.field) el.field.label = value.slice(0, 40) || el.name; }, { history: false }));
+  bindValue('#field-kind', value => patchElement(el => { if (el.field) el.field.kind = value; }), 'change');
+  // ปุ่มลัดของ Scene: ปุ่มเดียวใช้ได้ฉากเดียว (ย้ายจากฉากเดิมมา)
+  $('#scene-hotkey').addEventListener('change', e => mutate(next => {
+    const key = e.target.value;
+    for (const sc of next.scenes) { if (sc.id === next.activeSceneId) { if (key) sc.hotkey = key; else delete sc.hotkey; } else if (key && sc.hotkey === key) delete sc.hotkey; }
+  }));
   bindValue('#timer-mode', value => patchElement(el => { el.content.mode = value; }), 'change');
   const timerSeconds = () => Math.max(0, Math.min(86400, (Number($('#timer-min').value) || 0) * 60 + Math.min(59, Number($('#timer-sec').value) || 0)));
   bindValue('#timer-min', () => patchElement(el => { el.content.seconds = timerSeconds(); }), 'change');
@@ -507,6 +533,8 @@
     if (!typing && (event.key === 'Backspace' || event.key === 'Delete') && selectedKey) { event.preventDefault(); deleteKey(); return; }
     if ((event.key === 'Backspace' || event.key === 'Delete') && selectedId && !typing) { event.preventDefault(); deleteElement(); }
     if (typing) return;
+    // Esc: ยกเลิกการเลือก → แสดงค่าของ Document / Scene (ปุ่มลัดของ Scene)
+    if (event.key === 'Escape' && selectedId) { selectedId = ''; renderAll(); return; }
     const mod = event.metaKey || event.ctrlKey, el = selectedElement();
     // ลูกศร: ขยับ 1 px (Shift = 10 px)
     if (el && !el.locked && event.key.startsWith('Arrow') && !mod) {

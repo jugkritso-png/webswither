@@ -902,7 +902,7 @@
       case 'cg': {
         const fallback = inp.cg.onAirSnapshot && cgSceneId === inp.cg.onAirSceneId && !inp.cg.design.scenes.some(scene => scene.id === cgSceneId) ? inp.cg.onAirSnapshot : null;
         const design = fallback ? { ...inp.cg.design, scenes: [fallback], activeSceneId: fallback.id } : inp.cg.design;
-        window.WebMixCG.draw(ctx, design, w, h, { sceneId: cgSceneId, time: cgTime(inp, cgSceneId), outTime: cgOutTime(inp, cgSceneId) }); return;
+        window.WebMixCG.draw(ctx, design, w, h, { sceneId: cgSceneId, time: cgTime(inp, cgSceneId), outTime: cgOutTime(inp, cgSceneId), timers: cgTimers(inp) }); return;
       }
       case 'image': if (inp.status === 'live') drawFitColored(ctx, inp, inp.el, inp.el.naturalWidth, inp.el.naturalHeight, w, h); return;
       case 'bars': case 'black': case 'slate': case 'clock': case 'scene': drawSource(ctx, inp, w, h); return;
@@ -1197,11 +1197,11 @@
         const renderScene = inp.cg.design.scenes?.find(scene => scene.id === renderSceneId) || inp.cg.design.scenes?.[0];
         const cgT = cgTime(inp, renderSceneId), cgO = cgOutTime(inp, renderSceneId);
         const animated = renderScene?.elements?.some(window.WebMixCG.isLive) || window.WebMixCG.animating(inp.cg.design, renderSceneId, cgT, cgO);
-        const stamp = `${renderSceneId}|${window.WebMixCG.assetRevision}|${stampJson('cg:' + inp.id, inp.cg.design)}|${animated ? Math.floor(performance.now() / 33) : 'static'}`;
+        const stamp = `${renderSceneId}|${window.WebMixCG.assetRevision}|${stampJson('cg:' + inp.id, inp.cg.design)}|${animated || cgTimersRunning(inp) ? Math.floor(performance.now() / 33) : 'static'}|${inp.cg.timers ? JSON.stringify(inp.cg.timers) : ''}`;
         return { e: genTexture('cg:' + inp.id, stamp, W, H, (c, w, h) => {
           const fallback = inp.cg.onAirSnapshot && cgSceneId === inp.cg.onAirSceneId && !inp.cg.design.scenes.some(scene => scene.id === cgSceneId) ? inp.cg.onAirSnapshot : null;
           const design = fallback ? { ...inp.cg.design, scenes: [fallback], activeSceneId: fallback.id } : inp.cg.design;
-          window.WebMixCG.draw(c, design, w, h, { sceneId: renderSceneId, time: cgT, outTime: cgO });
+          window.WebMixCG.draw(c, design, w, h, { sceneId: renderSceneId, time: cgT, outTime: cgO, timers: cgTimers(inp) });
         }), full: true, under: transparent ? null : C_BLACK };
       }
       case 'timer': {
@@ -2014,6 +2014,9 @@
       inp.cgBus = bus;
       let cgRevision = 0;
       const reply = (type, payload = {}) => bus.postMessage({ protocolVersion: 1, channel: inp.cg.channel, type, ...payload });
+      inp.cgReply = reply;
+      // แผงควบคุมแก้ช่องแก้สด → ส่งเอกสารใหม่ให้ CG Studio ที่เปิดอยู่
+      inp.cgPush = () => { cgRevision++; reply('document:update', { document: inp.cg.design, revision: cgRevision }); };
       const onAirSlot = () => ovl.findIndex(c => c.on && c.inputId === inp.id);
       const stagedSlot = () => ovl.findIndex(c => c.staged && c.inputId === inp.id);
       const safeSlot = value => Number.isInteger(+value) && +value >= 0 && +value < OVL_COUNT ? +value : -1;
@@ -2073,21 +2076,7 @@
           if (at >= 0) {
             ovl[at].effect = Object.hasOwn(OVL_EFFECTS, msg.effect) ? msg.effect : ovl[at].effect;
             ovl[at].duration = Math.max(150, Math.min(3000, +msg.duration || ovl[at].duration));
-            // Scene มีจุด Out: เล่นแอนิเมชันขาออกจนจบก่อน แล้วค่อยเอาออกแบบตัด (กด Clear ซ้ำ = เอาออกทันที)
-            const sc = inp.cg.design.scenes?.find(s => s.id === (inp.cg.onAirSceneId || inp.cg.design.activeSceneId));
-            const tl = sc && window.WebMixCG.sceneTimeline(window.WebMixCG.sanitize(inp.cg.design).scenes.find(s => s.id === sc.id));
-            if (tl?.outAt && tl.hasKeys && !inp.cg.outStart && ovl[at].on) {
-              const started = inp.cg.outStart = performance.now();
-              clearTimeout(inp.cg.outTimer);
-              inp.cg.outTimer = setTimeout(() => {
-                if (inp.cg.outStart !== started) return;
-                const prev = ovl[at].effect; ovl[at].effect = 'cut'; setChannel(at, false); ovl[at].effect = prev; inp.cg.outStart = 0;
-                reply('onair:state', { visible: cgOnAir(inp), slot: at });
-              }, tl.duration - tl.outAt);
-              reply('onair:state', { visible: true, slot: at, outro: true }); return;
-            }
-            inp.cg.outStart = 0; clearTimeout(inp.cg.outTimer);
-            setChannel(at, false);
+            if (cgClearAt(inp, at) === 'outro') { reply('onair:state', { visible: true, slot: at, outro: true }); return; }
           }
           reply('onair:state', { visible: cgOnAir(inp), slot: at >= 0 ? at : requested });
         }
@@ -2095,6 +2084,203 @@
       inp.status = 'live';
     } catch (e) { console.warn('CG Studio channel unavailable', e); }
   }
+  /* ---- ระลอก 2: สั่งกราฟิก CG โดยไม่ต้องเปิดตัวออกแบบ (แผงควบคุม · ปุ่ม F · ถัดไป/ก่อนหน้า · ตัวจับเวลา) ---- */
+  // เอาลงจากช่อง at: Scene มีจุด Out → เล่นขาออกจนจบก่อน แล้วค่อยตัดออก (เรียกซ้ำระหว่างขาออก = เอาออกทันที)
+  function cgClearAt(inp, at, after) {
+    if (at < 0 || !ovl[at]) { after?.(); return 'none'; }
+    const sid = inp.cg.onAirSceneId || inp.cg.design.activeSceneId;
+    const scene = window.WebMixCG.sanitize(inp.cg.design).scenes.find(sc => sc.id === sid);
+    const tl = scene && window.WebMixCG.sceneTimeline(scene);
+    if (tl?.outAt && tl.hasKeys && !inp.cg.outStart && ovl[at].on) {
+      const started = inp.cg.outStart = performance.now();
+      clearTimeout(inp.cg.outTimer);
+      inp.cg.outTimer = setTimeout(() => {
+        if (inp.cg.outStart !== started) return;
+        const prev = ovl[at].effect; ovl[at].effect = 'cut'; setChannel(at, false); ovl[at].effect = prev; inp.cg.outStart = 0;
+        inp.cgReply?.('onair:state', { visible: cgOnAir(inp), slot: at });
+        after?.();
+      }, tl.duration - tl.outAt);
+      cgCtl.push();
+      return 'outro';
+    }
+    inp.cg.outStart = 0; clearTimeout(inp.cg.outTimer);
+    if (ovl[at].on) setChannel(at, false);
+    after?.();
+    return 'off';
+  }
+  // รุ่นของเอกสาร CG: เปลี่ยนเมื่อได้เอกสารใหม่ (ทุกการแก้สร้างออบเจกต์ใหม่) — ส่งเอกสารเต็มให้แผงควบคุมเฉพาะตอนเปลี่ยน
+  const cgRevs = new WeakMap(); let cgRevN = 0;
+  const cgRev = design => { if (!cgRevs.has(design)) cgRevs.set(design, ++cgRevN); return cgRevs.get(design); };
+  const cgLiveSlot = inp => ovl.findIndex(c => c.on && c.inputId === inp.id);
+  // ขึ้นจอ Scene ที่เลือก: ใช้ช่องเดิมของ CG นี้ → ช่องว่าง → ช่องที่ไม่ได้ขึ้นจอ · มี CG นี้ขึ้นจออยู่คนละ Scene = เล่นขาออกก่อนแล้วสลับ
+  function cgTake(inp, sceneId) {
+    const scene = inp.cg.design.scenes.find(sc => sc.id === sceneId) || inp.cg.design.scenes.find(sc => sc.id === inp.cg.design.activeSceneId);
+    if (!scene) return false;
+    cgCtl.cursor = { inputId: inp.id, sceneId: scene.id };
+    const live = cgLiveSlot(inp);
+    if (live >= 0 && inp.cg.onAirSceneId === scene.id && !inp.cg.outStart) return true;
+    const go = () => {
+      let at = cgLiveSlot(inp);
+      if (at < 0) at = ovl.findIndex(c => c.inputId === inp.id && !c.on);
+      if (at < 0) at = ovl.findIndex(c => !byId(c.inputId));
+      if (at < 0) at = ovl.findIndex(c => !c.on);
+      if (at < 0) { toast('ช่อง Overlay เต็มทั้ง 8 ช่อง — เอากราฟิกอื่นออกก่อน', 'warn'); return; }
+      const pb = inp.cg.design.playback || {};
+      if (ovl[at].inputId !== inp.id) ovl[at].anim = 0;
+      ovl[at].inputId = inp.id; ovl[at].staged = false;
+      if (!ovl[at].on) { ovl[at].effect = Object.hasOwn(OVL_EFFECTS, pb.in) ? pb.in : 'fade'; ovl[at].duration = Math.max(150, Math.min(3000, +pb.durationMs || 500)); }
+      inp.cg.takeSceneId = scene.id;
+      inp.cg.onAirSceneId = scene.id; inp.cg.onAirSnapshot = null; inp.cg.onAirAt = performance.now(); inp.cg.outStart = 0; clearTimeout(inp.cg.outTimer);
+      if (!ovl[at].on) setChannel(at, true); else updateOverlayUI();
+      inp.cg.takeSceneId = '';
+      inp.cgReply?.('onair:state', { visible: true, slot: at });
+    };
+    if (live >= 0) {
+      if (cgClearAt(inp, live, go) === 'outro') return true;
+      return true;
+    }
+    go();
+    return true;
+  }
+  function cgClear(inp) {
+    const at = cgLiveSlot(inp);
+    if (at < 0) return false;
+    cgClearAt(inp, at);
+    return true;
+  }
+  // รายการกราฟิก: ทุก Scene ของทุกแหล่งภาพ CG เรียงตามลำดับการ์ด
+  const cgRundown = () => inputs.filter(i => i.type === 'cg').flatMap(i => i.cg.design.scenes.map(sc => ({ inp: i, scene: sc })));
+  function cgStep(dir) {
+    const list = cgRundown();
+    if (!list.length) { toast('ยังไม่มีกราฟิก CG', 'warn'); return false; }
+    const cur = cgCtl.cursor, idx = cur ? list.findIndex(r => r.inp.id === cur.inputId && r.scene.id === cur.sceneId) : -1;
+    const ni = idx < 0 ? (dir > 0 ? 0 : list.length - 1) : idx + dir;
+    if (ni < 0 || ni >= list.length) { toast(dir > 0 ? 'ถึงกราฟิกสุดท้ายแล้ว' : 'อยู่ที่กราฟิกแรกแล้ว', 'warn'); return false; }
+    const next = list[ni], prev = idx >= 0 ? list[idx] : null;
+    // อันเดิมคนละแหล่งภาพยังขึ้นจออยู่ → เล่นขาออกก่อน แล้วค่อยขึ้นอันใหม่
+    if (prev && prev.inp !== next.inp && cgLiveSlot(prev.inp) >= 0) {
+      cgCtl.cursor = { inputId: next.inp.id, sceneId: next.scene.id };
+      cgClearAt(prev.inp, cgLiveSlot(prev.inp), () => cgTake(next.inp, next.scene.id));
+      return true;
+    }
+    return cgTake(next.inp, next.scene.id);
+  }
+  // ปุ่ม F ของ Scene (ตั้งใน CG Studio): กด = ขึ้นจอ · กดซ้ำ = เอาลง · Shift = ส่งเข้า Preview
+  function cgHotkey(key, shift) {
+    const hit = cgRundown().find(r => r.scene.hotkey === key);
+    if (!hit) return false;
+    const { inp, scene } = hit;
+    if (shift) {
+      let at = ovl.findIndex(c => c.inputId === inp.id);
+      if (at < 0) at = ovl.findIndex(c => !byId(c.inputId));
+      if (at < 0) at = ovl.findIndex(c => !c.on);
+      if (at >= 0 && !(ovl[at].on && ovl[at].inputId !== inp.id) && cgLiveSlot(inp) < 0) { ovl[at].inputId = inp.id; ovl[at].staged = true; inp.cg.previewSceneId = scene.id; updateOverlayUI(); }
+      return true;
+    }
+    if (cgLiveSlot(inp) >= 0 && inp.cg.onAirSceneId === scene.id) cgClear(inp); else cgTake(inp, scene.id);
+    return true;
+  }
+  // ตัวจับเวลาแบบกดเริ่มเอง: สถานะเก็บที่แหล่งภาพ (ไม่ปนไฟล์ออกแบบ)
+  function cgTimerAction(inp, elementId, action, ms = 0) {
+    const el = inp.cg.design.scenes.flatMap(sc => sc.elements).find(e => e.id === elementId && e.type === 'timer');
+    if (!el) return false;
+    const timers = inp.cg.timers || (inp.cg.timers = {});
+    const t = timers[elementId] || (timers[elementId] = { running: false, base: 0, since: 0 });
+    const now = Date.now();
+    if (action === 'start' && !t.running) { t.running = true; t.since = now; }
+    else if (action === 'stop' && t.running) { t.base += now - t.since; t.running = false; }
+    else if (action === 'toggle') return cgTimerAction(inp, elementId, t.running ? 'stop' : 'start');
+    else if (action === 'reset') { t.running = false; t.base = 0; t.since = 0; }
+    else if (action === 'add') {
+      // +10 วิ = ตัวเลขบนจอเพิ่ม 10 วิ (นับถอยหลัง = เหลือเวลามากขึ้น)
+      const d = Math.max(-3600000, Math.min(3600000, +ms || 0));
+      t.base += el.content.mode === 'up' ? d : -d;
+      if (el.content.mode === 'up') { const elapsed = t.base + (t.running ? now - t.since : 0); if (elapsed < 0) t.base -= elapsed; }
+    }
+    cgCtl.push();
+    return true;
+  }
+  function cgTimers(inp) {
+    const timers = inp.cg.timers;
+    if (!timers) return undefined;
+    const out = {}, now = Date.now();
+    for (const [id, t] of Object.entries(timers)) out[id] = t.base + (t.running ? now - t.since : 0);
+    return out;
+  }
+  const cgTimersRunning = inp => !!inp.cg.timers && Object.values(inp.cg.timers).some(t => t.running);
+  function cgSetField(inp, sceneId, elementId, value) {
+    const next = window.WebMixCG.setField(inp.cg.design, sceneId, elementId, value);
+    if (!next) return false;
+    inp.cg.design = next;
+    inp.cgPush?.();
+    renderInputs(); show.autosave(); cgCtl.push();
+    return true;
+  }
+  // แผงควบคุม CG (หน้าต่างแยก cg-control.html) ↔ WebMix ผ่าน BroadcastChannel
+  var cgCtl = { // var: renderInputs / updateOverlayUI อาจถูกเรียกก่อนบรรทัดนี้ตอนเริ่มโปรแกรม
+    bus: null, token: '', cursor: null, sent: new Map(), last: '', timer: 0,
+    url() {
+      if (!this.token) this.token = `${uid()}${uid()}`;
+      this.ensure();
+      const url = new URL('cg-control.html', location.href);
+      url.searchParams.set('bus', this.token);
+      return url.href;
+    },
+    open() {
+      const page = window.open(this.url(), 'webmix-cg-control', 'width=1180,height=760');
+      if (!page) toast('เบราว์เซอร์บล็อกหน้าต่างใหม่ — อนุญาต Pop-up สำหรับ WebMix แล้วกดอีกครั้ง', 'warn');
+      return page;
+    },
+    ensure() {
+      if (this.bus || !('BroadcastChannel' in window)) return;
+      this.bus = new BroadcastChannel(`webmix-cgctl:${this.token}`);
+      this.bus.onmessage = e => this.command(e.data);
+    },
+    state() {
+      const sources = inputs.filter(i => i.type === 'cg').map(i => {
+        const live = cgLiveSlot(i);
+        return { id: i.id, name: i.name, rev: cgRev(i.cg.design), onAirSceneId: live >= 0 ? i.cg.onAirSceneId : '', slot: live, outro: !!i.cg.outStart,
+          staged: ovl.some(c => c.staged && c.inputId === i.id) ? i.cg.previewSceneId || '' : '', timers: i.cg.timers || {},
+          airAt: live >= 0 && i.cg.onAirAt ? Math.round(Date.now() - (performance.now() - i.cg.onAirAt)) : 0, outAt: i.cg.outStart ? Math.round(Date.now() - (performance.now() - i.cg.outStart)) : 0 };
+      });
+      return { sources, cursor: this.cursor, now: Date.now(), macroKeys: macros.map(m => m.key).filter(Boolean) };
+    },
+    push(force) {
+      if (!this.bus) return;
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.flush(force), 30);
+    },
+    flush(force) {
+      if (!this.bus) return;
+      const st = this.state();
+      const docs = {};
+      for (const src of st.sources) if (force || this.sent.get(src.id) !== src.rev) { docs[src.id] = window.WebMixCG.sanitize(byId(src.id).cg.design); this.sent.set(src.id, src.rev); }
+      const sig = JSON.stringify({ ...st, now: 0 });
+      if (!force && sig === this.last && !Object.keys(docs).length) return;
+      this.last = sig;
+      try { this.bus.postMessage({ type: 'state', ...st, docs }); } catch (e) {}
+    },
+    command(m) {
+      if (!m || typeof m !== 'object') return;
+      const inp = typeof m.inputId === 'string' ? byId(m.inputId) : null, cg = inp && inp.type === 'cg' ? inp : null;
+      switch (m.type) {
+        case 'hello': this.sent.clear(); this.flush(true); return;
+        case 'ping': try { this.bus.postMessage({ type: 'pong' }); } catch (e) {} return;
+        case 'hotkey': { const fm = /^F([1-9]|1[0-2])$/.test(m.key) && macros.find(x => x.key === m.key); if (fm) runMacro(fm); else cgHotkey(m.key, !!m.shift); break; }
+        case 'field': if (cg && typeof m.value === 'string') cgSetField(cg, m.sceneId, m.elementId, m.value); break;
+        case 'take': if (cg) { audio.ensure(); cgTake(cg, m.sceneId); } break;
+        case 'clear': if (cg) cgClear(cg); break;
+        case 'clearAll': inputs.filter(i => i.type === 'cg').forEach(cgClear); break;
+        case 'next': cgStep(1); break;
+        case 'prev': cgStep(-1); break;
+        case 'timer': if (cg && ['start', 'stop', 'toggle', 'reset', 'add'].includes(m.action)) cgTimerAction(cg, m.elementId, m.action, m.ms); break;
+        case 'studio': if (cg) openCGStudio(cg); break;
+        case 'select': if (cg && cg.cg.design.scenes.some(sc => sc.id === m.sceneId)) this.cursor = { inputId: cg.id, sceneId: m.sceneId }; break;
+      }
+      this.push();
+    }
+  };
+
   // เปิดไฟล์ CG ที่ส่งออกจาก CG Studio (.webmix-cg.json) เป็นแหล่งภาพ CG ใหม่ — แก้ต่อใน CG Studio ได้
   const CG_FILE_MAX = 12 * 1024 * 1024, CG_IMAGE_MAX = 1_500_000;
   const isCGData = d => !!d && typeof d === 'object' && (d.app === 'webmix-cg' || Array.isArray((d.document || d.design || d).scenes));
@@ -2208,6 +2394,7 @@
             <button class="mini ${inp.st.playing ? 'is-on' : ''}" data-card="qplay" title="เล่น / หยุดชั่วคราว">${icon(inp.st.playing ? 'pause' : 'play')}</button>
             ${inp.type === 'photos' ? '<button class="mini txt" data-card="qnext" title="รูปถัดไป">›</button>' : '<button class="mini" data-card="qrestart" title="เล่นใหม่ตั้งแต่เฟรมแรก">' + icon('restart') + '</button>'}` : ''}
           ${inp.type === 'vset' ? VSHOTS.map((sh, k) => `<button class="mini txt ${inp.vset.shot === k ? 'is-on' : ''}" data-card="vs${k}" title="มุมกล้อง${sh.n}">${sh.k}</button>`).join('') : ''}
+          ${inp.type === 'cg' ? `<button class="mini" data-card="cgctl" title="แผงควบคุมกราฟิก — แก้ข้อความ ขึ้นจอ / เอาลง สั่งตัวจับเวลา">${icon('sliders')}</button>` : ''}
           ${inp.type === 'lottie' && inp.lc ? `
             <button class="mini ${inp.lot.playing ? 'is-on' : ''}" data-card="lplay" title="เล่น / หยุดชั่วคราว">${icon(inp.lot.playing ? 'pause' : 'play')}</button>
             <button class="mini" data-card="lrestart" title="เล่นใหม่ตั้งแต่ต้น">${icon('restart')}</button>` : ''}
@@ -2263,6 +2450,7 @@
   }
   function renderInputs() {
     queueMicrotask(renderQuickGfx);
+    cgCtl?.push();
     const grid = $('#inputs-grid');
     // คืนวิดีโอที่โชว์สดในการ์ดกลับที่ซ่อนก่อนล้าง (ถ้าหลุดจากหน้าเว็บ เบราว์เซอร์จะหยุดเล่น)
     for (const b of grid.querySelectorAll('.card-thumb')) cardUnlive(b);
@@ -2385,6 +2573,7 @@
       else if (act === 'cap') { inp.capRun?.on ? captionStop(inp) : captionStart(inp); renderCard(inp); }
       else if (act === 'slprev' || act === 'slnext') slideGo(inp, inp.slides.page + (act === 'slnext' ? 1 : -1));
       else if (act === 'qplay') stillsPlay(inp);
+      else if (act === 'cgctl') cgCtl.open();
       else if (/^vs\d$/.test(act)) vsetShot(inp, +act.slice(2));
       else if (act === 'lplay') lottiePlay(inp);
       else if (act === 'lrestart') lottiePlay(inp, true, true);
@@ -4105,7 +4294,7 @@
     const c = ovl[i];
     if (on && !byId(c.inputId)) { toast(`เลือกแหล่งภาพให้ Overlay ${c.n} ก่อน (แท็บ ซ้อนภาพ หรือปุ่ม ${c.n} ใต้การ์ดแหล่งภาพ)`, 'warn'); return; }
     const input = byId(c.inputId);
-    if (on && input?.type === 'cg' && !c.on) { input.cg.onAirSceneId = input.cg.design.activeSceneId; input.cg.onAirSnapshot = null; input.cg.onAirAt = performance.now(); input.cg.outStart = 0; clearTimeout(input.cg.outTimer); }
+    if (on && input?.type === 'cg' && !c.on) { input.cg.onAirSceneId = input.cg.takeSceneId || input.cg.design.activeSceneId; input.cg.onAirSnapshot = null; input.cg.onAirAt = performance.now(); input.cg.outStart = 0; clearTimeout(input.cg.outTimer); }
     c.on = on;
     if (on) { c.staged = false; playIfMedia(byId(c.inputId)); }
     updateOverlayUI();
@@ -4237,6 +4426,7 @@
     $('.tab[data-tab="overlay"]').classList.toggle('is-live', ovl.some(c => c.on));
     renderQuickGfx();
     updateTally();
+    cgCtl?.push();
     for (const input of inputs) if (input.type === 'cg' && input.cgBus) {
       const slot = ovl.findIndex(c => (c.on || c.staged) && c.inputId === input.id);
       input.cgBus.postMessage({ protocolVersion: 1, type: 'onair:state', channel: input.cg.channel, visible: cgOnAir(input), slot, staged: slot >= 0 && ovl[slot].staged });
@@ -7193,6 +7383,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
   /* ---- remote control → assets/js/remotectl.js ---- */
   const { remoteCtl } = window.WebMix.createRemoteControl({
     autoTransition, captionStart, captionStop, chatHide, clipPlayToggle, clipRemaining, clipRestart, copyText, cut, dialog, drawSource, padFire,
+    cgStep, cgClear, cgTimerAction, get cgCtl() { return cgCtl; },
     renderInputs, renderMixer, replayCapture, runMacro, saveSettings, setChannel, setPreview, slideGo, toggleFtb, toggleInputOverlay, toggleRecord,
     updateMediaButtons, get GRAPHIC_TYPES() { return GRAPHIC_TYPES; }, get TRANSITIONS() { return TRANSITIONS; }, get audio() { return audio; },
     get byId() { return byId; }, get chanByKey() { return chanByKey; }, get chanKey() { return chanKey; }, get chatFeed() { return chatFeed; },
@@ -11018,6 +11209,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       ['type', 'Title กราฟิกข้อความ', 'ป้ายชื่อ/ข้อความบนพื้นโปร่งใส', addTitleInput],
       ['type', 'CG Studio', 'ออกแบบแถบชื่อ ตัววิ่ง ป้าย LIVE และคะแนนในหน้าแยก เชื่อมกับ WebMix แบบสด', addCGInput],
       ['folder', 'เปิดไฟล์ CG', 'ไฟล์ .webmix-cg.json ที่ส่งออกจาก CG Studio — ขึ้นจอได้ทันที และแก้ต่อได้', () => pickFiles('.json,application/json', addCGFiles)],
+      ['sliders', 'แผงควบคุม CG', 'หน้าต่างแยกสำหรับผู้คุมรายการ: แก้ข้อความสด ขึ้นจอ / เอาลง ถัดไป ตัวจับเวลา', () => cgCtl.open()],
       ['clock', 'นาฬิกานับถอยหลัง / จับเวลา', 'นับถอยหลังก่อนเริ่ม หรือจับเวลาการแข่ง', addTimerInput],
       ['grid', 'ป้ายคะแนน', 'คะแนนสองทีม พร้อมเวลาแข่ง', addScoreInput],
       ['type', 'ตัววิ่งข่าว', 'ข้อความวิ่งด้านล่างจอ', addTickerInput],
@@ -11431,6 +11623,8 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       // Macro ที่ตั้งปุ่ม F1–F12 ไว้
       const fm = /^F([1-9]|1[0-2])$/.test(e.key) && macros.find(m => m.key === e.key);
       if (fm) { e.preventDefault(); runMacro(fm); return; }
+      // Scene ของ CG ที่ตั้งปุ่ม F ไว้ (มาโครได้ก่อนเสมอ)
+      if (/^F([1-9]|1[0-2])$/.test(e.key) && cgHotkey(e.key, e.shiftKey)) { e.preventDefault(); audio.ensure(); return; }
       // รีโมตพรีเซนต์ (ส่ง Page Up/Down หรือลูกศร) — เปลี่ยนหน้าสไลด์ที่อยู่บน Program (ถ้าไม่มี ใช้ตัวใน Preview)
       const slideKey = { PageDown: 1, ArrowRight: 1, PageUp: -1, ArrowLeft: -1 }[e.key];
       if (slideKey && slideStep(slideKey)) { e.preventDefault(); return; }
@@ -12058,7 +12252,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), lowMem: LOW_MEM, renderCard, zcState: () => ({ capable: !!zc.pgm, on: zc.on, pvw: !!zc.pvwOn }), pgmOut, pvwOut, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gpuOut, gfxPop,
+    window.webmix = { remoteCtl, cgCtl, cgTake, cgClear, cgStep, cgHotkey, cgTimerAction, cgSetField, gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), lowMem: LOW_MEM, renderCard, zcState: () => ({ capable: !!zc.pgm, on: zc.on, pvw: !!zc.pvwOn }), pgmOut, pvwOut, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gpuOut, gfxPop,
       // ชุดทดสอบ longrun (เพิ่ม/ลบแหล่งภาพซ้ำ): ขนาดแคชที่ต้องไม่โตตามจำนวนแหล่งภาพที่เคยลบ
       addImageFiles, leakStats: () => ({ inputs: inputs.length, genCanvases: genCanvases.size, jsonStamps: jsonStamps.size, thumbs: thumbs.size, textures: localGpu && localGpu.textureCount, vsBg: vsBgCache.size }) };
     window.webmix.openBenchmark = openBenchmark;
