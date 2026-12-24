@@ -60,8 +60,10 @@ const until = async (fn, ms = 6000) => { const end = Date.now() + ms; while (Dat
     const corner = at(110, 110), centre = at(300, 300);
     one({ type: 'badge', transform: { x: 100, y: 100, width: 200, height: 60 }, style: { fill: '#ff0000', dot: true, dotColor: '#ffffff', blink: false, fontSize: 30 }, content: { value: 'LIVE' } });
     const dot = at(130, 130);
+    const realNow = Date.now; Date.now = () => 13500; // หยุดเวลาให้เครดิตเต็มจอ (เลื่อนขึ้น 1080 px ที่ 80 px/s)
     one({ type: 'ticker', transform: { x: 0, y: 0, width: 1920, height: 1080 }, style: { direction: 'up', color: '#ffffff', fontSize: 60, tickerSpeed: 80 }, content: { value: Array(40).fill('CREDIT LINE').join('\n') } });
     let rollInk = 0; const d = g.getImageData(0, 0, 1920, 1080).data; for (let i = 3; i < d.length; i += 4000) if (d[i] > 0) rollInk++;
+    Date.now = realNow;
     one({ type: 'timer', transform: { x: 0, y: 0, width: 1920, height: 1080 }, style: { color: '#ffffff', warnAt: 10, warnColor: '#ff0000', fontSize: 400, align: 'center', vAlign: 'middle' }, content: { mode: 'down', seconds: 12 }, __t: 5000 });
     let red = 0; const e = g.getImageData(0, 0, 1920, 1080).data; for (let i = 0; i < e.length; i += 400) if (e[i + 3] > 200 && e[i] > 200 && e[i + 1] < 60) red++;
     return { bar, track, corner, centre, dot, rollInk, red };

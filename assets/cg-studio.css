@@ -198,3 +198,14 @@ body { font-size: 13px; background: var(--bg); padding: 8px; display: flex; flex
 .kf-ic .ic { width: 13px; height: 13px; }
 .kf-bar .tool .ic { width: 14px; height: 14px; }
 .kf-count { display: inline-flex; align-items: center; justify-content: flex-end; }
+
+/* จุด Out ของไทม์ไลน์ · เส้นช่วยจัดแนว · ปุ่มจัดตำแหน่ง */
+.kf-outmark { position: absolute; top: 0; bottom: 0; left: calc(var(--name-w) + (100% - var(--name-w)) * var(--o)); right: 0; border-left: 2px dashed #f5b942; background: rgba(245,185,66,.07); pointer-events: none; z-index: 3; }
+.kf-outmark i { position: absolute; top: 6px; left: 9px; font: 700 9px/1 Inter, sans-serif; letter-spacing: .08em; color: #f5b942; font-style: normal; }
+#kf-setout.is-on { color: #f5b942; border-color: rgba(245,185,66,.5); }
+.snap-guides { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+.snap-guides i { position: absolute; background: #ff3df2; box-shadow: 0 0 0 .5px rgba(0,0,0,.4); }
+.snap-guides i.v { top: 0; bottom: 0; width: 1px; }
+.snap-guides i.h { left: 0; right: 0; height: 1px; }
+.align-row { display: flex; gap: 4px; margin-top: 10px; }
+.align-row .tool { flex: 1; height: 30px; padding: 0; display: grid; place-items: center; }

@@ -124,7 +124,7 @@
         color: color(st.color, '#ffffff'), backgroundColor: st.backgroundColor === 'transparent' ? 'transparent' : color(st.backgroundColor, 'transparent'),
         fontFamily: font, fontSize: clamp(st.fontSize, 8, 240, 48), fontWeight: [400, 500, 600, 700, 800, 900].includes(+st.fontWeight) ? +st.fontWeight : 700,
         align: ['left', 'center', 'right'].includes(st.align) ? st.align : 'left', lineHeight: clamp(st.lineHeight, 0.8, 2.5, 1.2), padding: clamp(st.padding, 0, 80, 0), radius: clamp(st.radius, 0, 80, 0),
-        shadow: !!st.shadow, tickerSpeed: clamp(st.tickerSpeed, 20, 300, 80),
+        shadow: !!st.shadow, tickerSpeed: clamp(st.tickerSpeed, 20, 300, 80), strokeColor: color(st.strokeColor, '#000000'), strokeWidth: clamp(st.strokeWidth, 0, 40, 0),
         // ระยะห่างตัวอักษร · ตัวพิมพ์ใหญ่ · ย่อให้พอดีช่อง (shrink) หรือบีบแนวนอนแบบเดิม (squash) · จัดแนวตั้ง
         letterSpacing: clamp(st.letterSpacing, -5, 40, 0), uppercase: !!st.uppercase, fit: st.fit === 'shrink' ? 'shrink' : 'squash', vAlign: st.vAlign === 'middle' ? 'middle' : 'top'
       };
@@ -184,19 +184,24 @@
     const tl = scene?.timeline || {};
     let lastKey = 0;
     for (const el of scene?.elements || []) for (const keys of Object.values(el.anim || {})) lastKey = Math.max(lastKey, keys[keys.length - 1].t);
-    return { duration: tl.duration || 3000, loop: !!tl.loop, lastKey, hasKeys: lastKey > 0 || (scene?.elements || []).some(el => el.anim) };
+    const duration = tl.duration || 3000, outAt = tl.outAt > 0 && tl.outAt < duration ? tl.outAt : 0;
+    return { duration, outAt, loop: !!tl.loop, lastKey, hasKeys: lastKey > 0 || (scene?.elements || []).some(el => el.anim) };
   }
-  // เวลาจริงที่ใช้วาด: วน (loop) หรือค้างที่ท้าย · ไม่ระบุเวลา = ท่าสุดท้าย
-  function localTime(scene, time) {
-    if (!Number.isFinite(time)) return Infinity;
-    const { duration, loop } = sceneTimeline(scene);
-    return loop ? time % duration : Math.min(time, duration);
+  // เวลาจริงที่ใช้วาด: วน (loop) หรือค้างที่ท้าย · ไม่ระบุเวลา = ท่าค้าง
+  // มีจุด Out: ช่วง 0→Out คือขาเข้า (วนได้) แล้วค้างที่ Out · เมื่อสั่ง Clear เล่น Out→ท้าย (outTime = เวลาตั้งแต่กด Clear)
+  function localTime(scene, time, outTime) {
+    const { duration, loop, outAt } = sceneTimeline(scene);
+    if (outAt && Number.isFinite(outTime)) return Math.min(duration, outAt + Math.max(0, outTime));
+    if (!Number.isFinite(time)) return outAt || Infinity;
+    const hold = outAt || duration;
+    return loop ? time % hold : Math.min(time, hold);
   }
   // ยังเคลื่อนไหวอยู่ไหม (ใช้ตัดสินใจวาดใหม่ทุกเฟรม)
-  function animating(raw, sceneId, time) {
+  function animating(raw, sceneId, time, outTime) {
     const doc = sanitize(raw), scene = doc.scenes.find(item => item.id === (sceneId || doc.activeSceneId)) || doc.scenes[0];
     const tl = sceneTimeline(scene);
-    return tl.hasKeys && Number.isFinite(time) && (tl.loop || time <= Math.min(tl.duration, tl.lastKey) + 40);
+    if (tl.hasKeys && tl.outAt && Number.isFinite(outTime)) return outTime <= tl.duration - tl.outAt + 40;
+    return tl.hasKeys && Number.isFinite(time) && (tl.loop || time <= Math.min(tl.outAt || tl.duration, tl.lastKey) + 40);
   }
   function sanitize(raw) {
     const source = raw && typeof raw === 'object' ? raw : {};
@@ -207,7 +212,7 @@
       const safeElements = (Array.isArray(scene?.elements) ? scene.elements : []).slice(0, Math.min(MAX_ELEMENTS_PER_SCENE, remainingElements)).map(sanitizeElement);
       remainingElements -= safeElements.length;
       const tl = scene?.timeline && typeof scene.timeline === 'object' ? scene.timeline : {};
-      return { id: cleanText(scene?.id, 80, uid()), name: cleanText(scene?.name, 80, `Scene ${sceneIndex + 1}`), elements: safeElements, timeline: { duration: Math.round(clamp(tl.duration, 500, 60000, 3000)), loop: !!tl.loop } };
+      return { id: cleanText(scene?.id, 80, uid()), name: cleanText(scene?.name, 80, `Scene ${sceneIndex + 1}`), elements: safeElements, timeline: (() => { const duration = Math.round(clamp(tl.duration, 500, 60000, 3000)), outAt = Math.round(clamp(tl.outAt, 0, 60000, 0)); return outAt > 0 && outAt < duration ? { duration, loop: !!tl.loop, outAt } : { duration, loop: !!tl.loop }; })() };
     });
     if (!scenes.length) scenes.push({ id: 'scene-main', name: 'Scene 1', elements: [] });
     const activeSceneId = scenes.some(scene => scene.id === migrated.activeSceneId) ? migrated.activeSceneId : scenes[0].id;
@@ -278,7 +283,7 @@
   function draw(ctx, raw, w, h, options = {}) {
     const doc = sanitize(raw), scene = doc.scenes.find(item => item.id === (options.sceneId || doc.activeSceneId)) || doc.scenes[0];
     if (!scene) return;
-    const sx = w / 1920, sy = h / 1080, time = localTime(scene, options.time), rawTime = options.time;
+    const sx = w / 1920, sy = h / 1080, time = options.edit ? (Number.isFinite(options.time) ? options.time : Infinity) : localTime(scene, options.time, options.outTime), rawTime = options.time;
     ctx.save(); ctx.scale(sx, sy);
     for (const el of [...scene.elements].sort((a, b) => (a.transform.zIndex || 0) - (b.transform.zIndex || 0))) {
       if (!el.visible) continue;
@@ -349,19 +354,25 @@
         const yOf = i => middle ? eh / 2 + (i - (lines.length - 1) / 2) * lh : i * lh;
         const tx = st.align === 'center' ? ew / 2 : st.align === 'right' ? ew - pad : pad;
         const maxW = st.fit === 'shrink' ? undefined : avail;
+        // เส้นขอบตัวอักษร (วาดก่อนตัวเติม ให้ขอบอยู่ด้านนอก) · ช่วยให้อ่านง่ายบนภาพสว่าง
+        const sw = st.strokeWidth * size / st.fontSize;
+        const put = (l, x, y, m) => {
+          if (sw > 0) { ctx.save(); ctx.strokeStyle = st.strokeColor; ctx.lineWidth = sw * 2; ctx.lineJoin = 'round'; m ? ctx.strokeText(l, x, y, m) : ctx.strokeText(l, x, y); ctx.restore(); ctx.shadowColor = 'transparent'; }
+          m ? ctx.fillText(l, x, y, m) : ctx.fillText(l, x, y);
+        };
         if (roll) {
           // ตัวเลื่อนขึ้น (เครดิต): วนจากล่างขึ้นบน
           const total = lines.length * lh, cycle = total + eh, off = (Date.now() / 1000 * st.tickerSpeed) % cycle;
           ctx.textBaseline = 'top';
-          lines.forEach((line, i) => { const ly = eh - off + i * lh; if (ly > -lh && ly < eh) ctx.fillText(line, tx, ly); });
+          lines.forEach((line, i) => { const ly = eh - off + i * lh; if (ly > -lh && ly < eh) put(line, tx, ly); });
         } else if (el.type === 'ticker') {
           const line = lines[0], tw = ctx.measureText(line).width, gap = 90, cycle = tw + gap;
           const offset = cycle > 0 ? (Date.now() / 1000 * st.tickerSpeed) % cycle : 0;
           ctx.textAlign = 'left';
-          for (let px = ew - offset; px < ew; px += cycle) ctx.fillText(line, px, yOf(0));
-          if (ew - offset + tw < ew) ctx.fillText(line, ew - offset + cycle, yOf(0));
+          for (let px = ew - offset; px < ew; px += cycle) put(line, px, yOf(0));
+          if (ew - offset + tw < ew) put(line, ew - offset + cycle, yOf(0));
         } else {
-          lines.forEach((line, i) => maxW ? ctx.fillText(line, tx, yOf(i), maxW) : ctx.fillText(line, tx, yOf(i)));
+          lines.forEach((line, i) => put(line, tx, yOf(i), maxW));
         }
       } else if (el.type === 'image') {
         const img = getImage(el.content.src);

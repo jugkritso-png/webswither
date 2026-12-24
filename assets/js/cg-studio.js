@@ -46,6 +46,13 @@
     timer: '<path d="M6 3h12"/><path d="M6 21h12"/><path d="M7 3c0 5 10 6 10 9s-10 4-10 9"/><path d="M17 3c0 5-10 6-10 9s10 4 10 9"/>',
     badge: '<rect x="2" y="7" width="20" height="10" rx="3"/><circle cx="7" cy="12" r="1.6" class="ic-fill"/><path d="M11 12h7"/>',
     progress: '<rect x="2" y="9" width="20" height="6" rx="3"/><path d="M5 12h8"/>',
+    flag: '<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>',
+    alLeft: '<path d="M4 3v18"/><rect x="8" y="6" width="10" height="4" rx="1"/><rect x="8" y="14" width="6" height="4" rx="1"/>',
+    alCenter: '<path d="M12 3v18"/><rect x="6" y="6" width="12" height="4" rx="1"/><rect x="8" y="14" width="8" height="4" rx="1"/>',
+    alRight: '<path d="M20 3v18"/><rect x="6" y="6" width="10" height="4" rx="1"/><rect x="10" y="14" width="6" height="4" rx="1"/>',
+    alTop: '<path d="M3 4h18"/><rect x="6" y="8" width="4" height="10" rx="1"/><rect x="14" y="8" width="4" height="6" rx="1"/>',
+    alMiddle: '<path d="M3 12h18"/><rect x="6" y="6" width="4" height="12" rx="1"/><rect x="14" y="8" width="4" height="8" rx="1"/>',
+    alBottom: '<path d="M3 20h18"/><rect x="6" y="6" width="4" height="10" rx="1"/><rect x="14" y="10" width="4" height="6" rx="1"/>',
     keyAll: '<path d="M10 5 17 12 10 19 3 12z"/><path d="M19 3v6"/><path d="M16 6h6"/>'
   };
   const icon = (name, cls = '') => `<svg class="ic${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -165,6 +172,7 @@
       put('#text-content', element.content.value); put('#font-size', element.style.fontSize); put('#font-weight', String(element.style.fontWeight));
       put('#letter-spacing', element.style.letterSpacing || 0); put('#text-valign', element.style.vAlign || 'top'); put('#text-fit', element.style.fit || 'squash');
       $('#text-upper').checked = !!element.style.uppercase; $('#text-shadow').checked = !!element.style.shadow;
+      put('#text-stroke', element.style.strokeWidth || 0); put('#text-stroke-color', /^#[\da-f]{6}$/i.test(element.style.strokeColor || '') ? element.style.strokeColor : '#000000');
       put('#font-family', element.style.fontFamily); put('#text-color', element.style.color.startsWith('#') && element.style.color.length === 7 ? element.style.color : '#ffffff'); put('#text-align', element.style.align); put('#ticker-speed', element.style.tickerSpeed);
     } else if (element.type === 'shape') {
       put('#shape-fill', element.style.fill.startsWith('#') && element.style.fill.length === 7 ? element.style.fill : '#ef4c38'); put('#shape-radius', element.style.radius);
@@ -187,7 +195,7 @@
   }
   function drawPreview() {
     if (rendering) return; rendering = true;
-    ctx.clearRect(0, 0, canvas.width, canvas.height); api.draw(ctx, doc, canvas.width, canvas.height, { time: playhead });
+    ctx.clearRect(0, 0, canvas.width, canvas.height); api.draw(ctx, doc, canvas.width, canvas.height, { time: playhead, edit: true });
     const element = selectedElement();
     if (element) {
       const t = tf(element); ctx.save(); ctx.translate(t.x + t.width / 2, t.y + t.height / 2); ctx.rotate(t.rotation * Math.PI / 180);
@@ -364,7 +372,10 @@
     const point = pointerPosition(event), dx = point.x - drag.start.x, dy = point.y - drag.start.y, start = drag.transform;
     mutate(next => {
       const el = findElementIn(next, selectedId); if (!el) return;
-      if (drag.mode === 'move') { setProp(el, 'x', Math.round(start.x + dx)); setProp(el, 'y', Math.round(start.y + dy)); }
+      if (drag.mode === 'move') {
+        const snapped = event.altKey ? { x: start.x + dx, y: start.y + dy, gx: [], gy: [] } : snapMove(start.x + dx, start.y + dy, start.width, start.height);
+        setProp(el, 'x', Math.round(snapped.x)); setProp(el, 'y', Math.round(snapped.y)); showGuides(snapped.gx, snapped.gy);
+      }
       else {
         const left = drag.corner.includes('w'), top = drag.corner.includes('n');
         setProp(el, 'width', Math.max(30, Math.round(start.width + (left ? -dx : dx))));
@@ -374,7 +385,33 @@
     }, { history: false, localRender: false, sync: false });
     drawPreview(); positionSelection();
   });
-  function endDrag(event) { if (drag && (!event || drag.pointerId === event.pointerId)) { drag = null; renderTree(); renderInspector(); positionSelection(); queueSync(); } }
+  // ดูดแนว (snap): ขอบ/กึ่งกลางของเฟรม · Title Safe · ชิ้นอื่น — กด Alt ค้างเพื่อปิด
+  function snapTargets(axis) {
+    const size = axis === 'x' ? 1920 : 1080, safe = size * 0.05, out = [0, size / 2, size, safe, size - safe];
+    for (const other of elements()) {
+      if (other.id === selectedId || !other.visible) continue;
+      const t = tf(other), a = axis === 'x' ? t.x : t.y, len = axis === 'x' ? t.width : t.height;
+      out.push(a, a + len / 2, a + len);
+    }
+    return out;
+  }
+  function snapAxis(pos, len, targets, tol) {
+    let best = null;
+    for (const [off, kind] of [[0, 's'], [len / 2, 'c'], [len, 'e']]) for (const t of targets) {
+      const d = t - (pos + off);
+      if (Math.abs(d) <= tol && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, at: t };
+    }
+    return best ? { pos: pos + best.d, lines: [best.at] } : { pos, lines: [] };
+  }
+  function snapMove(x, y, w, h) {
+    const tol = 8 * 1920 / Math.max(1, stage.getBoundingClientRect().width);
+    const sx = snapAxis(x, w, snapTargets('x'), tol), sy = snapAxis(y, h, snapTargets('y'), tol);
+    return { x: sx.pos, y: sy.pos, gx: sx.lines, gy: sy.lines };
+  }
+  function showGuides(gx = [], gy = []) {
+    $('#snap-guides').innerHTML = gx.map(v => `<i class="v" style="left:${v / 19.2}%"></i>`).join('') + gy.map(v => `<i class="h" style="top:${v / 10.8}%"></i>`).join('');
+  }
+  function endDrag(event) { if (drag) showGuides(); if (drag && (!event || drag.pointerId === event.pointerId)) { drag = null; renderTree(); renderInspector(); positionSelection(); queueSync(); } }
   stage.addEventListener('pointerup', endDrag); stage.addEventListener('pointercancel', endDrag); stage.addEventListener('lostpointercapture', endDrag);
   $('#element-tree').addEventListener('click', event => {
     const toggle = event.target.closest('[data-toggle-visible]'); if (toggle) { event.stopPropagation(); toggleVisibility(toggle.dataset.toggleVisible); return; }
@@ -429,6 +466,8 @@
   bindValue('#shape-angle', value => patchElement(el => { el.style.gradAngle = Number(value) || 0; }, { history: false }));
   $('#shape-shadow').addEventListener('change', event => patchElement(el => { el.style.shadow = event.target.checked; }));
   bindValue('#ticker-speed', value => patchElement(el => { el.style.tickerSpeed = Number(value); }, { history: false }));
+  bindValue('#text-stroke', value => patchElement(el => { el.style.strokeWidth = Math.max(0, Math.min(40, Number(value) || 0)); }, { history: false }));
+  bindValue('#text-stroke-color', value => patchElement(el => { el.style.strokeColor = value; }, { history: false }));
   bindValue('#ticker-direction', value => patchElement(el => { el.style.direction = value; }), 'change');
   bindValue('#shape-kind', value => patchElement(el => { el.style.kind = value; }), 'change');
   bindValue('#clock-format', value => patchElement(el => { el.content.format = value; }), 'change');
@@ -467,7 +506,34 @@
     if (!typing && event.key === 'Home') { event.preventDefault(); seek(0); return; }
     if (!typing && (event.key === 'Backspace' || event.key === 'Delete') && selectedKey) { event.preventDefault(); deleteKey(); return; }
     if ((event.key === 'Backspace' || event.key === 'Delete') && selectedId && !typing) { event.preventDefault(); deleteElement(); }
+    if (typing) return;
+    const mod = event.metaKey || event.ctrlKey, el = selectedElement();
+    // ลูกศร: ขยับ 1 px (Shift = 10 px)
+    if (el && !el.locked && event.key.startsWith('Arrow') && !mod) {
+      event.preventDefault(); const step = event.shiftKey ? 10 : 1, t = tf(el);
+      const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0, dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
+      patchElement(target => { if (dx) setProp(target, 'x', Math.round(t.x + dx)); if (dy) setProp(target, 'y', Math.round(t.y + dy)); }, { history: !event.repeat });
+      return;
+    }
+    if (mod && event.key.toLowerCase() === 'd' && el) { event.preventDefault(); duplicateElement(); return; }
+    if (mod && event.key.toLowerCase() === 'c' && el && !getSelection().toString()) { clipboard = snapshot(el); tell('คัดลอกชิ้นงานแล้ว — กด Ctrl+V เพื่อวาง (วางข้าม Scene ได้)'); return; }
+    if (mod && event.key.toLowerCase() === 'v' && clipboard) { event.preventDefault(); pasteElement(); }
   });
+  let clipboard = null;
+  function pasteElement() {
+    const scene = activeScene(); if (!scene || !clipboard) return;
+    const copy = snapshot(clipboard); copy.id = `el-${Math.random().toString(36).slice(2, 9)}`; copy.transform.zIndex = scene.elements.length;
+    if (scene.elements.some(item => item.transform.x === copy.transform.x && item.transform.y === copy.transform.y)) { copy.transform.x += 30; copy.transform.y += 30; copy.anim?.x?.forEach(k => { k.v += 30; }); copy.anim?.y?.forEach(k => { k.v += 30; }); }
+    checkpoint(); doc = snapshot(doc); activeScene().elements.push(copy); doc = api.sanitize(doc); selectedId = copy.id; renderAll(); persistDraft(); queueSync();
+  }
+  // จัดชิดขอบ/กึ่งกลางของเฟรม
+  $$('[data-align]').forEach(button => button.addEventListener('click', () => {
+    const el = selectedElement(); if (!el || el.locked) return; const t = tf(el), mode = button.dataset.align;
+    patchElement(target => {
+      if (mode === 'left') setProp(target, 'x', 0); if (mode === 'center') setProp(target, 'x', Math.round((1920 - t.width) / 2)); if (mode === 'right') setProp(target, 'x', Math.round(1920 - t.width));
+      if (mode === 'top') setProp(target, 'y', 0); if (mode === 'middle') setProp(target, 'y', Math.round((1080 - t.height) / 2)); if (mode === 'bottom') setProp(target, 'y', Math.round(1080 - t.height));
+    });
+  }));
 
   /* ---------------------------------------------------------------- ไทม์ไลน์คีย์เฟรม */
   const sceneTl = () => api.sceneTimeline(activeScene());
@@ -568,6 +634,7 @@
     if (document.activeElement !== $('#kf-duration')) $('#kf-duration').value = String(+(D / 1000).toFixed(2));
     $('#kf-loop').checked = tl.loop;
     if (playhead > D) playhead = D;
+    $('#kf-outmark').hidden = !tl.outAt; $('#kf-inner').style.setProperty('--o', String(tl.outAt / D)); $('#kf-setout').classList.toggle('is-on', !!tl.outAt);
     const step = D <= 3000 ? 500 : D <= 8000 ? 1000 : D <= 20000 ? 2000 : 5000;
     let ticks = '';
     for (let t = 0; t <= D + 1; t += step / 2) ticks += t % step ? `<span class="kf-tick minor" style="left:${pct(t)}"></span>` : `<span class="kf-tick" style="left:${pct(t)}">${t / 1000}s</span>`;
@@ -656,6 +723,12 @@
     seek(t); mutate(next => { const el = findElementIn(next, selectedId); if (el) upsertKey(el, prop, t, api.valueAt(el, prop, t)); }); selectedKey = { id: selectedId, prop, t }; renderTimeline();
   });
   $('#kf-play').addEventListener('click', togglePlay);
+  $('#kf-setout').addEventListener('click', () => {
+    const tl = sceneTl(), at = snapT(playhead), remove = tl.outAt && Math.abs(tl.outAt - at) < FRAME;
+    if (!remove && (at <= 0 || at >= tl.duration)) { tell('เลื่อนหัวอ่านไปยังจุดที่ต้องการให้เริ่มขาออกก่อน (ระหว่างต้นกับท้ายไทม์ไลน์)'); return; }
+    mutate(next => { const scene = next.scenes.find(item => item.id === next.activeSceneId); const t = { ...(scene.timeline || { duration: 3000 }) }; if (remove) delete t.outAt; else t.outAt = at; scene.timeline = t; });
+    tell(remove ? 'ลบจุด Out แล้ว' : 'ตั้งจุด Out แล้ว — Take เล่นถึงจุดนี้แล้วค้าง · Clear เล่นช่วงที่เหลือก่อนเอาออก');
+  });
   $('#kf-start').addEventListener('click', () => { stopPlay(); seek(0); });
   $('#kf-duration').addEventListener('change', event => {
     const ms = Math.round(Math.max(0.5, Math.min(60, Number(event.target.value) || 3)) * 1000);
@@ -699,7 +772,7 @@
     } else if (msg.type === 'document:ack') { revision = Math.max(revision, Number(msg.revision) || revision); setSaveState('บันทึกแล้ว'); }
     else if (msg.type === 'document:update' && msg.document) { doc = api.sanitize(msg.document); revision = Number(msg.revision) || revision; renderAll(); }
     else if (msg.type === 'document:rollback') { doc = api.sanitize(msg.document || doc); renderAll(); persistDraft(); tell(msg.message || 'WebMix ปฏิเสธการบันทึก CG'); }
-    else if (msg.type === 'onair:state' || msg.type === 'state') { isOnAir = !!msg.visible; isStaged = !!msg.staged; if (Number.isInteger(msg.slot) && msg.slot >= 0) currentSlot = msg.slot; renderAll(); }
+    else if (msg.type === 'onair:state' || msg.type === 'state') { isOnAir = !!msg.visible; isStaged = !!msg.staged; if (msg.outro) tell('กำลังเล่นแอนิเมชันขาออก — กด Clear อีกครั้งเพื่อเอาออกทันที'); if (Number.isInteger(msg.slot) && msg.slot >= 0) currentSlot = msg.slot; renderAll(); }
     else if (msg.type === 'disconnect') { connected = false; isOnAir = false; isStaged = false; renderConnectionState(); renderAll(); tell(msg.message || 'ตัดการเชื่อมต่อจาก WebMix'); }
     else if (msg.type === 'error') { tell(msg.message || 'WebMix ทำรายการไม่สำเร็จ'); }
   });
