@@ -32,7 +32,9 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.click('#seg-transition [data-value=stinger]');
   await p.waitForSelector('[data-st-pick]');
   ok('choosing STING without a video opens the stinger dialog', true);
-  const fc2 = p.waitForEvent('filechooser'); await p.click('[data-st-pick]'); await (await fc2).setFiles(`${S}/sting.webm`);
+  const fc2 = p.waitForEvent('filechooser'); await p.click('[data-st-pick]'); const chooser = await fc2;
+  ok('the file picker lists .webm explicitly (macOS greys out WebM under video/* alone)', /\.webm/.test(await chooser.element().evaluate(e => e.accept)) && /\.mov/.test(await chooser.element().evaluate(e => e.accept)));
+  await chooser.setFiles(`${S}/sting.webm`);
   await p.evaluate(() => { const r = document.querySelector('.modal input[name=cutAt]'); r.value = 50; r.dispatchEvent(new Event('input')); });
   await p.click('.modal-foot .btn-primary');
   await p.waitForFunction(() => window.webmix.stinger.ready, null, { timeout: 5000 }).catch(() => {});
@@ -93,6 +95,27 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await shot('stinger-dialog.png');
   await p.click('.modal-foot button:has-text("ยกเลิก")');
   await shot('transitions.png');
+  // จำลอง macOS: WebM ที่ไม่มีพื้นโปร่งใส (เหมือน WKWebView ที่ทิ้ง alpha) → เตือนให้ใช้ .mov · WebM ที่โปร่งใส → ไม่เตือน
+  const opaque = `${S}/sting-opaque.webm`;
+  if (!require('fs').existsSync(opaque)) require('child_process').spawnSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=0x00ff00:s=160x90:r=30:d=1', '-c:v', 'libvpx-vp9', '-y', opaque]);
+  const macTry = async file => {
+    const mp = await b.newPage(); await mp.addInitScript(() => Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel' }));
+    mp.on('pageerror', e => errs.push('mac ' + e.message));
+    await mp.goto('http://localhost:8765/index.html'); await mp.evaluate(() => localStorage.setItem('webmix:onboarded', '1')); await mp.reload(); await mp.waitForTimeout(700);
+    await mp.click('#seg-transition [data-value=stinger]'); await mp.waitForSelector('[data-st-pick]');
+    const hint = /\.mov/.test(await mp.textContent('.modal'));
+    const fc = mp.waitForEvent('filechooser'); await mp.click('[data-st-pick]'); await (await fc).setFiles(file);
+    await mp.click('.modal-foot .btn-primary');
+    await mp.waitForFunction(() => window.webmix.stinger.ready, null, { timeout: 5000 }).catch(() => {});
+    await mp.waitForTimeout(1800);
+    const warned = await mp.evaluate(() => [...document.querySelectorAll('.toast')].some(t => /โปร่งใสของไฟล์ WebM/.test(t.textContent)));
+    const ready = await mp.evaluate(() => window.webmix.stinger.ready && window.webmix.stinger.el.currentTime === 0);
+    await mp.close(); return { hint, warned, ready };
+  };
+  const mo = await macTry(opaque), ma = await macTry(`${S}/sting.webm`);
+  ok('Mac: the dialog mentions .mov for transparency', mo.hint);
+  ok('Mac: a WebM whose transparency is lost gets a .mov suggestion (still usable, rewound)', mo.warned && mo.ready, JSON.stringify(mo));
+  ok('Mac: a WebM with working transparency gets no warning', !ma.warned && ma.ready, JSON.stringify(ma));
   ok('no page errors', errs.length === 0, JSON.stringify(errs));
   console.log(results.join('\n'));
   await b.close();

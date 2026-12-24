@@ -297,7 +297,7 @@
               const b = e.target.closest('[data-pl]');
               if (!b) return;
               const act = b.dataset.pl, i = +(b.closest('[data-i]')?.dataset.i ?? -1);
-              if (act === 'add') { pickFiles('video/*,image/*,audio/*', files => playlist.addFiles(inp, files).then(() => { redraw(); playlist.durations(inp, durDone); })); return; }
+              if (act === 'add') { pickFiles('video/*,.webm,.mkv,.mov,.m4v,image/*,audio/*', files => playlist.addFiles(inp, files).then(() => { redraw(); playlist.durations(inp, durDone); })); return; }
               if (act === 'up' || act === 'down') playlist.move(inp, i, act === 'up' ? -1 : 1);
               else if (act === 'del') playlist.remove(inp, i);
               else if (act === 'play') { L.playing = true; playlist.go(inp, i, true); }
@@ -360,7 +360,7 @@
       audio().ensure();
       const n = inputs.filter(i => i.type === 'playlist').length + 1;
       const inp = playlist.create({ name: `PLAYLIST ${n}` });
-      pickFiles('video/*,image/*,audio/*', files => playlist.addFiles(inp, files));
+      pickFiles('video/*,.webm,.mkv,.mov,.m4v,image/*,audio/*', files => playlist.addFiles(inp, files));
       return inp;
     }
 

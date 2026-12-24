@@ -1775,6 +1775,27 @@
 
   /* ---- Stinger: วิดีโอ (ควรเป็น WebM ที่มีพื้นโปร่งใส) เล่นทับ Program ตอนกด AUTO แล้วสลับภาพตรงจุดตัด
      ใช้ความยาววิดีโอเป็นความยาวทรานซิชัน · เลื่อน T-Bar เองจะสลับที่จุดตัดโดยไม่เล่นวิดีโอ */
+  // ตัวเลือกไฟล์วิดีโอ: ระบุนามสกุลด้วย — macOS ไม่นับ .webm / .mkv เป็น video/* (ไฟล์เป็นสีเทาเลือกไม่ได้)
+  const VIDEO_ACCEPT = 'video/*,.webm,.mkv,.mov,.mp4,.m4v,.ogv';
+  const isMac = /Mac/i.test(navigator.platform || navigator.userAgent) && !isIOS;
+  // พื้นโปร่งใสหายไหม: ดูเฟรมช่วงต้น (ปกติยังไม่ทับเต็มจอ) ว่ามีพิกเซลโปร่งใสบ้างหรือไม่
+  function videoHasAlpha(v) {
+    return new Promise(res => {
+      const check = () => {
+        try {
+          const c = document.createElement('canvas'); c.width = 64; c.height = 36;
+          const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(v, 0, 0, 64, 36);
+          const d = x.getImageData(0, 0, 64, 36).data;
+          for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return res(true);
+          res(false);
+        } catch (e) { res(true); }
+      };
+      const t = Math.min(0.1, (v.duration || 1) * 0.04);
+      v.addEventListener('seeked', check, { once: true });
+      try { v.currentTime = t; } catch (e) { res(true); }
+      setTimeout(() => res(true), 1500);
+    });
+  }
   const stinger = { el: null, url: '', ready: false, stallMs: 3000 };
   function loadStinger(file) {
     if (stinger.el) { stinger.el.pause(); stinger.el.removeAttribute('src'); stinger.el.load(); }
@@ -1802,7 +1823,7 @@
     const r = await dialog({
       title: 'Stinger — วิดีโอเปลี่ยนภาพ',
       body: `
-        <p class="note">เลือกวิดีโอสั้น ๆ (1–3 วินาที) แนะนำ WebM ที่มีพื้นโปร่งใส · กด AUTO แล้ววิดีโอจะเล่นทับจอ และสลับภาพตรงจุดที่วิดีโอปิดจอเต็ม</p>
+        <p class="note">เลือกวิดีโอสั้น ๆ (1–3 วินาที) แนะนำ WebM ที่มีพื้นโปร่งใส · กด AUTO แล้ววิดีโอจะเล่นทับจอ และสลับภาพตรงจุดที่วิดีโอปิดจอเต็ม</p>${isMac ? '<p class="note">Mac: ถ้าพื้นโปร่งใสของ WebM ไม่แสดง ให้ใช้ไฟล์ .mov (HEVC with Alpha หรือ ProRes 4444)</p>' : ''}
         <div class="field"><span>ไฟล์วิดีโอ</span><div class="st-file"><button type="button" class="btn" data-st-pick>เลือกไฟล์…</button> <b class="st-name">${esc(settings.stinger.name || 'ยังไม่ได้เลือก')}</b></div></div>
         <label class="field"><span>จุดสลับภาพ <b class="st-cut">${Math.round(settings.stinger.cutAt * 100)}%</b> ของความยาววิดีโอ</span><input type="range" name="cutAt" min="5" max="95" step="1" value="${Math.round(settings.stinger.cutAt * 100)}"></label>
         <p class="note st-len">${stinger.ready ? `ความยาว ${stinger.el.duration.toFixed(1)} วินาที` : ''}</p>`,
@@ -1812,7 +1833,7 @@
         cut.addEventListener('input', () => { $('.st-cut', modal).textContent = cut.value + '%'; });
         $('[data-st-pick]', modal).addEventListener('click', () => {
           const fi = document.createElement('input');
-          fi.type = 'file'; fi.accept = 'video/*';
+          fi.type = 'file'; fi.accept = VIDEO_ACCEPT;
           fi.onchange = () => {
             picked = fi.files[0] || null;
             if (picked) { $('.st-name', modal).textContent = picked.name; $('.st-len', modal).textContent = ''; }
@@ -1823,7 +1844,14 @@
     });
     if (r?.value !== 'save') return false;
     if (picked) {
-      if (!(await loadStinger(picked))) { toast(`เปิดวิดีโอ “${picked.name}” ไม่ได้ — ลองไฟล์ WebM หรือ MP4`, 'error'); return false; }
+      if (!(await loadStinger(picked))) {
+        toast(isMac && /\.webm$/i.test(picked.name) ? `macOS เครื่องนี้เปิด WebM “${picked.name}” ไม่ได้ — ใช้ไฟล์ .mov (HEVC พร้อมพื้นโปร่งใส) หรือ MP4 แทน` : `เปิดวิดีโอ “${picked.name}” ไม่ได้ — ลองไฟล์ WebM หรือ MP4`, 'error', 8000);
+        return false;
+      }
+      // macOS เล่น WebM ได้แต่ไม่รองรับพื้นโปร่งใสของ WebM (ภาพจะทับเต็มจอ) → แนะนำ .mov HEVC + alpha
+      if (isMac && /\.webm$/i.test(picked.name) && !(await videoHasAlpha(stinger.el)))
+        toast('macOS แสดงพื้นโปร่งใสของไฟล์ WebM ไม่ได้ — ถ้าวิดีโอทับเต็มจอ ให้ส่งออกเป็น .mov (HEVC with Alpha / ProRes 4444) แทน', 'warn', 9000);
+      stopStinger();
       settings.stinger.name = picked.name.slice(0, 80);
       mediaStore.put('stinger', picked).then(ok => { if (!ok) toast('พื้นที่ในเบราว์เซอร์ไม่พอเก็บไฟล์ Stinger — เปิดหน้าใหม่แล้วต้องเลือกอีกครั้ง', 'warn', 6000); });
     }
@@ -2576,7 +2604,7 @@
         if (k === 'cam') openCameraDialog();
         else if (k === 'screen') addScreen();
         else if (k === 'phone') showWirelessDialog();
-        else if (k === 'file') pickFiles('video/*,image/*,application/pdf', files => addDroppedFiles(files));
+        else if (k === 'file') pickFiles(VIDEO_ACCEPT + ',image/*,application/pdf', files => addDroppedFiles(files));
         else $('[data-action=add-menu]')?.click();
       });
     }
@@ -3634,7 +3662,7 @@
     if (inp.type === 'slides') return pickFiles('application/pdf,.pdf', files => { if (!inp.removed) loadSlides(inp, files[0], true); });
     if (inp.type === 'media' || inp.type === 'image') {
       const el = document.createElement('input');
-      el.type = 'file'; el.accept = inp.type === 'media' ? 'video/*,audio/*' : 'image/*';
+      el.type = 'file'; el.accept = inp.type === 'media' ? VIDEO_ACCEPT + ',audio/*' : 'image/*';
       pool.appendChild(el);
       el.onchange = () => {
         const file = el.files[0];
@@ -5890,7 +5918,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         });
         const cutIn = f.cutAt;
         cutIn.addEventListener('input', () => { $('.st-cut', modal).textContent = cutIn.value + '%'; });
-        $('[data-st-pick]', modal).addEventListener('click', () => pickFiles('video/*', files => { stPicked = files[0] || null; if (stPicked) $('.st-name', modal).textContent = stPicked.name; }));
+        $('[data-st-pick]', modal).addEventListener('click', () => pickFiles(VIDEO_ACCEPT, files => { stPicked = files[0] || null; if (stPicked) $('.st-name', modal).textContent = stPicked.name; }));
         // “ล้างคลิป” ไม่ปิดหน้าต่าง
         const cb = [...$$('.modal-foot .btn', modal)].find(b => b.dataset.label === 'ล้างคลิป');
         const cc = cb.cloneNode(true); cb.replaceWith(cc);
@@ -11297,7 +11325,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       ['grid', 'ซีน / แบ่งจอ', 'หลายแหล่งภาพในจอเดียว: คู่กัน ภาพซ้อนมุม 3–4 ช่อง', addSceneInput],
       ['restart', 'Instant Replay', 'ย้อนดูช็อตเด็ด 5–20 วินาทีล่าสุด เล่นสโลว์ได้', addReplayInput]]],
     ['ไฟล์', [
-      ['film', 'ไฟล์วิดีโอ', 'MP4 / WebM จากเครื่องนี้', () => pickFiles('video/*', addVideoFiles)],
+      ['film', 'ไฟล์วิดีโอ', 'MP4 / WebM จากเครื่องนี้', () => pickFiles(VIDEO_ACCEPT, addVideoFiles)],
       ['repeat', 'Playlist', 'วิดีโอและรูปหลายไฟล์เล่นต่อกัน', addPlaylist],
       ['image', 'ภาพนิ่ง / โลโก้', 'PNG พื้นโปร่งใสใช้เป็นโลโก้มุมจอได้', () => pickFiles('image/*', addImageFiles)],
       ['globe', 'สไลด์ Canva', 'วางลิงก์การนำเสนอจาก Canva แล้วใช้เป็นแหล่งภาพ', () => addCanvaInput()],

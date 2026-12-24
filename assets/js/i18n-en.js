@@ -3154,5 +3154,8 @@
     "ยังไม่มีกราฟิก CG — เปิด CG Studio เพื่อสร้างก่อน หรือเปิดแผงไว้รอได้": "No CG graphics yet \u2014 open CG Studio to create one, or keep the panel open and wait",
     "ลากเพื่อปรับความกว้าง · ดับเบิลคลิก = ค่าเริ่มต้น": "Drag to resize the width · double-click = default",
     "ลากเพื่อปรับความสูง · ดับเบิลคลิก = ค่าเริ่มต้น": "Drag to resize the height · double-click = default",
+    "Mac: ถ้าพื้นโปร่งใสของ WebM ไม่แสดง ให้ใช้ไฟล์ .mov (HEVC with Alpha หรือ ProRes 4444)": "Mac: if the WebM transparency doesn't show, use a .mov file (HEVC with Alpha or ProRes 4444)",
+    "macOS เครื่องนี้เปิด WebM “{}” ไม่ได้ — ใช้ไฟล์ .mov (HEVC พร้อมพื้นโปร่งใส) หรือ MP4 แทน": "This Mac can't open the WebM “{1}” — use a .mov (HEVC with transparency) or MP4 instead",
+    "macOS แสดงพื้นโปร่งใสของไฟล์ WebM ไม่ได้ — ถ้าวิดีโอทับเต็มจอ ให้ส่งออกเป็น .mov (HEVC with Alpha / ProRes 4444) แทน": "macOS can't show WebM transparency — if the video covers the whole screen, export it as .mov (HEVC with Alpha / ProRes 4444) instead",
   });
 })(window.WebMix = window.WebMix || {});
