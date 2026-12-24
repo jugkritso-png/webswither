@@ -95,6 +95,7 @@ const until = async (fn, ms = 6000) => { const end = Date.now() + ms; while (Dat
     const a = d.scenes[0].elements[0].anim;
     return JSON.stringify(a.x) === '[{"t":0,"v":1,"e":"ease"},{"t":100,"v":5,"e":"ease"},{"t":900,"v":10,"e":"ease"}]' && !a.evil && a.opacity[0].v === 100 && d.scenes[0].timeline.duration === 60000 && d.scenes[0].timeline.loop === true;
   }));
+  ok('icons are one SVG line set (no text glyphs)', await cg.evaluate(() => document.querySelectorAll('svg.ic').length > 20 && !/[↶↷＋⏮⏱◆⌫↖▭▧≋🔒◉○⧉]/.test(document.body.innerText)));
   ok('no page errors', errs.length === 0, JSON.stringify(errs));
   console.log(results.join('\n')); await b.close();
 })().catch(e => { console.log(results.join('\n')); console.error('CRASH', e.message); process.exit(1); });

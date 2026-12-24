@@ -18,11 +18,11 @@
     <label class="doc-name"><span>PROJECT</span><input id="doc-name" value="กราฟิกใหม่" maxlength="80" aria-label="ชื่อโปรเจกต์ CG"></label>
     <div class="connection"><i id="connection-dot"></i><span id="connection-text">โหมดออกแบบ</span><small id="save-state">บันทึกในเครื่อง</small></div>
     <div class="top-actions">
-      <button id="undo" class="icon-button" title="เลิกทำ" disabled>↶</button>
-      <button id="redo" class="icon-button" title="ทำซ้ำ" disabled>↷</button>
-      <button id="save-project" class="button quiet">บันทึก</button>
-      <button id="export-project" class="button quiet">ส่งออก</button>
-      <button id="import-project" class="button quiet">นำเข้า</button>
+      <button id="undo" class="icon-button" title="เลิกทำ" disabled><i class="ic" data-ic="undo"></i></button>
+      <button id="redo" class="icon-button" title="ทำซ้ำ" disabled><i class="ic" data-ic="redo"></i></button>
+      <button id="save-project" class="button quiet"><i class="ic" data-ic="save"></i>บันทึก</button>
+      <button id="export-project" class="button quiet"><i class="ic" data-ic="download"></i>ส่งออก</button>
+      <button id="import-project" class="button quiet"><i class="ic" data-ic="upload"></i>นำเข้า</button>
       <input id="import-file" type="file" accept=".json,application/json" hidden>
       <select id="library" class="library" aria-label="เปิดแบบที่บันทึก"><option value="">แบบที่บันทึก</option></select>
     </div>
@@ -31,16 +31,16 @@
     <aside class="left-panel">
       <div class="panel-tabs"><button class="tab is-active" data-left-tab="layers">ELEMENTS</button><button class="tab" data-left-tab="templates">TEMPLATES</button></div>
       <section id="layers-panel" class="left-section">
-        <div class="section-label"><span>SCENES</span><button id="add-scene" class="tiny-button" title="เพิ่ม Scene">＋</button></div>
+        <div class="section-label"><span>SCENES</span><button id="add-scene" class="tiny-button" title="เพิ่ม Scene"><i class="ic" data-ic="plus"></i></button></div>
         <div id="scene-list" class="scene-list"></div>
-        <div class="section-label element-heading"><span>ELEMENTS</span><button id="add-text" class="tiny-button" title="เพิ่มข้อความ">＋</button></div>
+        <div class="section-label element-heading"><span>ELEMENTS</span><button id="add-text" class="tiny-button" title="เพิ่มข้อความ"><i class="ic" data-ic="plus"></i></button></div>
         <div id="element-tree" class="element-tree"></div>
         <div class="block-label">ADD BUILDING BLOCK</div>
         <div class="block-grid">
-          <button data-add="text"><b>T</b><span>Text</span></button>
-          <button data-add="shape"><b>▭</b><span>Shape</span></button>
-          <button data-add="image"><b>▧</b><span>Image</span></button>
-          <button data-add="ticker"><b>≋</b><span>Ticker</span></button>
+          <button data-add="text"><b><i class="ic" data-ic="type"></i></b><span>Text</span></button>
+          <button data-add="shape"><b><i class="ic" data-ic="square"></i></b><span>Shape</span></button>
+          <button data-add="image"><b><i class="ic" data-ic="image"></i></b><span>Image</span></button>
+          <button data-add="ticker"><b><i class="ic" data-ic="ticker"></i></b><span>Ticker</span></button>
         </div>
         <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
       </section>
@@ -60,8 +60,8 @@
 
     <section class="center-panel">
       <div class="canvas-toolbar">
-        <div class="tool-group"><button class="tool is-active" title="เลือก / ย้าย">↖</button><span class="toolbar-divider"></span><span class="canvas-dimension">1920 × 1080</span></div>
-        <div class="tool-group"><label class="guide-toggle"><input id="safe-guides" type="checkbox" checked> Safe area</label><button id="zoom-out" class="icon-button" title="ย่อ">−</button><span id="zoom-label">Fit</span><button id="zoom-in" class="icon-button" title="ขยาย">＋</button></div>
+        <div class="tool-group"><button class="tool is-active" title="เลือก / ย้าย"><i class="ic" data-ic="pointer"></i></button><span class="toolbar-divider"></span><span class="canvas-dimension">1920 × 1080</span></div>
+        <div class="tool-group"><label class="guide-toggle"><input id="safe-guides" type="checkbox" checked> Safe area</label><button id="zoom-out" class="icon-button" title="ย่อ"><i class="ic" data-ic="minus"></i></button><span id="zoom-label">Fit</span><button id="zoom-in" class="icon-button" title="ขยาย"><i class="ic" data-ic="plus"></i></button></div>
       </div>
       <div class="canvas-stage-wrap"><div id="canvas-stage" class="canvas-stage"><canvas id="preview" width="1920" height="1080"></canvas><div id="selection-box" class="selection-box" hidden><span class="handle nw"></span><span class="handle ne"></span><span class="handle sw"></span><span class="handle se"></span></div><div id="safe-overlay" class="safe-overlay"><span>TITLE SAFE 90%</span><i class="action-safe"><span>ACTION SAFE 93%</span></i></div></div></div>
       <div class="canvas-footer"><span>TRANSPARENT OUTPUT · 16:9</span><span>ลากวัตถุเพื่อจัดตำแหน่ง · ปรับขนาดจากมุมกรอบ</span><span id="canvas-zoom">100%</span></div>
@@ -69,16 +69,16 @@
         <div class="dock-tabs"><button class="dock-tab is-active" data-dock="timeline">TIMELINE · KEYFRAMES</button><button class="dock-tab" data-dock="scenes">SCENES · TRANSITIONS</button></div>
         <section id="kf-panel" class="kf-panel">
           <div class="kf-bar">
-            <button id="kf-start" class="tool" title="กลับไปต้น (Home)">⏮</button><button id="kf-play" class="tool kf-play" title="เล่น / หยุด (Space)">▶</button>
+            <button id="kf-start" class="tool" title="กลับไปต้น (Home)"><i class="ic" data-ic="skipBack"></i></button><button id="kf-play" class="tool kf-play" title="เล่น / หยุด (Space)"><i class="ic" data-ic="play"></i></button>
             <span id="kf-time" class="kf-time">00:00.00</span>
             <label class="kf-num" title="ความยาวแอนิเมชันของ Scene นี้">ยาว <input id="kf-duration" type="number" min="0.5" max="60" step="0.5" value="3"> s</label>
             <label class="kf-check"><input id="kf-loop" type="checkbox"> วนซ้ำ</label>
             <span class="kf-sep"></span>
-            <select id="kf-preset" title="ใส่แอนิเมชันสำเร็จรูปให้ชิ้นที่เลือก เริ่มที่หัวอ่าน"><option value="">✦ Preset…</option><option value="fly-left">บินเข้าจากซ้าย</option><option value="fly-right">บินเข้าจากขวา</option><option value="rise">ลอยขึ้น</option><option value="fade-in">ค่อยๆ ปรากฏ</option><option value="pop">เด้งขึ้น (Pop)</option><option value="wipe-in">ขยายจากซ้าย (Wipe)</option><option value="fade-out">ค่อยๆ หายตอนท้าย</option></select>
-            <button id="kf-addkey" class="button quiet" title="ใส่คีย์ทุกค่าของชิ้นที่เลือก ณ หัวอ่าน">◆ คีย์ทุกค่า</button>
+            <select id="kf-preset" title="ใส่แอนิเมชันสำเร็จรูปให้ชิ้นที่เลือก เริ่มที่หัวอ่าน"><option value="">Preset…</option><option value="fly-left">บินเข้าจากซ้าย</option><option value="fly-right">บินเข้าจากขวา</option><option value="rise">ลอยขึ้น</option><option value="fade-in">ค่อยๆ ปรากฏ</option><option value="pop">เด้งขึ้น (Pop)</option><option value="wipe-in">ขยายจากซ้าย (Wipe)</option><option value="fade-out">ค่อยๆ หายตอนท้าย</option></select>
+            <button id="kf-addkey" class="button quiet" title="ใส่คีย์ทุกค่าของชิ้นที่เลือก ณ หัวอ่าน"><i class="ic" data-ic="keyAll"></i>คีย์ทุกค่า</button>
             <span class="kf-sep"></span>
             <label class="kf-num">Easing <select id="kf-ease" disabled><option value="ease">Ease (นุ่ม)</option><option value="linear">Linear</option><option value="in">Ease In</option><option value="out">Ease Out</option><option value="back">Back (เด้ง)</option><option value="hold">Hold (ค้าง)</option></select></label>
-            <button id="kf-delkey" class="button quiet" disabled title="ลบคีย์ที่เลือก (Delete)">ลบคีย์</button>
+            <button id="kf-delkey" class="tool" disabled title="ลบคีย์ที่เลือก (Delete)" aria-label="ลบคีย์"><i class="ic" data-ic="trash"></i></button>
           </div>
           <div id="kf-scroll" class="kf-scroll"><div id="kf-inner" class="kf-inner">
             <div class="kf-row kf-ruler-row"><div class="kf-name kf-corner">LAYER / PROPERTY</div><div id="kf-ruler" class="kf-track kf-ruler"></div></div>
@@ -87,7 +87,7 @@
           </div></div>
         </section>
         <div id="scenes-panel" class="dock-row" hidden>
-        <section class="scenes-dock"><div class="dock-head"><b>SCENES</b><button id="add-scene-bottom" class="tiny-button" title="เพิ่ม Scene">＋</button></div><div id="scene-cards" class="scene-cards"></div></section>
+        <section class="scenes-dock"><div class="dock-head"><b>SCENES</b><button id="add-scene-bottom" class="tiny-button" title="เพิ่ม Scene"><i class="ic" data-ic="plus"></i></button></div><div id="scene-cards" class="scene-cards"></div></section>
         <section class="timeline-dock"><div class="dock-head"><b>PLAYOUT TRANSITIONS</b><span>IN · HOLD · OUT</span></div><div class="timeline-controls"><label>IN<select id="transition-in"><option value="fade">Fade</option><option value="cut">Cut</option><option value="wipe">Wipe</option><option value="zoom">Zoom</option><option value="slide-left">Slide Left</option><option value="slide-right">Slide Right</option><option value="slide-up">Slide Up</option><option value="slide-down">Slide Down</option></select></label><div class="hold-track"><span>HOLD</span><i></i></div><label>OUT<select id="transition-out"><option value="fade">Fade</option><option value="cut">Cut</option><option value="wipe">Wipe</option><option value="zoom">Zoom</option><option value="slide-left">Slide Left</option><option value="slide-right">Slide Right</option><option value="slide-up">Slide Up</option><option value="slide-down">Slide Down</option></select></label><label class="duration-field">DURATION<input id="transition-duration" type="number" min="150" max="3000" step="50" value="500"> ms</label></div></section>
         </div>
       </div>
@@ -95,7 +95,7 @@
       <div id="toast" role="status" aria-live="polite"></div>
     </section>
 
-    <aside class="inspector-panel"><div class="inspector-head"><div><span class="eyebrow">PROPERTIES</span><h2 id="inspector-title">Document</h2></div><button id="delete-element" class="tiny-button danger" title="ลบ Element" hidden>⌫</button></div>
+    <aside class="inspector-panel"><div class="inspector-head"><div><span class="eyebrow">PROPERTIES</span><h2 id="inspector-title">Document</h2></div><button id="delete-element" class="tiny-button danger" title="ลบ Element" hidden><i class="ic" data-ic="trash"></i></button></div>
       <div id="document-inspector" class="inspector-content">
         <label class="field"><span>ชื่อ Package</span><input id="inspector-doc-name" maxlength="80"></label>
         <div class="inspector-note">เลือก element ในรายการหรือบน canvas เพื่อแก้ไขตำแหน่งและรูปแบบ</div>

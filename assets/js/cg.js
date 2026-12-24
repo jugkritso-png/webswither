@@ -34,7 +34,7 @@
     scenes: [{ id: 'scene-main', name: 'Lower Third', elements: templateElements('lower-third', { headline: tr('ชื่อผู้พูด'), subtitle: tr('หัวข้อ / ตำแหน่ง'), accent: '#ef4444', secondary: '#111827', text: '#ffffff' }) }]
   });
   function makeElement(type, name, x, y, width, height, style = {}, content = {}) {
-    return { id: uid(), type, name, visible: true, locked: false, transform: { x, y, width, height, rotation: 0 }, style, content };
+    return { id: uid(), type, name: tr(name), visible: true, locked: false, transform: { x, y, width, height, rotation: 0 }, style, content };
   }
   // เทมเพลตแบบงานข่าว / ถ่ายทอดสด: อยู่ในเขต Title Safe 90% (x 96–1824, y 54–1026) · พื้นไล่สีโปร่งเล็กน้อย · แถบสีเน้น
   // ตัวอักษรย่อให้พอดีช่อง (ไม่บีบให้ผิดรูป) และอยู่กึ่งกลางแนวตั้ง · คำกำกับตัวพิมพ์ใหญ่ เว้นระยะตัวอักษร

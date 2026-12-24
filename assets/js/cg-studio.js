@@ -15,6 +15,38 @@
   const FRAME = 1000 / 30;
   const PROP_LABEL = { x: 'Position X', y: 'Position Y', width: 'Width', height: 'Height', rotation: 'Rotation', opacity: 'Opacity', scale: 'Scale' };
   const tf = element => api.resolve(element, playhead);
+  // ไอคอนเส้น (กริด 24 px เส้น 2 px แบบชุดไอคอนสากล) — ใช้แทนอักขระพิเศษที่แต่ละเครื่องวาดไม่เหมือนกัน
+  const ICONS = {
+    undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+    redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
+    save: '<path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8"/><path d="M7 21v-7h10v7"/>',
+    download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>',
+    upload: '<path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>',
+    plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+    minus: '<path d="M5 12h14"/>',
+    pointer: '<path d="M4 4l7 16 2.5-6.5L20 11z"/>',
+    type: '<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>',
+    square: '<rect x="3" y="5" width="18" height="14" rx="2"/>',
+    image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',
+    ticker: '<path d="M3 6h18"/><path d="M3 12h12"/><path d="M3 18h9"/><path d="m18 15 3-3-3-3"/>',
+    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    eyeOff: '<path d="M10.7 5.1A9.7 9.7 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 3.1"/><path d="M6.6 6.6C3.7 8.4 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/><path d="m2 2 20 20"/>',
+    lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+    copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+    up: '<path d="m18 15-6-6-6 6"/>',
+    down: '<path d="m6 9 6 6 6-6"/>',
+    x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m6 6 1 14h10l1-14"/><path d="M10 11v5"/><path d="M14 11v5"/>',
+    skipBack: '<path d="M19 20 9 12l10-8z"/><path d="M5 19V5"/>',
+    play: '<path d="M7 4v16l13-8z" class="ic-fill"/>',
+    pause: '<rect x="6" y="4" width="4" height="16" rx="1" class="ic-fill"/><rect x="14" y="4" width="4" height="16" rx="1" class="ic-fill"/>',
+    stopwatch: '<circle cx="12" cy="14" r="7"/><path d="M12 14v-3"/><path d="M10 3h4"/><path d="M12 3v4"/>',
+    diamond: '<path d="M12 4 20 12 12 20 4 12z"/>',
+    keyAll: '<path d="M10 5 17 12 10 19 3 12z"/><path d="M19 3v6"/><path d="M16 6h6"/>'
+  };
+  const icon = (name, cls = '') => `<svg class="ic${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+  const typeIcon = type => icon(type === 'text' ? 'type' : type === 'ticker' ? 'ticker' : type === 'image' ? 'image' : 'square');
+  $$('i[data-ic]').forEach(node => { node.outerHTML = icon(node.dataset.ic); });
   let typeCheckpoint = 0, drag = null, syncTimer = 0, saveTimer = 0, rendering = false, animationRunning = false, lastAnimationFrame = 0;
   const snapshot = value => JSON.parse(JSON.stringify(value));
   const activeScene = () => doc.scenes.find(scene => scene.id === doc.activeSceneId) || doc.scenes[0];
@@ -81,7 +113,7 @@
   }
   function sceneMarkup(scene, compact = false) {
     const active = scene.id === doc.activeSceneId ? ' is-active' : '';
-    return `<div class="scene-entry${active}"><button class="${compact ? 'scene-card' : 'scene-chip'}${active}" data-scene-select="${escapeHtml(scene.id)}" title="ดับเบิลคลิกเพื่อเปลี่ยนชื่อ">${compact ? `<small>SCENE ${doc.scenes.indexOf(scene) + 1}</small><b>${escapeHtml(scene.name)}</b>` : escapeHtml(scene.name)}</button>${compact ? '' : `<span class="scene-actions"><button data-scene-copy="${escapeHtml(scene.id)}" title="ทำซ้ำ Scene">⧉</button><button data-scene-up="${escapeHtml(scene.id)}" title="เลื่อนขึ้น">↑</button><button data-scene-down="${escapeHtml(scene.id)}" title="เลื่อนลง">↓</button><button data-scene-delete="${escapeHtml(scene.id)}" title="ลบ Scene">×</button></span>`}</div>`;
+    return `<div class="scene-entry${active}"><button class="${compact ? 'scene-card' : 'scene-chip'}${active}" data-scene-select="${escapeHtml(scene.id)}" title="ดับเบิลคลิกเพื่อเปลี่ยนชื่อ">${compact ? `<small>SCENE ${doc.scenes.indexOf(scene) + 1}</small><b>${escapeHtml(scene.name)}</b>` : escapeHtml(scene.name)}</button>${compact ? '' : `<span class="scene-actions"><button data-scene-copy="${escapeHtml(scene.id)}" title="ทำซ้ำ Scene">${icon('copy')}</button><button data-scene-up="${escapeHtml(scene.id)}" title="เลื่อนขึ้น">${icon('up')}</button><button data-scene-down="${escapeHtml(scene.id)}" title="เลื่อนลง">${icon('down')}</button><button data-scene-delete="${escapeHtml(scene.id)}" title="ลบ Scene">${icon('x')}</button></span>`}</div>`;
   }
   function renderScenes() {
     $('#scene-list').innerHTML = doc.scenes.map(scene => sceneMarkup(scene)).join('');
@@ -89,7 +121,7 @@
   }
   function renderTree() {
     const ordered = [...elements()].sort((a, b) => b.transform.zIndex - a.transform.zIndex);
-    $('#element-tree').innerHTML = ordered.length ? ordered.map(element => `<div class="element-row${element.id === selectedId ? ' is-selected' : ''}" data-select-element="${escapeHtml(element.id)}"><button class="eye${element.visible ? '' : ' is-off'}" data-toggle-visible="${escapeHtml(element.id)}" title="แสดง/ซ่อน">${element.visible ? '◉' : '○'}</button><span class="layer-icon">${element.type === 'text' ? 'T' : element.type === 'ticker' ? '≋' : element.type === 'image' ? '▧' : '▭'}</span><span class="layer-name">${escapeHtml(element.name)}</span>${element.locked ? '<span class="lock">🔒</span>' : ''}</div>`).join('') : '<div class="empty-tree">Scene นี้ยังไม่มี elements<br>เพิ่ม Text, Shape, Image หรือ Ticker ด้านล่าง</div>';
+    $('#element-tree').innerHTML = ordered.length ? ordered.map(element => `<div class="element-row${element.id === selectedId ? ' is-selected' : ''}" data-select-element="${escapeHtml(element.id)}"><button class="eye${element.visible ? '' : ' is-off'}" data-toggle-visible="${escapeHtml(element.id)}" title="แสดง/ซ่อน">${icon(element.visible ? 'eye' : 'eyeOff')}</button><span class="layer-icon">${typeIcon(element.type)}</span><span class="layer-name">${escapeHtml(element.name)}</span>${element.locked ? `<span class="lock" title="ล็อกตำแหน่ง">${icon('lock')}</span>` : ''}</div>`).join('') : '<div class="empty-tree">Scene นี้ยังไม่มี elements<br>เพิ่ม Text, Shape, Image หรือ Ticker ด้านล่าง</div>';
   }
   function renderInspector() {
     const element = selectedElement(), documentMode = !element;
@@ -477,9 +509,9 @@
   function togglePlay() { playing ? stopPlay() : startPlay(); }
   function startPlay() {
     if (playhead >= duration() - 1) playhead = 0;
-    playing = true; playStart = performance.now() - playhead; $('#kf-play').textContent = '❚❚'; $('#kf-play').classList.add('is-on'); requestAnimationFrame(playLoop);
+    playing = true; playStart = performance.now() - playhead; $('#kf-play').innerHTML = icon('pause'); $('#kf-play').classList.add('is-on'); requestAnimationFrame(playLoop);
   }
-  function stopPlay() { if (!playing) return; playing = false; $('#kf-play').textContent = '▶'; $('#kf-play').classList.remove('is-on'); renderInspector(); }
+  function stopPlay() { if (!playing) return; playing = false; $('#kf-play').innerHTML = icon('play'); $('#kf-play').classList.remove('is-on'); renderInspector(); }
   function renderTimeline() {
     const tl = sceneTl(), D = tl.duration, pct = t => `${Math.min(100, t / D * 100)}%`;
     if (document.activeElement !== $('#kf-duration')) $('#kf-duration').value = String(+(D / 1000).toFixed(2));
@@ -490,27 +522,29 @@
     for (let t = 0; t <= D + 1; t += step / 2) ticks += t % step ? `<span class="kf-tick minor" style="left:${pct(t)}"></span>` : `<span class="kf-tick" style="left:${pct(t)}">${t / 1000}s</span>`;
     $('#kf-ruler').innerHTML = ticks;
     const ordered = [...elements()].sort((a, b) => b.transform.zIndex - a.transform.zIndex);
-    const icon = type => type === 'text' ? 'T' : type === 'ticker' ? '≋' : type === 'image' ? '▧' : '▭';
     let html = '';
     for (const el of ordered) {
       const times = [...new Set(Object.values(el.anim || {}).flatMap(keys => keys.map(k => k.t)))].sort((a, b) => a - b);
       const span = times.length > 1 ? `<span class="kf-span" style="left:${pct(times[0])};width:calc(${pct(times.at(-1))} - ${pct(times[0])})"></span>` : '';
       const isSel = el.id === selectedId;
-      html += `<div class="kf-row is-layer${isSel ? ' is-selected' : ''}" data-kf-layer="${escapeHtml(el.id)}"><div class="kf-name"><span class="kf-ic">${icon(el.type)}</span><span class="kf-label">${escapeHtml(el.name)}</span>${times.length ? `<small class="kf-val">${times.length}◆</small>` : ''}</div><div class="kf-track">${span}${times.map(t => `<i class="kf-key is-sum" style="left:${pct(t)}"></i>`).join('')}</div></div>`;
+      html += `<div class="kf-row is-layer${isSel ? ' is-selected' : ''}" data-kf-layer="${escapeHtml(el.id)}"><div class="kf-name"><span class="kf-ic">${typeIcon(el.type)}</span><span class="kf-label">${escapeHtml(el.name)}</span>${times.length ? `<small class="kf-val kf-count">${times.length}${icon('diamond', 'ic-sm ic-fill-all')}</small>` : ''}</div><div class="kf-track">${span}${times.map(t => `<i class="kf-key is-sum" style="left:${pct(t)}"></i>`).join('')}</div></div>`;
       if (!isSel) continue;
       for (const prop of api.animProps) {
         const keys = el.anim?.[prop] || [], on = keys.length > 0, here = keys.some(k => Math.abs(k.t - playhead) < 1);
         const pspan = keys.length > 1 ? `<span class="kf-span" style="left:${pct(keys[0].t)};width:calc(${pct(keys.at(-1).t)} - ${pct(keys[0].t)})"></span>` : '';
-        html += `<div class="kf-row is-prop" data-kf-prop="${prop}"><div class="kf-name"><button class="kf-btn${on ? ' is-on' : ''}" data-kf-watch="${prop}" title="${on ? 'ปิดแอนิเมชัน (ลบคีย์ทั้งหมด)' : 'เริ่มทำแอนิเมชัน (ใส่คีย์แรกที่หัวอ่าน)'}">⏱</button><span class="kf-label">${PROP_LABEL[prop]}</span><span class="kf-val" data-val="${prop}">${fmtVal(prop, api.valueAt(el, prop, playhead))}</span><button class="kf-btn kf-diamond-btn${here ? ' is-on' : ''}" data-kf-here="${prop}" title="เพิ่ม / ลบคีย์ที่หัวอ่าน">◆</button></div><div class="kf-track" data-kf-track="${prop}">${pspan}${keys.map(k => `<i class="kf-key${k.e === 'hold' ? ' is-hold' : ''}${selectedKey && selectedKey.id === el.id && selectedKey.prop === prop && selectedKey.t === k.t ? ' is-selected' : ''}" data-kf-key="${prop}" data-t="${k.t}" style="left:${pct(k.t)}" title="${fmtTime(k.t)} · ${fmtVal(prop, k.v)} · ${k.e}"></i>`).join('')}</div></div>`;
+        html += `<div class="kf-row is-prop" data-kf-prop="${prop}"><div class="kf-name"><button class="kf-btn${on ? ' is-on' : ''}" data-kf-watch="${prop}" title="${on ? 'ปิดแอนิเมชัน (ลบคีย์ทั้งหมด)' : 'เริ่มทำแอนิเมชัน (ใส่คีย์แรกที่หัวอ่าน)'}">${icon('stopwatch')}</button><span class="kf-label">${PROP_LABEL[prop]}</span><span class="kf-val" data-val="${prop}">${fmtVal(prop, api.valueAt(el, prop, playhead))}</span><button class="kf-btn kf-diamond-btn${here ? ' is-on' : ''}" data-kf-here="${prop}" title="เพิ่ม / ลบคีย์ที่หัวอ่าน">${icon('diamond', here ? 'ic-fill-all' : '')}</button></div><div class="kf-track" data-kf-track="${prop}">${pspan}${keys.map(k => `<i class="kf-key${k.e === 'hold' ? ' is-hold' : ''}${selectedKey && selectedKey.id === el.id && selectedKey.prop === prop && selectedKey.t === k.t ? ' is-selected' : ''}" data-kf-key="${prop}" data-t="${k.t}" style="left:${pct(k.t)}" title="${fmtTime(k.t)} · ${fmtVal(prop, k.v)} · ${k.e}"></i>`).join('')}</div></div>`;
       }
     }
-    $('#kf-rows').innerHTML = html || '<div class="kf-empty">Scene นี้ยังไม่มีชิ้นงาน — เพิ่ม Text / Shape / Image จากแผงซ้าย แล้วกด ⏱ ที่คุณสมบัติเพื่อเริ่มทำแอนิเมชัน</div>';
+    const scrollToSel = renderTimeline.lastSel !== selectedId; renderTimeline.lastSel = selectedId;
+    $('#kf-rows').innerHTML = html || '<div class="kf-empty">Scene นี้ยังไม่มีชิ้นงาน — เพิ่ม Text / Shape / Image จากแผงซ้าย แล้วกดนาฬิกาจับเวลาที่คุณสมบัติเพื่อเริ่มทำแอนิเมชัน</div>';
     if (selectedKey && selectedKey.id !== selectedId) selectedKey = null;
     const key = selectedKeyObj();
     if (selectedKey && !key) selectedKey = null;
     $('#kf-ease').disabled = $('#kf-delkey').disabled = !key;
     if (key) $('#kf-ease').value = key.e;
     $('#kf-addkey').disabled = $('#kf-preset').disabled = !selectedElement();
+    // เลือกชิ้นใหม่ → เลื่อนไทม์ไลน์ให้เห็นแถวคุณสมบัติของชิ้นนั้น
+    if (scrollToSel && selectedId) { const sc = $('#kf-scroll'), row = $('#kf-rows .is-layer.is-selected'); if (row && sc.clientHeight) sc.scrollTop = Math.max(0, row.offsetTop - 24); }
     updatePlayhead();
   }
   const timeAt = clientX => { const r = $('#kf-ruler').getBoundingClientRect(); return (clientX - r.left) / Math.max(1, r.width) * duration(); };
