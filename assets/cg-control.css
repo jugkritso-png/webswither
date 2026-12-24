@@ -2,7 +2,7 @@
 :root {
   color-scheme: dark;
   --bg: #141416; --panel: #1a1a1d; --panel2: #202023; --panel3: #252529;
-  --line: #2c2c31; --line2: #333339; --text: #E8ECF1; --muted: #a2a2aa; --dim: #656570;
+  --line: #2c2c31; --line2: #333339; --text: #E8ECF1; --muted: #a2a2aa; --dim: #8a8a94;
   --pgm: #E5484D; --pvw: #2EA36B; --blue: #2F6FE8; --amber: #F0B44C;
   --mono: "IBM Plex Mono", ui-monospace, monospace;
   font-family: "IBM Plex Sans Thai", Inter, system-ui, sans-serif;
