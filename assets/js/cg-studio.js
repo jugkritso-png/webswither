@@ -7,7 +7,7 @@
   const canvas = $('#preview'), ctx = canvas.getContext('2d'), stage = $('#canvas-stage'), selectionBox = $('#selection-box');
   const MAX_IMAGE_BYTES = 1024 * 1024;
   const MAX_EMBEDDED_IMAGE_CHARS = 1_500_000;
-  let doc = api.defaults(), selectedId = '', connected = false, isOnAir = false, isStaged = false, currentSlot = 0, revision = 0, zoom = 1, toastTimer = 0;
+  let doc = api.sanitize(api.defaults()), selectedId = '', connected = false, isOnAir = false, isStaged = false, currentSlot = 0, revision = 0, zoom = 1, toastTimer = 0;
   const undoStack = [];
   let redoStack = [];
   // ไทม์ไลน์: หัวอ่าน (ms) · กำลังเล่น · คีย์ที่เลือก { id, prop, t }
@@ -1065,4 +1065,49 @@
   renderAll(); fillLibrary();
   addEventListener('webmix-cg-image-ready', drawPreview);
   addEventListener('resize', positionSelection);
+  // ปรับขนาดเลย์เอาต์: ลากขอบแผงซ้าย / ขวา / ไทม์ไลน์ · ลูกศรเมื่อโฟกัส · ดับเบิลคลิก = ค่าเริ่มต้น · จำไว้ในเครื่อง
+  const layout = (() => {
+    const KEY = 'webmix:cg-layout', root = document.documentElement.style;
+    const LIM = { left: [200, 480, '--left-w'], right: [240, 520, '--right-w'], dock: [120, 560, '--dock-h'] };
+    let v = {}; try { v = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch {}
+    const max = k => {
+      const shell = $('.app-shell').getBoundingClientRect(), other = k === 'left' ? 'right' : 'left';
+      if (k === 'dock') return Math.min(LIM.dock[1], $('.center-panel').getBoundingClientRect().height - 48 - 26 - 68 - 26 - 160);
+      const otherW = $(other === 'left' ? '.left-panel' : '.inspector-panel').getBoundingClientRect().width;
+      return Math.min(LIM[k][1], shell.width - otherW - 420 - 16);
+    };
+    const apply = () => {
+      for (const [k, [lo, , cssVar]] of Object.entries(LIM)) {
+        if (Number.isFinite(v[k])) root.setProperty(cssVar, `${Math.round(Math.max(lo, Math.min(v[k], Math.max(lo, max(k)))))}px`); else root.removeProperty(cssVar);
+      }
+      requestAnimationFrame(positionSelection);
+    };
+    const save = () => { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch {} apply(); };
+    const size = k => k === 'left' ? $('.left-panel').getBoundingClientRect().width : k === 'right' ? $('.inspector-panel').getBoundingClientRect().width : $('.bottom-dock').getBoundingClientRect().height;
+    $$('.split').forEach(h => {
+      const k = h.dataset.split;
+      h.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault(); h.setPointerCapture(e.pointerId); h.classList.add('is-drag');
+        document.body.classList.add('is-resizing', k === 'dock' ? 'ry' : 'rx');
+        const start = k === 'dock' ? e.clientY : e.clientX, base = size(k);
+        const move = ev => {
+          const d = (k === 'dock' ? ev.clientY : ev.clientX) - start;
+          v[k] = base + (k === 'left' ? d : -d); apply();
+        };
+        const up = () => { h.removeEventListener('pointermove', move); h.classList.remove('is-drag'); document.body.classList.remove('is-resizing', 'rx', 'ry'); v[k] = Math.round(size(k)); save(); };
+        h.addEventListener('pointermove', move); h.addEventListener('pointerup', up, { once: true }); h.addEventListener('pointercancel', up, { once: true });
+      });
+      h.addEventListener('dblclick', () => { delete v[k]; save(); });
+      h.addEventListener('keydown', e => {
+        const step = e.shiftKey ? 40 : 10;
+        const dir = { ArrowLeft: k === 'left' ? -1 : 1, ArrowRight: k === 'left' ? 1 : -1, ArrowUp: 1, ArrowDown: -1 }[e.key];
+        if (!dir || (k === 'dock') !== (e.key === 'ArrowUp' || e.key === 'ArrowDown')) return;
+        e.preventDefault(); v[k] = Math.round(size(k)) + dir * step; save(); v[k] = Math.round(size(k)); save();
+      });
+    });
+    addEventListener('resize', apply);
+    apply();
+    return { get: () => ({ ...v }), reset() { v = {}; save(); } };
+  })();
 })();

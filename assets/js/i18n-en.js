@@ -3152,5 +3152,7 @@
     "ช่วงเวลา": "Period",
     "นาฬิกาการแข่ง": "Game clock",
     "ยังไม่มีกราฟิก CG — เปิด CG Studio เพื่อสร้างก่อน หรือเปิดแผงไว้รอได้": "No CG graphics yet \u2014 open CG Studio to create one, or keep the panel open and wait",
+    "ลากเพื่อปรับความกว้าง · ดับเบิลคลิก = ค่าเริ่มต้น": "Drag to resize the width · double-click = default",
+    "ลากเพื่อปรับความสูง · ดับเบิลคลิก = ค่าเริ่มต้น": "Drag to resize the height · double-click = default",
   });
 })(window.WebMix = window.WebMix || {});

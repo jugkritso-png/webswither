@@ -244,3 +244,26 @@ body { font-size: 13px; background: var(--bg); padding: 8px; display: flex; flex
 @media (max-width: 860px) { .ruler { display: none; } }
 .template-swatch.scorelive:after { left: 8px; top: 6px; width: 40px; height: 9px; background: #0f172a; border-radius: 2px; box-shadow: 14px 0 0 -1px #e11d2e, 0 11px 0 -2px #0f172a; }
 #text-content:disabled { opacity: .5; }
+/* ปรับขนาดเลย์เอาต์: ลากขอบแผงซ้าย / ขวา / ไทม์ไลน์ (จำไว้ในเครื่อง) */
+.split { display: none; }
+@media (min-width: 861px) {
+  .app-shell { grid-template-columns: var(--left-w, 272px) minmax(420px, 1fr) var(--right-w, 304px); }
+  .center-panel { grid-template-rows: 48px minmax(160px, 1fr) 26px var(--dock-h, 236px) 68px 26px; }
+  .left-panel { grid-column: 1; grid-row: 1; } .center-panel { grid-column: 2; grid-row: 1; } .inspector-panel { grid-column: 3; grid-row: 1; }
+  .bottom-dock { position: relative; }
+  .split { display: block; position: absolute; z-index: 30; touch-action: none; }
+  .split-x { position: relative; grid-row: 1; grid-column: 2; align-self: stretch; width: 10px; cursor: col-resize; }
+  .split-l { justify-self: start; margin-left: -9px; } .split-r { justify-self: end; margin-right: -9px; }
+  .split-y { left: 0; right: 0; top: 0; height: 8px; cursor: row-resize; }
+  .split::after { content: ''; position: absolute; border-radius: 2px; background: transparent; transition: background .12s; }
+  .split-x::after { top: 0; bottom: 0; left: 4px; width: 2px; }
+  .split-y::after { left: 0; right: 0; top: 0; height: 2px; }
+  .split:hover::after, .split:focus-visible::after, .split.is-drag::after { background: var(--blue); }
+  .split:focus-visible { outline: none; }
+  body.is-resizing, body.is-resizing * { user-select: none !important; }
+  body.is-resizing.rx, body.is-resizing.rx * { cursor: col-resize !important; }
+  body.is-resizing.ry, body.is-resizing.ry * { cursor: row-resize !important; }
+  /* จอภาพย่อขยายตามพื้นที่ที่เหลือ (16:9 · เผื่อไม้บรรทัด) */
+  .canvas-stage-wrap { container-type: size; }
+  .canvas-stage { width: min(100cqw - 24px, (100cqh - 20px) * 1.7778) !important; max-height: none !important; }
+}
