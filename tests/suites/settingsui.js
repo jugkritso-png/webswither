@@ -16,6 +16,10 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.click('[data-mtab=general]');
   await p.click('[data-x-seg=cardSize][data-v=l]');
   ok('card size from settings', await p.evaluate(() => document.documentElement.dataset.cards === 'l'));
+  await p.click('[data-x-seg=theme][data-v=light]');
+  ok('light theme from settings', await p.evaluate(() => document.documentElement.dataset.theme === 'light' && getComputedStyle(document.body).backgroundColor === 'rgb(228, 228, 232)' && localStorage.getItem('webmix:theme') === '"light"'));
+  await p.click('[data-x-seg=theme][data-v=dark]');
+  ok('dark theme back', await p.evaluate(() => !document.documentElement.dataset.theme && getComputedStyle(document.body).backgroundColor === 'rgb(18, 18, 19)'));
   await p.click('.set-sw:has([data-x=keepAwake])');
   ok('keep-awake toggle saved', await p.evaluate(() => window.webmix.settings.keepAwake === false));
   await p.click('[data-mtab=audio]');

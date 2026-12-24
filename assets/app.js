@@ -10388,7 +10388,8 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         ${row('ขนาดแผงต่าง ๆ', '<button type="button" class="btn btn-sm" data-x-act="layout">คืนขนาดเริ่มต้น</button>')}
         ${row('ปุ่มลัดคีย์บอร์ด', '<button type="button" class="btn btn-sm" data-x-act="help">ดูคู่มือและคีย์ลัด</button>')}
         ${row('<span translate="no">ภาษา · Language</span>', `<div class="set-seg" translate="no">${[['th', 'ไทย'], ['en', 'English']].map(([v, n]) => `<button type="button" data-x-seg="lang" data-v="${v}" class="${v === (window.WebMix.i18n?.lang || 'th') ? 'is-active' : ''}">${n}</button>`).join('')}</div>`)}
-        <p class="note">ธีม: มืด (ออกแบบมาให้อ่านง่ายในห้องสตูดิโอ)</p>
+        ${row('ธีม', seg('theme', window.WebMixTheme?.get() || 'dark', [['dark', 'มืด'], ['light', 'สว่าง']]))}
+        <p class="note">มืด: อ่านง่ายในห้องสตูดิโอ · สว่าง: ห้องที่มีแสงมาก ส่วนจอภาพ Program / Preview เป็นพื้นดำเสมอ</p>
       </div>
       ${extout.paneHtml()}
       <div class="modal-pane" data-mpane="audio">
@@ -10439,6 +10440,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         $$(`[data-x-seg="${k}"]`, modal).forEach(x => x.classList.toggle('is-active', x === b));
         if (k === 'cardSize') setCardSize(v);
         if (k === 'lang') window.WebMix.i18n?.setLang(v);
+        if (k === 'theme') window.WebMixTheme?.set(v);
         if (k === 'lufs') { lufs.target = +v; store.set('lufsTarget', v); lufs.render(); }
         return;
       }

@@ -2308,6 +2308,8 @@
   Object.assign(WM.I18N_EN, {
     "ภาษา · Language": "Language · ภาษา",
     "ธีม: มืด (ออกแบบมาให้อ่านง่ายในห้องสตูดิโอ)": "Theme: dark (designed to read well in a studio)",
+    "ธีม": "Theme", "มืด": "Dark", "สว่าง": "Light",
+    "มืด: อ่านง่ายในห้องสตูดิโอ · สว่าง: ห้องที่มีแสงมาก ส่วนจอภาพ Program / Preview เป็นพื้นดำเสมอ": "Dark reads best in a studio · Light suits bright rooms · the Program and Preview monitors always stay black",
     "ภาษาไทย": "ภาษาไทย",
     "คุยทีม": "Talk", "เอฟเฟกต์": "Effect", "ประมวลผล": "Engine", "เอาต์พุต": "Output", "มือถือ": "Wireless", "การบันทึก": "Recording",
     "ขึ้นป้ายชื่อ": "Take title", "ขึ้นภาพซ้อน": "Take PIP", "ขึ้นฉากเขียว": "Take key",
