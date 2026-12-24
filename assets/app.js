@@ -1192,7 +1192,7 @@
         const renderSceneId = cgSceneId || inp.cg.onAirSceneId || inp.cg.design.activeSceneId;
         const renderScene = inp.cg.design.scenes?.find(scene => scene.id === renderSceneId) || inp.cg.design.scenes?.[0];
         const cgT = cgTime(inp, renderSceneId);
-        const animated = renderScene?.elements?.some(element => element.type === 'ticker' && element.visible) || window.WebMixCG.animating(inp.cg.design, renderSceneId, cgT);
+        const animated = renderScene?.elements?.some(window.WebMixCG.isLive) || window.WebMixCG.animating(inp.cg.design, renderSceneId, cgT);
         const stamp = `${renderSceneId}|${window.WebMixCG.assetRevision}|${stampJson('cg:' + inp.id, inp.cg.design)}|${animated ? Math.floor(performance.now() / 33) : 'static'}`;
         return { e: genTexture('cg:' + inp.id, stamp, W, H, (c, w, h) => {
           const fallback = inp.cg.onAirSnapshot && cgSceneId === inp.cg.onAirSceneId && !inp.cg.design.scenes.some(scene => scene.id === cgSceneId) ? inp.cg.onAirSnapshot : null;

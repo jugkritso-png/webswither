@@ -9,9 +9,14 @@
   const MAX_IMAGE_DATA = 3_000_000;
   const ALLOWED_FONTS = ['Inter', 'IBM Plex Sans Thai', 'system-ui', 'Arial', 'sans-serif'];
   const MOTIONS = ['cut', 'fade', 'zoom', 'slide-left', 'slide-right', 'slide-up', 'slide-down', 'wipe'];
-  const LEGACY_TEMPLATES = ['lower-third', 'top-banner', 'live-bug', 'ticker', 'score-card', 'full-screen'];
+  const LEGACY_TEMPLATES = ['lower-third', 'top-banner', 'live-bug', 'ticker', 'score-card', 'full-screen', 'clock-bug', 'countdown'];
+  // ชนิดชิ้นงาน: ข้อความ · ตัววิ่ง · รูปทรง · ภาพ · นาฬิกา · ตัวจับเวลา · ป้าย (LIVE / REC) · แถบความคืบหน้า
+  const TYPES = ['text', 'ticker', 'shape', 'image', 'clock', 'timer', 'badge', 'progress'];
+  const TEXTUAL = ['text', 'ticker', 'clock', 'timer', 'badge', 'progress'];
+  const CLOCK_FORMATS = ['HH:mm', 'HH:mm:ss', 'h:mm a', 'h:mm:ss a', 'date', 'day-date', 'date-time'];
+  const TIMER_FORMATS = ['auto', 'mm:ss', 'hh:mm:ss', 'ss'];
   // คีย์เฟรม: คุณสมบัติที่ทำแอนิเมชันได้ · ชนิดการเร่ง/ผ่อน (ใช้กับช่วงจากคีย์นี้ไปคีย์ถัดไป)
-  const ANIM_PROPS = ['x', 'y', 'width', 'height', 'rotation', 'opacity', 'scale'];
+  const ANIM_PROPS = ['x', 'y', 'width', 'height', 'rotation', 'opacity', 'scale', 'progress'];
   const EASES = ['linear', 'ease', 'in', 'out', 'hold', 'back'];
   const MAX_KEYS = 60;
   const uid = () => `cg-${Math.random().toString(36).slice(2, 10)}`;
@@ -33,8 +38,8 @@
     schemaVersion: SCHEMA_VERSION, id: uid(), name: tr('กราฟิกใหม่'), output: { width: 1920, height: 1080 }, activeSceneId: 'scene-main', playback: { in: 'fade', out: 'fade', durationMs: 500 },
     scenes: [{ id: 'scene-main', name: 'Lower Third', elements: templateElements('lower-third', { headline: tr('ชื่อผู้พูด'), subtitle: tr('หัวข้อ / ตำแหน่ง'), accent: '#ef4444', secondary: '#111827', text: '#ffffff' }) }]
   });
-  function makeElement(type, name, x, y, width, height, style = {}, content = {}) {
-    return { id: uid(), type, name: tr(name), visible: true, locked: false, transform: { x, y, width, height, rotation: 0 }, style, content };
+  function makeElement(type, name, x, y, width, height, style = {}, content = {}, tr2 = {}) {
+    return { id: uid(), type, name: tr(name), visible: true, locked: false, transform: { x, y, width, height, rotation: 0, ...tr2 }, style, content };
   }
   // เทมเพลตแบบงานข่าว / ถ่ายทอดสด: อยู่ในเขต Title Safe 90% (x 96–1824, y 54–1026) · พื้นไล่สีโปร่งเล็กน้อย · แถบสีเน้น
   // ตัวอักษรย่อให้พอดีช่อง (ไม่บีบให้ผิดรูป) และอยู่กึ่งกลางแนวตั้ง · คำกำกับตัวพิมพ์ใหญ่ เว้นระยะตัวอักษร
@@ -72,6 +77,15 @@
       txt('หัวข้อ', headline, 300, 380, 1320, 150, 76, { weight: 800, align: 'center' }),
       shape('เส้นคั่น', 860, 556, 200, 4, accent, 2),
       txt('ข้อความรอง', subtitle, 300, 580, 1320, 120, 40, { weight: 600, align: 'center', color: withAlpha(text, 0.9) })];
+    if (template === 'clock-bug') return [
+      makeElement('badge', 'ป้าย LIVE', 1404, 62, 130, 48, { fill: accent, color: text, fontFamily: 'IBM Plex Sans Thai', fontSize: 24, fontWeight: 800, letterSpacing: 2, uppercase: true, dot: true, dotColor: '#ffffff', blink: true, radius: 6 }, { value: label }),
+      panel('พื้นนาฬิกา', 1544, 54, 280, 64, 8, 0),
+      makeElement('clock', 'นาฬิกา', 1544, 54, 280, 64, { color: text, fontFamily: 'IBM Plex Sans Thai', fontSize: 38, fontWeight: 700, align: 'center', vAlign: 'middle', fit: 'shrink', letterSpacing: 1 }, { format: 'HH:mm:ss', tz: 'local' })];
+    if (template === 'countdown') return [
+      panel('พื้นนับถอยหลัง', 560, 330, 800, 420, 16, 90), bar('เส้นเน้นบน', 560, 330, 800, 8, 0),
+      txt('หัวข้อ', tr('เริ่มรายการใน'), 600, 380, 720, 80, 44, { weight: 700, align: 'center', upper: true, spacing: 3 }),
+      makeElement('timer', 'ตัวนับถอยหลัง', 600, 470, 720, 200, { color: text, fontFamily: 'IBM Plex Sans Thai', fontSize: 170, fontWeight: 800, align: 'center', vAlign: 'middle', fit: 'shrink', warnAt: 10, warnColor: accent }, { mode: 'down', seconds: 300, format: 'auto', endText: '' }),
+      makeElement('progress', 'แถบเวลา', 640, 690, 640, 14, { fill: withAlpha(text, 0.18), fill2: accent, radius: 7 }, {}, { progress: 100 })];
     // Lower Third: แผ่นชื่อ (พื้นเข้มไล่สี + แถบสีด้านซ้าย) ซ้อนแถบตำแหน่งสีเน้น
     return [
       panel('แผ่นชื่อ', 96, 812, 820, 100, 0, 0), bar('แถบเน้น', 96, 812, 12, 100),
@@ -88,7 +102,7 @@
     };
   }
   function sanitizeElement(raw, index) {
-    const type = ['text', 'ticker', 'shape', 'image'].includes(raw?.type) ? raw.type : 'text';
+    const type = TYPES.includes(raw?.type) ? raw.type : 'text';
     const tr = raw?.transform && typeof raw.transform === 'object' ? raw.transform : {};
     const st = raw?.style && typeof raw.style === 'object' ? raw.style : {};
     const content = raw?.content && typeof raw.content === 'object' ? raw.content : {};
@@ -101,9 +115,10 @@
         opacity: clamp(tr.opacity, 0, 100, 100), scale: clamp(tr.scale, 1, 1000, 100)
       }, style: {}, content: {}
     };
+    if (type === 'progress') result.transform.progress = clamp(tr.progress, 0, 100, 60);
     const anim = sanitizeAnim(raw?.anim);
-    if (anim) result.anim = anim;
-    if (type === 'text' || type === 'ticker') {
+    if (anim) { if (type !== 'progress') delete anim.progress; if (Object.keys(anim).length) result.anim = anim; }
+    if (TEXTUAL.includes(type)) {
       const font = ALLOWED_FONTS.includes(st.fontFamily) ? st.fontFamily : 'IBM Plex Sans Thai';
       result.style = {
         color: color(st.color, '#ffffff'), backgroundColor: st.backgroundColor === 'transparent' ? 'transparent' : color(st.backgroundColor, 'transparent'),
@@ -113,9 +128,20 @@
         // ระยะห่างตัวอักษร · ตัวพิมพ์ใหญ่ · ย่อให้พอดีช่อง (shrink) หรือบีบแนวนอนแบบเดิม (squash) · จัดแนวตั้ง
         letterSpacing: clamp(st.letterSpacing, -5, 40, 0), uppercase: !!st.uppercase, fit: st.fit === 'shrink' ? 'shrink' : 'squash', vAlign: st.vAlign === 'middle' ? 'middle' : 'top'
       };
-      result.content = { mode: 'static', value: cleanText(content.value ?? raw?.text, 1000, 'ข้อความ') };
+      result.content = { mode: 'static', value: cleanText(content.value ?? raw?.text, 4000, type === 'badge' ? 'LIVE' : 'ข้อความ') };
+      if (type === 'ticker') result.style.direction = st.direction === 'up' ? 'up' : 'left';
+      if (type === 'clock') {
+        const tz = content.tz === 'local' || content.tz == null ? 'local' : Math.round(clamp(content.tz, -720, 840, 0) / 15) * 15;
+        result.content = { format: CLOCK_FORMATS.includes(content.format) ? content.format : 'HH:mm', tz };
+      }
+      if (type === 'timer') {
+        result.content = { mode: content.mode === 'up' ? 'up' : 'down', seconds: Math.round(clamp(content.seconds, 0, 86400, 60)), format: TIMER_FORMATS.includes(content.format) ? content.format : 'auto', endText: cleanText(content.endText, 40, '') };
+        result.style.warnAt = Math.round(clamp(st.warnAt, 0, 3600, 0)); result.style.warnColor = color(st.warnColor, '#ef4444');
+      }
+      if (type === 'badge') Object.assign(result.style, { fill: color(st.fill, '#e11d2e'), dot: st.dot !== false, dotColor: color(st.dotColor, '#ffffff'), blink: st.blink !== false, radius: clamp(st.radius, 0, 300, 6) });
+      if (type === 'progress') { Object.assign(result.style, { fill: color(st.fill, 'rgba(255,255,255,0.18)'), fill2: color(st.fill2, '#e11d2e'), radius: clamp(st.radius, 0, 300, 6), showLabel: !!st.showLabel }); result.content = {}; }
     } else if (type === 'shape') {
-      result.style = { fill: color(st.fill, '#ef4444'), fill2: st.fill2 ? color(st.fill2, '') : '', gradAngle: clamp(st.gradAngle, 0, 360, 0), radius: clamp(st.radius, 0, 300, 0), borderColor: st.borderColor === 'transparent' ? 'transparent' : color(st.borderColor, 'transparent'), borderWidth: clamp(st.borderWidth, 0, 24, 0), shadow: !!st.shadow };
+      result.style = { kind: st.kind === 'ellipse' ? 'ellipse' : 'rect', fill: color(st.fill, '#ef4444'), fill2: st.fill2 ? color(st.fill2, '') : '', gradAngle: clamp(st.gradAngle, 0, 360, 0), radius: clamp(st.radius, 0, 300, 0), borderColor: st.borderColor === 'transparent' ? 'transparent' : color(st.borderColor, 'transparent'), borderWidth: clamp(st.borderWidth, 0, 24, 0), shadow: !!st.shadow };
     } else {
       const src = typeof content.src === 'string' && content.src.length <= MAX_IMAGE_DATA && /^data:image\/(png|jpeg|webp);base64,[a-z\d+/=]+$/i.test(content.src) ? content.src : '';
       result.style = { fit: st.fit === 'contain' ? 'contain' : 'cover', radius: clamp(st.radius, 0, 300, 0) };
@@ -123,7 +149,7 @@
     }
     return result;
   }
-  const PROP_RANGE = { x: [-3840, 5760], y: [-2160, 3240], width: [1, 3840], height: [1, 2160], rotation: [-3600, 3600], opacity: [0, 100], scale: [1, 1000] };
+  const PROP_RANGE = { progress: [0, 100], x: [-3840, 5760], y: [-2160, 3240], width: [1, 3840], height: [1, 2160], rotation: [-3600, 3600], opacity: [0, 100], scale: [1, 1000] };
   function sanitizeAnim(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const out = {};
@@ -217,10 +243,42 @@
     if (!img) { img = new Image(); img.onload = () => { assetRevision++; root.dispatchEvent(new Event('webmix-cg-image-ready')); }; img.src = src; imageCache.set(src, img); }
     return img.complete && img.naturalWidth ? img : null;
   }
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const two = n => String(n).padStart(2, '0');
+  // นาฬิกา: เวลาเครื่อง หรือเขตเวลาที่ตั้ง (นาทีจาก UTC)
+  function clockText(c, now = Date.now()) {
+    const local = c.tz === 'local', d = new Date(local ? now : now + c.tz * 60000);
+    const g = local ? { h: d.getHours(), m: d.getMinutes(), s: d.getSeconds(), D: d.getDate(), M: d.getMonth(), Y: d.getFullYear(), W: d.getDay() }
+      : { h: d.getUTCHours(), m: d.getUTCMinutes(), s: d.getUTCSeconds(), D: d.getUTCDate(), M: d.getUTCMonth(), Y: d.getUTCFullYear(), W: d.getUTCDay() };
+    const h12 = g.h % 12 || 12, ap = g.h < 12 ? 'AM' : 'PM', date = `${g.D} ${MONTHS[g.M]} ${g.Y}`;
+    switch (c.format) {
+      case 'HH:mm:ss': return `${two(g.h)}:${two(g.m)}:${two(g.s)}`;
+      case 'h:mm a': return `${h12}:${two(g.m)} ${ap}`;
+      case 'h:mm:ss a': return `${h12}:${two(g.m)}:${two(g.s)} ${ap}`;
+      case 'date': return date;
+      case 'day-date': return `${DAYS[g.W]} ${date}`;
+      case 'date-time': return `${date} · ${two(g.h)}:${two(g.m)}`;
+      default: return `${two(g.h)}:${two(g.m)}`;
+    }
+  }
+  // ตัวจับเวลา: นับจากตอนขึ้นจอ (ms) · นับถอยหลังปัดขึ้น (แสดง 0 เมื่อหมดจริง)
+  function timerState(c, ms) {
+    const el = Math.max(0, Number.isFinite(ms) ? ms / 1000 : 0);
+    const v = c.mode === 'up' ? (c.seconds > 0 ? Math.min(el, c.seconds) : el) : Math.max(0, c.seconds - el);
+    const secs = c.mode === 'up' ? Math.floor(v) : Math.ceil(v - 1e-6);
+    const hh = Math.floor(secs / 3600), mm = Math.floor(secs % 3600 / 60), ss = secs % 60;
+    let text;
+    if (c.mode === 'down' && secs === 0 && c.endText) text = c.endText;
+    else if (c.format === 'ss') text = String(secs);
+    else if (c.format === 'hh:mm:ss' || (c.format === 'auto' && hh > 0)) text = `${two(hh)}:${two(mm)}:${two(ss)}`;
+    else text = `${two(Math.floor(secs / 60))}:${two(ss)}`;
+    return { text, secs };
+  }
   function draw(ctx, raw, w, h, options = {}) {
     const doc = sanitize(raw), scene = doc.scenes.find(item => item.id === (options.sceneId || doc.activeSceneId)) || doc.scenes[0];
     if (!scene) return;
-    const sx = w / 1920, sy = h / 1080, time = localTime(scene, options.time);
+    const sx = w / 1920, sy = h / 1080, time = localTime(scene, options.time), rawTime = options.time;
     ctx.save(); ctx.scale(sx, sy);
     for (const el of [...scene.elements].sort((a, b) => (a.transform.zIndex || 0) - (b.transform.zIndex || 0))) {
       if (!el.visible) continue;
@@ -237,14 +295,45 @@
           ctx.fillStyle = g;
         } else ctx.fillStyle = el.style.fill;
         if (el.style.shadow) { ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 5; }
-        roundedRect(ctx, 0, 0, ew, eh, el.style.radius); ctx.fill();
+        if (el.style.kind === 'ellipse') { ctx.beginPath(); ctx.ellipse(ew / 2, eh / 2, ew / 2, eh / 2, 0, 0, Math.PI * 2); } else roundedRect(ctx, 0, 0, ew, eh, el.style.radius);
+        ctx.fill();
         if (el.style.borderWidth > 0 && el.style.borderColor !== 'transparent') { ctx.strokeStyle = el.style.borderColor; ctx.lineWidth = el.style.borderWidth; ctx.stroke(); }
-      } else if (el.type === 'text' || el.type === 'ticker') {
+      } else if (el.type === 'progress') {
+        const st = el.style, r = Math.min(st.radius, eh / 2), p = Math.max(0, Math.min(100, t.progress ?? 0)) / 100;
+        ctx.fillStyle = st.fill; roundedRect(ctx, 0, 0, ew, eh, r); ctx.fill();
+        if (p > 0) { ctx.save(); roundedRect(ctx, 0, 0, ew, eh, r); ctx.clip(); ctx.fillStyle = st.fill2; roundedRect(ctx, 0, 0, Math.max(r * 2, ew * p), eh, r); ctx.fill(); ctx.restore(); }
+        if (st.showLabel) {
+          ctx.font = `${st.fontWeight} ${Math.min(st.fontSize, eh * 0.8)}px "${st.fontFamily}"`; ctx.fillStyle = st.color; ctx.textBaseline = 'middle';
+          ctx.textAlign = st.align; ctx.fillText(`${Math.round(p * 100)}%`, st.align === 'center' ? ew / 2 : st.align === 'right' ? ew - 8 : 8, eh / 2);
+        }
+      } else if (el.type === 'badge') {
+        // ป้าย LIVE / REC: พื้นมน · จุดกะพริบ · ข้อความกึ่งกลางพื้นที่ที่เหลือ
+        const st = el.style, r = Math.min(st.radius, eh / 2);
+        ctx.fillStyle = st.fill; roundedRect(ctx, 0, 0, ew, eh, r); ctx.fill();
+        let left = 0;
+        if (st.dot) {
+          const dr = eh * 0.16, on = !st.blink || Math.floor(Date.now() / 600) % 2 === 0;
+          ctx.save(); ctx.globalAlpha *= on ? 1 : 0.25; ctx.fillStyle = st.dotColor; ctx.beginPath(); ctx.arc(eh * 0.5, eh / 2, dr, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+          left = eh * 0.5 + dr;
+        }
+        const label = st.uppercase ? el.content.value.toLocaleUpperCase() : el.content.value;
+        let size = Math.min(st.fontSize, eh * 0.7);
+        const setFont = px => { ctx.font = `${st.fontWeight} ${px}px "${st.fontFamily}"`; if ('letterSpacing' in ctx) ctx.letterSpacing = `${st.letterSpacing * px / st.fontSize}px`; };
+        setFont(size);
+        const room = ew - left - eh * 0.3, tw = ctx.measureText(label).width;
+        if (tw > room && room > 0) { size = Math.max(size * 0.5, size * room / tw); setFont(size); }
+        ctx.fillStyle = st.color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(label, left + (ew - left) / 2, eh / 2 + size * 0.04);
+      } else if (TEXTUAL.includes(el.type)) {
         if (el.style.backgroundColor !== 'transparent') { ctx.fillStyle = el.style.backgroundColor; roundedRect(ctx, 0, 0, ew, eh, el.style.radius); ctx.fill(); }
         const pad = el.style.padding, st = el.style, avail = Math.max(1, ew - pad * 2);
         ctx.beginPath(); ctx.rect(pad, 0, avail, eh); ctx.clip();
         const up = l => st.uppercase ? l.toLocaleUpperCase() : l;
-        const lines = el.type === 'ticker' ? [up(el.content.value)] : el.content.value.split('\n').slice(0, 12).map(up);
+        const roll = el.type === 'ticker' && st.direction === 'up';
+        let warn = false;
+        const lines = el.type === 'clock' ? [up(clockText(el.content))]
+          : el.type === 'timer' ? (() => { const tsx = timerState(el.content, rawTime); warn = el.content.mode === 'down' && st.warnAt > 0 && tsx.secs <= st.warnAt; return [up(tsx.text)]; })()
+          : el.type === 'ticker' && !roll ? [up(el.content.value)] : el.content.value.split('\n').slice(0, roll ? 300 : 12).map(up);
         let size = st.fontSize;
         const setFont = px => { ctx.font = `${st.fontWeight} ${px}px "${st.fontFamily}"`; if ('letterSpacing' in ctx) ctx.letterSpacing = `${st.letterSpacing * px / st.fontSize}px`; };
         setFont(size);
@@ -253,14 +342,19 @@
           const widest = Math.max(...lines.map(l => ctx.measureText(l).width));
           if (widest > avail) { size = Math.max(st.fontSize * 0.5, st.fontSize * avail / widest); setFont(size); }
         }
-        ctx.fillStyle = st.color; ctx.textAlign = st.align;
+        ctx.fillStyle = warn ? st.warnColor : st.color; ctx.textAlign = st.align;
         if (st.shadow) { ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2; }
         const middle = st.vAlign === 'middle', lh = size * st.lineHeight;
         ctx.textBaseline = middle ? 'middle' : 'top';
         const yOf = i => middle ? eh / 2 + (i - (lines.length - 1) / 2) * lh : i * lh;
         const tx = st.align === 'center' ? ew / 2 : st.align === 'right' ? ew - pad : pad;
         const maxW = st.fit === 'shrink' ? undefined : avail;
-        if (el.type === 'ticker') {
+        if (roll) {
+          // ตัวเลื่อนขึ้น (เครดิต): วนจากล่างขึ้นบน
+          const total = lines.length * lh, cycle = total + eh, off = (Date.now() / 1000 * st.tickerSpeed) % cycle;
+          ctx.textBaseline = 'top';
+          lines.forEach((line, i) => { const ly = eh - off + i * lh; if (ly > -lh && ly < eh) ctx.fillText(line, tx, ly); });
+        } else if (el.type === 'ticker') {
           const line = lines[0], tw = ctx.measureText(line).width, gap = 90, cycle = tw + gap;
           const offset = cycle > 0 ? (Date.now() / 1000 * st.tickerSpeed) % cycle : 0;
           ctx.textAlign = 'left';
@@ -292,5 +386,7 @@
     out.width = Math.max(1, out.width); out.height = Math.max(1, out.height);
     return out;
   }
-  root.WebMixCG = { animProps: ANIM_PROPS, eases: EASES, valueAt, resolve, sceneTimeline, localTime, animating, schemaVersion: SCHEMA_VERSION, templates: LEGACY_TEMPLATES, defaults, sanitize, draw, createTemplate, addScene, migrateLegacy, get assetRevision() { return assetRevision; } };
+  // ชิ้นที่ต้องวาดใหม่ทุกเฟรมแม้ไม่มีคีย์เฟรม (ตัววิ่ง นาฬิกา ตัวจับเวลา ป้ายกะพริบ)
+  const isLive = el => el.visible && (el.type === 'ticker' || el.type === 'clock' || el.type === 'timer' || (el.type === 'badge' && el.style?.dot && el.style?.blink !== false));
+  root.WebMixCG = { types: TYPES, clockFormats: CLOCK_FORMATS, clockText, timerState, isLive, animProps: ANIM_PROPS, eases: EASES, valueAt, resolve, sceneTimeline, localTime, animating, schemaVersion: SCHEMA_VERSION, templates: LEGACY_TEMPLATES, defaults, sanitize, draw, createTemplate, addScene, migrateLegacy, get assetRevision() { return assetRevision; } };
 })(window);

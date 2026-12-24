@@ -13,7 +13,7 @@
   // ไทม์ไลน์: หัวอ่าน (ms) · กำลังเล่น · คีย์ที่เลือก { id, prop, t }
   let playhead = 0, playing = false, playStart = 0, selectedKey = null, kfDrag = null;
   const FRAME = 1000 / 30;
-  const PROP_LABEL = { x: 'Position X', y: 'Position Y', width: 'Width', height: 'Height', rotation: 'Rotation', opacity: 'Opacity', scale: 'Scale' };
+  const PROP_LABEL = { progress: 'Progress', x: 'Position X', y: 'Position Y', width: 'Width', height: 'Height', rotation: 'Rotation', opacity: 'Opacity', scale: 'Scale' };
   const tf = element => api.resolve(element, playhead);
   // ไอคอนเส้น (กริด 24 px เส้น 2 px แบบชุดไอคอนสากล) — ใช้แทนอักขระพิเศษที่แต่ละเครื่องวาดไม่เหมือนกัน
   const ICONS = {
@@ -42,10 +42,16 @@
     pause: '<rect x="6" y="4" width="4" height="16" rx="1" class="ic-fill"/><rect x="14" y="4" width="4" height="16" rx="1" class="ic-fill"/>',
     stopwatch: '<circle cx="12" cy="14" r="7"/><path d="M12 14v-3"/><path d="M10 3h4"/><path d="M12 3v4"/>',
     diamond: '<path d="M12 4 20 12 12 20 4 12z"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    timer: '<path d="M6 3h12"/><path d="M6 21h12"/><path d="M7 3c0 5 10 6 10 9s-10 4-10 9"/><path d="M17 3c0 5-10 6-10 9s10 4 10 9"/>',
+    badge: '<rect x="2" y="7" width="20" height="10" rx="3"/><circle cx="7" cy="12" r="1.6" class="ic-fill"/><path d="M11 12h7"/>',
+    progress: '<rect x="2" y="9" width="20" height="6" rx="3"/><path d="M5 12h8"/>',
     keyAll: '<path d="M10 5 17 12 10 19 3 12z"/><path d="M19 3v6"/><path d="M16 6h6"/>'
   };
   const icon = (name, cls = '') => `<svg class="ic${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
-  const typeIcon = type => icon(type === 'text' ? 'type' : type === 'ticker' ? 'ticker' : type === 'image' ? 'image' : 'square');
+  const typeIcon = type => icon({ text: 'type', ticker: 'ticker', image: 'image', clock: 'clock', timer: 'timer', badge: 'badge', progress: 'progress' }[type] || 'square');
+  // คุณสมบัติที่ทำแอนิเมชันได้ของชิ้นนี้ (Progress เฉพาะแถบความคืบหน้า)
+  const propsOf = el => api.animProps.filter(p => p !== 'progress' || el?.type === 'progress');
   $$('i[data-ic]').forEach(node => { node.outerHTML = icon(node.dataset.ic); });
   let typeCheckpoint = 0, drag = null, syncTimer = 0, saveTimer = 0, rendering = false, animationRunning = false, lastAnimationFrame = 0;
   const snapshot = value => JSON.parse(JSON.stringify(value));
@@ -137,9 +143,24 @@
     // ช่องที่มีคีย์เฟรม: แก้แล้วเป็นคีย์ ณ หัวอ่าน (ไฮไลต์ให้รู้)
     for (const [sel, prop] of [['#pos-x', 'x'], ['#pos-y', 'y'], ['#pos-w', 'width'], ['#pos-h', 'height'], ['#pos-rotation', 'rotation'], ['#pos-opacity', 'opacity'], ['#pos-scale', 'scale']]) $(sel).classList.toggle('is-keyed', !!element.anim?.[prop]);
     $('#element-visible').checked = element.visible; $('#element-locked').checked = element.locked;
-    const textElement = element.type === 'text' || element.type === 'ticker';
+    const textElement = ['text', 'ticker', 'clock', 'timer', 'badge'].includes(element.type);
     $('#text-properties').hidden = !textElement; $('#ticker-speed-field').hidden = element.type !== 'ticker';
+    $('#text-content-field').hidden = element.type === 'clock' || element.type === 'timer';
     $('#shape-properties').hidden = element.type !== 'shape'; $('#image-properties').hidden = element.type !== 'image';
+    for (const t of ['clock', 'timer', 'badge', 'progress']) $(`#${t}-properties`).hidden = element.type !== t;
+    const hex = (v, d) => /^#[\da-f]{6}$/i.test(v || '') ? v : d;
+    if (element.type === 'ticker') put('#ticker-direction', element.style.direction || 'left');
+    if (element.type === 'clock') { put('#clock-format', element.content.format); put('#clock-tz', String(element.content.tz)); }
+    if (element.type === 'timer') {
+      const c = element.content; put('#timer-mode', c.mode); put('#timer-min', Math.floor(c.seconds / 60)); put('#timer-sec', c.seconds % 60);
+      put('#timer-format', c.format); put('#timer-warn', element.style.warnAt || 0); put('#timer-warn-color', hex(element.style.warnColor, '#ef4444')); put('#timer-end', c.endText || '');
+    }
+    if (element.type === 'badge') { put('#badge-fill', hex(element.style.fill, '#e11d2e')); $('#badge-dot').checked = !!element.style.dot; put('#badge-dot-color', hex(element.style.dotColor, '#ffffff')); $('#badge-blink').checked = !!element.style.blink; }
+    if (element.type === 'progress') {
+      put('#progress-value', Math.round(rt.progress ?? 0)); $('#progress-value').classList.toggle('is-keyed', !!element.anim?.progress);
+      put('#progress-track', hex(element.style.fill, '#2a3445')); put('#progress-bar', hex(element.style.fill2, '#e11d2e')); put('#progress-radius', element.style.radius); $('#progress-label').checked = !!element.style.showLabel;
+    }
+    if (element.type === 'shape') put('#shape-kind', element.style.kind || 'rect');
     if (textElement) {
       put('#text-content', element.content.value); put('#font-size', element.style.fontSize); put('#font-weight', String(element.style.fontWeight));
       put('#letter-spacing', element.style.letterSpacing || 0); put('#text-valign', element.style.vAlign || 'top'); put('#text-fit', element.style.fit || 'squash');
@@ -176,11 +197,11 @@
   }
   function animateTicker(now) {
     if (now - lastAnimationFrame > 33) { drawPreview(); lastAnimationFrame = now; }
-    if (elements().some(element => element.type === 'ticker' && element.visible)) requestAnimationFrame(animateTicker);
+    if (elements().some(api.isLive)) requestAnimationFrame(animateTicker);
     else animationRunning = false;
   }
   function ensureTickerLoop() {
-    if (!animationRunning && elements().some(element => element.type === 'ticker' && element.visible)) {
+    if (!animationRunning && elements().some(api.isLive)) {
       animationRunning = true; lastAnimationFrame = 0; requestAnimationFrame(animateTicker);
     }
   }
@@ -209,7 +230,15 @@
   function addElement(type, extra = {}) {
     const scene = activeScene(); if (!scene) return;
     const ordered = scene.elements;
-    const el = type === 'text' || type === 'ticker'
+    const base = (name, x, y, width, height, style, content = {}, more = {}) => ({ id: `el-${Math.random().toString(36).slice(2, 9)}`, type, name, visible: true, locked: false, transform: { x, y, width, height, rotation: 0, zIndex: ordered.length, ...more }, style, content, ...extra });
+    const font = { fontFamily: 'IBM Plex Sans Thai', fontWeight: 700, align: 'center', vAlign: 'middle', fit: 'shrink', color: '#ffffff', backgroundColor: 'transparent', lineHeight: 1.2, padding: 0, radius: 0, letterSpacing: 0 };
+    const extraEl = {
+      clock: () => base('นาฬิกา', 1544, 54, 280, 64, { ...font, fontSize: 40 }, { format: 'HH:mm:ss', tz: 'local' }),
+      timer: () => base('ตัวจับเวลา', 760, 460, 400, 140, { ...font, fontSize: 110, fontWeight: 800, warnAt: 10, warnColor: '#ef4444' }, { mode: 'down', seconds: 60, format: 'auto', endText: '' }),
+      badge: () => base('ป้าย LIVE', 96, 62, 140, 50, { ...font, fontSize: 26, fontWeight: 800, letterSpacing: 2, uppercase: true, fill: '#e11d2e', dot: true, dotColor: '#ffffff', blink: true, radius: 6 }, { value: 'LIVE' }),
+      progress: () => base('แถบความคืบหน้า', 560, 900, 800, 18, { ...font, fontSize: 14, fill: '#2a3445', fill2: '#e11d2e', radius: 9, showLabel: false }, {}, { progress: 60 })
+    }[type];
+    const el = extraEl ? extraEl() : type === 'text' || type === 'ticker'
       ? { id: `el-${Math.random().toString(36).slice(2, 9)}`, type, name: type === 'ticker' ? 'ตัววิ่ง' : 'ข้อความใหม่', visible: true, locked: false, transform: { x: 650, y: 440, width: 620, height: 92, rotation: 0, zIndex: ordered.length }, style: { color: '#ffffff', backgroundColor: 'transparent', fontFamily: 'IBM Plex Sans Thai', fontSize: 52, fontWeight: 700, align: 'left', lineHeight: 1.2, padding: 0, radius: 0, tickerSpeed: 80, fit: 'shrink', vAlign: 'middle' }, content: { mode: 'static', value: type === 'ticker' ? 'ข้อความวิ่งสำหรับไลฟ์' : 'ข้อความใหม่' }, ...extra }
       : type === 'shape'
         ? { id: `el-${Math.random().toString(36).slice(2, 9)}`, type, name: 'Shape ใหม่', visible: true, locked: false, transform: { x: 700, y: 420, width: 520, height: 220, rotation: 0, zIndex: ordered.length }, style: { fill: '#ef4c38', radius: 14, borderColor: 'transparent', borderWidth: 0, shadow: false }, content: {}, ...extra }
@@ -366,6 +395,7 @@
   $$('[data-add="shape"]').forEach(button => button.addEventListener('click', () => addElement('shape')));
   $$('[data-add="image"]').forEach(button => button.addEventListener('click', () => $('#image-file').click()));
   $$('[data-add="ticker"]').forEach(button => button.addEventListener('click', () => addElement('ticker')));
+  for (const t of ['clock', 'timer', 'badge', 'progress']) $$(`[data-add="${t}"]`).forEach(button => button.addEventListener('click', () => addElement(t)));
   $('#image-file').addEventListener('change', event => { addImageFile(event.target.files?.[0]); event.target.value = ''; });
   $$('.template-list [data-template]').forEach(button => button.addEventListener('click', () => applyTemplate(button.dataset.template)));
   $$('.panel-tabs [data-left-tab]').forEach(button => button.addEventListener('click', () => {
@@ -399,6 +429,27 @@
   bindValue('#shape-angle', value => patchElement(el => { el.style.gradAngle = Number(value) || 0; }, { history: false }));
   $('#shape-shadow').addEventListener('change', event => patchElement(el => { el.style.shadow = event.target.checked; }));
   bindValue('#ticker-speed', value => patchElement(el => { el.style.tickerSpeed = Number(value); }, { history: false }));
+  bindValue('#ticker-direction', value => patchElement(el => { el.style.direction = value; }), 'change');
+  bindValue('#shape-kind', value => patchElement(el => { el.style.kind = value; }), 'change');
+  bindValue('#clock-format', value => patchElement(el => { el.content.format = value; }), 'change');
+  bindValue('#clock-tz', value => patchElement(el => { el.content.tz = value === 'local' ? 'local' : Number(value); }), 'change');
+  bindValue('#timer-mode', value => patchElement(el => { el.content.mode = value; }), 'change');
+  const timerSeconds = () => Math.max(0, Math.min(86400, (Number($('#timer-min').value) || 0) * 60 + Math.min(59, Number($('#timer-sec').value) || 0)));
+  bindValue('#timer-min', () => patchElement(el => { el.content.seconds = timerSeconds(); }), 'change');
+  bindValue('#timer-sec', () => patchElement(el => { el.content.seconds = timerSeconds(); }), 'change');
+  bindValue('#timer-format', value => patchElement(el => { el.content.format = value; }), 'change');
+  bindValue('#timer-warn', value => patchElement(el => { el.style.warnAt = Number(value) || 0; }), 'change');
+  bindValue('#timer-warn-color', value => patchElement(el => { el.style.warnColor = value; }, { history: false }));
+  bindValue('#timer-end', value => patchElement(el => { el.content.endText = value.slice(0, 40); }, { history: false }));
+  bindValue('#badge-fill', value => patchElement(el => { el.style.fill = value; }, { history: false }));
+  $('#badge-dot').addEventListener('change', event => patchElement(el => { el.style.dot = event.target.checked; }));
+  bindValue('#badge-dot-color', value => patchElement(el => { el.style.dotColor = value; }, { history: false }));
+  $('#badge-blink').addEventListener('change', event => patchElement(el => { el.style.blink = event.target.checked; }));
+  bindValue('#progress-value', value => patchElement(el => { setProp(el, 'progress', Math.max(0, Math.min(100, Math.round(Number(value) || 0)))); }), 'change');
+  bindValue('#progress-track', value => patchElement(el => { el.style.fill = value; }, { history: false }));
+  bindValue('#progress-bar', value => patchElement(el => { el.style.fill2 = value; }, { history: false }));
+  bindValue('#progress-radius', value => patchElement(el => { el.style.radius = Number(value) || 0; }, { history: false }));
+  $('#progress-label').addEventListener('change', event => patchElement(el => { el.style.showLabel = event.target.checked; }));
   bindValue('#image-fit', value => patchElement(el => { el.style.fit = value; }), 'change');
   $('#element-visible').addEventListener('change', event => patchElement(el => { el.visible = event.target.checked; }));
   $('#element-locked').addEventListener('change', event => patchElement(el => { el.locked = event.target.checked; }));
@@ -423,7 +474,7 @@
   const duration = () => sceneTl().duration;
   const snapT = t => Math.max(0, Math.min(duration(), Math.round(Math.round(t / FRAME) * FRAME)));
   const fmtTime = ms => { const s = Math.max(0, ms) / 1000; return `${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(2).padStart(5, '0')}`; };
-  const fmtVal = (prop, v) => prop === 'opacity' || prop === 'scale' ? `${Math.round(v)}%` : prop === 'rotation' ? `${Math.round(v)}°` : String(Math.round(v));
+  const fmtVal = (prop, v) => prop === 'opacity' || prop === 'scale' || prop === 'progress' ? `${Math.round(v)}%` : prop === 'rotation' ? `${Math.round(v)}°` : String(Math.round(v));
   // ตั้งค่า: คุณสมบัติที่มีคีย์ → ใส่/แก้คีย์ ณ หัวอ่าน (auto-key) · ไม่มีคีย์ → ค่าคงที่
   function setProp(el, prop, value) {
     const keys = el.anim?.[prop];
@@ -458,7 +509,7 @@
   }
   function keyAllHere() {
     const el = selectedElement(); if (!el) return tell('เลือกชิ้นที่จะใส่คีย์ก่อน');
-    mutate(next => { const target = findElementIn(next, el.id); const t = Math.round(playhead); for (const p of api.animProps) upsertKey(target, p, t, api.valueAt(target, p, t)); });
+    mutate(next => { const target = findElementIn(next, el.id); const t = Math.round(playhead); for (const p of propsOf(target)) upsertKey(target, p, t, api.valueAt(target, p, t)); });
     tell(`ใส่คีย์ทุกค่าที่ ${fmtTime(playhead)}`);
   }
   function deleteKey() {
@@ -529,7 +580,7 @@
       const isSel = el.id === selectedId;
       html += `<div class="kf-row is-layer${isSel ? ' is-selected' : ''}" data-kf-layer="${escapeHtml(el.id)}"><div class="kf-name"><span class="kf-ic">${typeIcon(el.type)}</span><span class="kf-label">${escapeHtml(el.name)}</span>${times.length ? `<small class="kf-val kf-count">${times.length}${icon('diamond', 'ic-sm ic-fill-all')}</small>` : ''}</div><div class="kf-track">${span}${times.map(t => `<i class="kf-key is-sum" style="left:${pct(t)}"></i>`).join('')}</div></div>`;
       if (!isSel) continue;
-      for (const prop of api.animProps) {
+      for (const prop of propsOf(el)) {
         const keys = el.anim?.[prop] || [], on = keys.length > 0, here = keys.some(k => Math.abs(k.t - playhead) < 1);
         const pspan = keys.length > 1 ? `<span class="kf-span" style="left:${pct(keys[0].t)};width:calc(${pct(keys.at(-1).t)} - ${pct(keys[0].t)})"></span>` : '';
         html += `<div class="kf-row is-prop" data-kf-prop="${prop}"><div class="kf-name"><button class="kf-btn${on ? ' is-on' : ''}" data-kf-watch="${prop}" title="${on ? 'ปิดแอนิเมชัน (ลบคีย์ทั้งหมด)' : 'เริ่มทำแอนิเมชัน (ใส่คีย์แรกที่หัวอ่าน)'}">${icon('stopwatch')}</button><span class="kf-label">${PROP_LABEL[prop]}</span><span class="kf-val" data-val="${prop}">${fmtVal(prop, api.valueAt(el, prop, playhead))}</span><button class="kf-btn kf-diamond-btn${here ? ' is-on' : ''}" data-kf-here="${prop}" title="เพิ่ม / ลบคีย์ที่หัวอ่าน">${icon('diamond', here ? 'ic-fill-all' : '')}</button></div><div class="kf-track" data-kf-track="${prop}">${pspan}${keys.map(k => `<i class="kf-key${k.e === 'hold' ? ' is-hold' : ''}${selectedKey && selectedKey.id === el.id && selectedKey.prop === prop && selectedKey.t === k.t ? ' is-selected' : ''}" data-kf-key="${prop}" data-t="${k.t}" style="left:${pct(k.t)}" title="${fmtTime(k.t)} · ${fmtVal(prop, k.v)} · ${k.e}"></i>`).join('')}</div></div>`;
