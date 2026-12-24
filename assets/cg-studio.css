@@ -173,7 +173,7 @@ body { font-size: 13px; background: var(--bg); padding: 8px; display: flex; flex
 .kf-span { position: absolute; top: 6px; bottom: 6px; border-radius: 3px; background: rgba(79,134,240,.22); border: 1px solid rgba(79,134,240,.35); pointer-events: none; }
 .kf-key { position: absolute; top: 50%; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; transform: rotate(45deg); background: #8fb4ff; border: 1px solid #141416; border-radius: 1px; cursor: grab; z-index: 1; }
 .kf-key.is-hold { background: #f0b44c; border-radius: 0; }
-.kf-key.is-sum { width: 8px; height: 8px; margin: -4px 0 0 -4px; background: #4F86F0; cursor: default; pointer-events: none; }
+.kf-key.is-sum { width: 8px; height: 8px; margin: -4px 0 0 -4px; background: var(--blue2); cursor: default; pointer-events: none; }
 .kf-key.is-selected { background: #fff; box-shadow: 0 0 0 2px var(--blue2); }
 .kf-playhead { position: absolute; top: 0; bottom: 0; left: calc(var(--name-w) + (100% - var(--name-w)) * var(--p)); width: 0; border-left: 2px solid var(--pgm); pointer-events: none; z-index: 4; }
 .kf-playhead i { position: absolute; top: 0; left: -7px; width: 12px; height: 12px; background: var(--pgm); clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%); }
