@@ -3198,6 +3198,10 @@ html.is-card-drag, html.is-card-drag * { cursor: grabbing !important; }
   .gfx-dd-btn.is-live .dot { background: #ef4444; box-shadow: 0 0 6px #ef4444; }
   .gfx-dd-menu:not([hidden]) { display: flex; flex-direction: column; position: absolute; right: 0; bottom: calc(100% + 6px); z-index: 150; min-width: 220px; padding: 6px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line-2); box-shadow: 0 16px 40px rgba(0, 0, 0, .5); }
   .gfx-dd-menu button { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: inherit; font: 600 13px var(--font); text-align: left; cursor: pointer; }
+  .gfx-dd-menu button .i { width: 17px; height: 17px; flex: none; color: var(--dim); }
+  .gfx-dd-menu button:hover .i, .gfx-dd-menu button:focus-visible .i { color: inherit; }
+  .gfx-dd-menu button .gfx-name { flex: 1; text-align: left; }
+  .gfx-dd-menu hr { border: 0; border-top: 1px solid var(--line-2); margin: 5px 4px; }
   .gfx-dd-menu button:hover, .gfx-dd-menu button:focus-visible { background: var(--panel-2); outline: none; }
   .gfx-dd-menu button .gfx-live { font: 700 10px var(--mono); letter-spacing: .5px; padding: 2px 6px; border-radius: 4px; background: #c8323a; color: #fff; }
 }

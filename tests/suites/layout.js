@@ -73,11 +73,22 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.click('#gfx-dd-btn');
   const items = await p.locator('#gfx-dd-menu [data-gfx]').allTextContents();
   ok('dropdown lists the six graphics sections', items.length === 6 && /ซ้อนภาพ/.test(items[0]) && /Macro/.test(items[5]), JSON.stringify(items));
+  ok('every item has an icon, plus a CG Studio entry', await p.locator('#gfx-dd-menu button svg.i').count() === 7 && /CG Studio/.test(await p.textContent('#gfx-dd-menu [data-gfx-cg]')));
+  await p.screenshot({ path: S + '/layout-gfx-menu.png' });
   await p.click('#gfx-dd-menu [data-gfx=title]');
   ok('choosing one opens it as a modal', await p.locator('.overlays-panel.is-pop').isVisible() && await p.isVisible('#title-headline') && !(await p.isVisible('#gfx-dd-menu')));
   await p.screenshot({ path: S + '/layout-gfx-modal.png' });
   await p.keyboard.press('Escape'); await p.waitForTimeout(100);
   ok('Esc closes the modal', !(await p.isVisible('#title-headline')));
+  // CG Studio จากเมนู: ยังไม่มีกราฟิก CG → สร้างใหม่แล้วเปิด CG Studio
+  const studioPage = p.context().waitForEvent('page', { timeout: 6000 }).catch(() => null);
+  await p.click('#gfx-dd-btn'); await p.click('#gfx-dd-menu [data-gfx-cg]');
+  const sp = await studioPage;
+  ok('CG Studio entry opens CG Studio (creating a CG source if needed)', !!sp && /cg-studio/.test(sp.url()) && await p.evaluate(() => window.webmix.inputs.filter(i => i.type === 'cg').length === 1));
+  if (sp) await sp.close();
+  await p.click('#gfx-dd-btn'); await p.click('#gfx-dd-menu [data-gfx-cg]'); await p.waitForTimeout(500);
+  ok('…and reuses the existing CG source next time', await p.evaluate(() => window.webmix.inputs.filter(i => i.type === 'cg').length === 1));
+  for (const pg of p.context().pages()) if (/cg-studio/.test(pg.url())) await pg.close();
   await p.click('#gfx-dd-btn'); await p.click('#gfx-dd-menu [data-gfx=overlay]');
   ok('overlay rows available in the modal', await p.isVisible('#ovl-rows'));
   await p.mouse.click(20, 500); await p.waitForTimeout(100);

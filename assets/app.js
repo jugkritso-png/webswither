@@ -2729,17 +2729,28 @@
       const m = $('#gfx-dd-menu'), b = $('#gfx-dd-btn');
       if (!m) return;
       if (on == null) on = m.hidden;
-      if (on) m.innerHTML = this.items().map(i => `<button type="button" role="menuitem" data-gfx="${i.tab}"><span>${esc(i.name)}</span>${i.live ? '<span class="gfx-live">LIVE</span>' : ''}</button>`).join('');
+      const ICONS = { overlay: 'layers', title: 'type', pip: 'pip', key: 'checker', chat: 'chat', macro: 'zap' };
+      const row = (attr, ic, name, live) => `<button type="button" role="menuitem" ${attr}><svg class="i" aria-hidden="true"><use href="#i-${ic}"/></svg><span class="gfx-name">${esc(name)}</span>${live ? '<span class="gfx-live">LIVE</span>' : ''}</button>`;
+      if (on) m.innerHTML = this.items().map(i => row(`data-gfx="${i.tab}"`, ICONS[i.tab] || 'square', i.name, i.live)).join('')
+        + '<hr>' + row('data-gfx-cg', 'wand', 'CG Studio', inputs.some(i => i.type === 'cg' && cgLiveSlot(i) >= 0));
       m.hidden = !on;
       b.setAttribute('aria-expanded', String(on));
       if (on) m.querySelector('button')?.focus();
+    },
+    // CG Studio: แหล่งภาพ CG ที่เลือกอยู่ → ตัวแรก → ยังไม่มีก็สร้างใหม่
+    studio() {
+      const sel = byId(state.previewId), cg = sel && sel.type === 'cg' ? sel : inputs.find(i => i.type === 'cg');
+      if (cg) openCGStudio(cg); else { addCGInput(); renderInputs(); refreshSourceSelects(); }
     },
     sync() { $('#gfx-dd-btn')?.classList.toggle('is-live', $$('.overlays-panel .tab').some(t => t.classList.contains('is-live'))); },
     init() {
       const b = $('#gfx-dd-btn'), m = $('#gfx-dd-menu');
       if (!b || !m) return;
       b.addEventListener('click', e => { e.stopPropagation(); this.menu(); });
-      m.addEventListener('click', e => { const it = e.target.closest('[data-gfx]'); if (it) this.open(it.dataset.gfx); });
+      m.addEventListener('click', e => {
+        if (e.target.closest('[data-gfx-cg]')) { this.menu(false); this.studio(); return; }
+        const it = e.target.closest('[data-gfx]'); if (it) this.open(it.dataset.gfx);
+      });
       m.addEventListener('keydown', e => {
         const all = $$('button', m), i = all.indexOf(document.activeElement);
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); all[(i + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus(); }
