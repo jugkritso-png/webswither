@@ -272,6 +272,13 @@
     }
   }
   const readyP = new Promise(r => { if (isReady) r(); else waiting.push(r); });
+  // หน้าต่างอื่นของ WebMix (CG Studio · จอออกอากาศ · แผงควบคุม) เปลี่ยนภาษาตามที่ตั้งในหน้าหลักทันที ไม่ต้องเปิดใหม่
+  addEventListener('storage', e => {
+    if (e.key !== KEY || (e.newValue !== 'en' && e.newValue !== 'th') || e.newValue === want) return;
+    want = e.newValue;
+    if (want === 'en' && !WM.I18N_EN) { loadDict().then(okd => { if (okd && want === 'en') apply('en'); }); return; }
+    apply(want);
+  });
 
   WM.i18n = {
     get lang() { return lang; },

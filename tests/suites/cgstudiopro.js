@@ -84,6 +84,12 @@ const until = async (fn, ms = 6000) => { const end = Date.now() + ms; while (Dat
   await cg.click('#clear'); await p.waitForTimeout(150); await cg.click('#clear');
   ok('pressing Clear again removes it at once', await until(() => p.evaluate(() => !window.webmix.ovl.some(c => c.on)), 700));
   await cg.click('#kf-setout'); ok('pressing Out again at the same spot removes it', await cg.evaluate(() => document.querySelector('#kf-outmark').hidden));
+  // ภาษาตามที่ตั้งใน WebMix: CG Studio ที่เปิดอยู่สลับตามทันที ไม่ต้องเปิดใหม่
+  await p.evaluate(() => window.WebMix.i18n.setLang('en'));
+  ok('CG Studio follows the WebMix language setting live (English)', await until(() => cg.evaluate(() => document.documentElement.lang === 'en' && window.WebMix.i18n.lang === 'en' && /Add building block/i.test(document.body.innerText) && !window.WebMix.i18n.leftovers().length), 4000),
+    await cg.evaluate(() => JSON.stringify(window.WebMix.i18n.leftovers().slice(0, 5))));
+  await p.evaluate(() => window.WebMix.i18n.setLang('th'));
+  ok('…and back to Thai', await until(() => cg.evaluate(() => document.documentElement.lang === 'th' && /ข้อความ/.test(document.body.innerText)), 4000));
   ok('no page errors', errs.length === 0, JSON.stringify(errs));
   console.log(results.join('\n')); await b.close();
 })().catch(e => { console.log(results.join('\n')); console.error('CRASH', e.message); process.exit(1); });
