@@ -10,6 +10,11 @@
   let doc = api.defaults(), selectedId = '', connected = false, isOnAir = false, isStaged = false, currentSlot = 0, revision = 0, zoom = 1, toastTimer = 0;
   const undoStack = [];
   let redoStack = [];
+  // ไทม์ไลน์: หัวอ่าน (ms) · กำลังเล่น · คีย์ที่เลือก { id, prop, t }
+  let playhead = 0, playing = false, playStart = 0, selectedKey = null, kfDrag = null;
+  const FRAME = 1000 / 30;
+  const PROP_LABEL = { x: 'Position X', y: 'Position Y', width: 'Width', height: 'Height', rotation: 'Rotation', opacity: 'Opacity', scale: 'Scale' };
+  const tf = element => api.resolve(element, playhead);
   let typeCheckpoint = 0, drag = null, syncTimer = 0, saveTimer = 0, rendering = false, animationRunning = false, lastAnimationFrame = 0;
   const snapshot = value => JSON.parse(JSON.stringify(value));
   const activeScene = () => doc.scenes.find(scene => scene.id === doc.activeSceneId) || doc.scenes[0];
@@ -71,6 +76,7 @@
     chip.textContent = isOnAir ? 'ON AIR' : isStaged ? 'PREVIEW' : connected ? 'OFF AIR' : 'ไม่ได้เชื่อมต่อ';
     chip.className = 'air-chip' + (isOnAir ? ' is-pgm' : isStaged ? ' is-pvw' : '');
     $('.playout-row').classList.toggle('is-onair', isOnAir);
+    renderTimeline();
     ensureTickerLoop();
   }
   function sceneMarkup(scene, compact = false) {
@@ -92,8 +98,12 @@
     if (!element) return;
     const put = (selector, value) => { const field = $(selector); if (document.activeElement !== field) field.value = value; };
     put('#element-name', element.name);
-    put('#pos-x', Math.round(element.transform.x)); put('#pos-y', Math.round(element.transform.y));
-    put('#pos-w', Math.round(element.transform.width)); put('#pos-h', Math.round(element.transform.height)); put('#pos-rotation', Math.round(element.transform.rotation));
+    const rt = tf(element);
+    put('#pos-x', Math.round(rt.x)); put('#pos-y', Math.round(rt.y));
+    put('#pos-w', Math.round(rt.width)); put('#pos-h', Math.round(rt.height)); put('#pos-rotation', Math.round(rt.rotation));
+    put('#pos-opacity', Math.round(rt.opacity)); put('#pos-scale', Math.round(rt.scale));
+    // ช่องที่มีคีย์เฟรม: แก้แล้วเป็นคีย์ ณ หัวอ่าน (ไฮไลต์ให้รู้)
+    for (const [sel, prop] of [['#pos-x', 'x'], ['#pos-y', 'y'], ['#pos-w', 'width'], ['#pos-h', 'height'], ['#pos-rotation', 'rotation'], ['#pos-opacity', 'opacity'], ['#pos-scale', 'scale']]) $(sel).classList.toggle('is-keyed', !!element.anim?.[prop]);
     $('#element-visible').checked = element.visible; $('#element-locked').checked = element.locked;
     const textElement = element.type === 'text' || element.type === 'ticker';
     $('#text-properties').hidden = !textElement; $('#ticker-speed-field').hidden = element.type !== 'ticker';
@@ -114,7 +124,7 @@
   function positionSelection() {
     const element = selectedElement();
     if (!element) { selectionBox.hidden = true; return; }
-    const rect = stage.getBoundingClientRect(), t = element.transform;
+    const rect = stage.getBoundingClientRect(), t = tf(element);
     selectionBox.hidden = false;
     selectionBox.style.left = `${t.x / 1920 * 100}%`; selectionBox.style.top = `${t.y / 1080 * 100}%`;
     selectionBox.style.width = `${t.width / 1920 * 100}%`; selectionBox.style.height = `${t.height / 1080 * 100}%`;
@@ -124,10 +134,10 @@
   }
   function drawPreview() {
     if (rendering) return; rendering = true;
-    ctx.clearRect(0, 0, canvas.width, canvas.height); api.draw(ctx, doc, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, canvas.width, canvas.height); api.draw(ctx, doc, canvas.width, canvas.height, { time: playhead });
     const element = selectedElement();
     if (element) {
-      const t = element.transform; ctx.save(); ctx.translate(t.x + t.width / 2, t.y + t.height / 2); ctx.rotate(t.rotation * Math.PI / 180);
+      const t = tf(element); ctx.save(); ctx.translate(t.x + t.width / 2, t.y + t.height / 2); ctx.rotate(t.rotation * Math.PI / 180);
       ctx.strokeStyle = '#4a9aff'; ctx.lineWidth = 2; ctx.setLineDash([8, 5]); ctx.strokeRect(-t.width / 2, -t.height / 2, t.width, t.height); ctx.restore();
     }
     rendering = false;
@@ -142,7 +152,7 @@
       animationRunning = true; lastAnimationFrame = 0; requestAnimationFrame(animateTicker);
     }
   }
-  function selectScene(id) { if (!doc.scenes.some(scene => scene.id === id)) return; mutate(next => { next.activeSceneId = id; }, { history: false, sync: true }); selectedId = activeScene().elements[0]?.id || ''; renderAll(); }
+  function selectScene(id) { if (!doc.scenes.some(scene => scene.id === id)) return; stopPlay(); playhead = 0; selectedKey = null; mutate(next => { next.activeSceneId = id; }, { history: false, sync: true }); selectedId = activeScene().elements[0]?.id || ''; renderAll(); }
   function createScene() {
     if (doc.scenes.length >= 30) return tell('สร้าง Scene ได้ไม่เกิน 30 ฉาก');
     checkpoint(); const next = api.addScene(doc, `Scene ${doc.scenes.length + 1}`); doc = next; selectedId = ''; renderAll(); persistDraft(); queueSync();
@@ -192,7 +202,7 @@
   }
   function changePosition(key, value) {
     const n = Number(value); if (!Number.isFinite(n)) return;
-    patchElement(el => { const field = { x: 'x', y: 'y', w: 'width', h: 'height', rotation: 'rotation' }[key]; el.transform[field] = Math.round(n); });
+    patchElement(el => { const field = { x: 'x', y: 'y', w: 'width', h: 'height', rotation: 'rotation', opacity: 'opacity', scale: 'scale' }[key]; setProp(el, field, Math.round(n)); });
   }
   function toggleVisibility(id) { const el = elements().find(item => item.id === id); if (!el) return; mutate(next => { findElementIn(next, id).visible = !el.visible; }); }
   function reorderElement(delta) {
@@ -202,7 +212,7 @@
   }
   function duplicateElement() {
     const el = selectedElement(); if (!el) return;
-    const copy = snapshot(el); copy.id = `el-${Math.random().toString(36).slice(2, 9)}`; copy.name = `${copy.name} Copy`; copy.transform.x += 30; copy.transform.y += 30; copy.transform.zIndex = elements().length;
+    const copy = snapshot(el); copy.id = `el-${Math.random().toString(36).slice(2, 9)}`; copy.name = `${copy.name} Copy`; copy.transform.x += 30; copy.transform.y += 30; copy.anim?.x?.forEach(k => { k.v += 30; }); copy.anim?.y?.forEach(k => { k.v += 30; }); copy.transform.zIndex = elements().length;
     checkpoint(); doc = snapshot(doc); activeScene().elements.push(copy); doc = api.sanitize(doc); selectedId = copy.id; renderAll(); persistDraft(); queueSync();
   }
   function deleteElement() {
@@ -223,13 +233,15 @@
     $('#connection-text').textContent = connected ? 'เชื่อมต่อ WebMix แล้ว' : channel ? 'กำลังเชื่อมต่อ…' : 'โหมดออกแบบ';
     $('#take').disabled = $('#clear').disabled = $('#preview-webmix').disabled = !connected;
   }
+  // ย้อน/ทำซ้ำ: ยังเลือกชิ้นเดิมไว้ถ้ายังอยู่
+  function keepSelection() { if (!elements().some(el => el.id === selectedId)) selectedId = ''; }
   function undo() {
     if (!undoStack.length) return;
-    redoStack.push(JSON.stringify(doc)); doc = api.sanitize(JSON.parse(undoStack.pop())); selectedId = ''; renderAll(); persistDraft(); queueSync();
+    redoStack.push(JSON.stringify(doc)); doc = api.sanitize(JSON.parse(undoStack.pop())); keepSelection(); renderAll(); persistDraft(); queueSync();
   }
   function redo() {
     if (!redoStack.length) return;
-    undoStack.push(JSON.stringify(doc)); doc = api.sanitize(JSON.parse(redoStack.pop())); selectedId = ''; renderAll(); persistDraft(); queueSync();
+    undoStack.push(JSON.stringify(doc)); doc = api.sanitize(JSON.parse(redoStack.pop())); keepSelection(); renderAll(); persistDraft(); queueSync();
   }
   function saveLibrary() {
     try {
@@ -267,11 +279,11 @@
     const rect = stage.getBoundingClientRect(); return { x: (event.clientX - rect.left) / rect.width * 1920, y: (event.clientY - rect.top) / rect.height * 1080 };
   }
   function hitTest(point) {
-    return [...elements()].sort((a, b) => b.transform.zIndex - a.transform.zIndex).find(el => el.visible && !el.locked && point.x >= el.transform.x && point.x <= el.transform.x + el.transform.width && point.y >= el.transform.y && point.y <= el.transform.y + el.transform.height) || null;
+    return [...elements()].sort((a, b) => b.transform.zIndex - a.transform.zIndex).find(el => { const t = tf(el); return el.visible && !el.locked && point.x >= t.x && point.x <= t.x + t.width && point.y >= t.y && point.y <= t.y + t.height; }) || null;
   }
   function startDrag(event, mode, corner = 'se') {
     const element = selectedElement(); if (!element || element.locked) return;
-    event.preventDefault(); event.stopPropagation(); checkpoint(); const point = pointerPosition(event), t = snapshot(element.transform);
+    event.preventDefault(); event.stopPropagation(); checkpoint(); const point = pointerPosition(event), t = snapshot(tf(element));
     drag = { pointerId: event.pointerId, mode, corner, start: point, transform: t };
     stage.setPointerCapture?.(event.pointerId);
   }
@@ -291,12 +303,12 @@
     const point = pointerPosition(event), dx = point.x - drag.start.x, dy = point.y - drag.start.y, start = drag.transform;
     mutate(next => {
       const el = findElementIn(next, selectedId); if (!el) return;
-      if (drag.mode === 'move') { el.transform.x = Math.round(start.x + dx); el.transform.y = Math.round(start.y + dy); }
+      if (drag.mode === 'move') { setProp(el, 'x', Math.round(start.x + dx)); setProp(el, 'y', Math.round(start.y + dy)); }
       else {
         const left = drag.corner.includes('w'), top = drag.corner.includes('n');
-        el.transform.width = Math.max(30, Math.round(start.width + (left ? -dx : dx)));
-        el.transform.height = Math.max(24, Math.round(start.height + (top ? -dy : dy)));
-        if (left) el.transform.x = Math.round(start.x + dx); if (top) el.transform.y = Math.round(start.y + dy);
+        setProp(el, 'width', Math.max(30, Math.round(start.width + (left ? -dx : dx))));
+        setProp(el, 'height', Math.max(24, Math.round(start.height + (top ? -dy : dy))));
+        if (left) setProp(el, 'x', Math.round(start.x + dx)); if (top) setProp(el, 'y', Math.round(start.y + dy));
       }
     }, { history: false, localRender: false, sync: false });
     drawPreview(); positionSelection();
@@ -335,6 +347,7 @@
   bindValue('#pos-x', value => changePosition('x', value), 'change'); bindValue('#pos-y', value => changePosition('y', value), 'change');
   bindValue('#pos-w', value => changePosition('w', value), 'change'); bindValue('#pos-h', value => changePosition('h', value), 'change');
   bindValue('#pos-rotation', value => changePosition('rotation', value), 'change');
+  bindValue('#pos-opacity', value => changePosition('opacity', value), 'change'); bindValue('#pos-scale', value => changePosition('scale', value), 'change');
   bindValue('#text-content', value => patchElement(el => { el.content.value = value; }, { history: !typeCheckpoint }));
   $('#text-content').addEventListener('input', () => { clearTimeout(typeCheckpoint); typeCheckpoint = setTimeout(() => { typeCheckpoint = 0; }, 600); });
   bindValue('#font-size', value => patchElement(el => { el.style.fontSize = Number(value); }, { history: false }));
@@ -366,8 +379,211 @@
   addEventListener('keydown', event => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') { event.preventDefault(); event.shiftKey ? redo() : undo(); }
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); }
-    if ((event.key === 'Backspace' || event.key === 'Delete') && selectedId && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { event.preventDefault(); deleteElement(); }
+    const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+    if (!typing && event.key === ' ') { event.preventDefault(); togglePlay(); return; }
+    if (!typing && event.key === 'Home') { event.preventDefault(); seek(0); return; }
+    if (!typing && (event.key === 'Backspace' || event.key === 'Delete') && selectedKey) { event.preventDefault(); deleteKey(); return; }
+    if ((event.key === 'Backspace' || event.key === 'Delete') && selectedId && !typing) { event.preventDefault(); deleteElement(); }
   });
+
+  /* ---------------------------------------------------------------- ไทม์ไลน์คีย์เฟรม */
+  const sceneTl = () => api.sceneTimeline(activeScene());
+  const duration = () => sceneTl().duration;
+  const snapT = t => Math.max(0, Math.min(duration(), Math.round(Math.round(t / FRAME) * FRAME)));
+  const fmtTime = ms => { const s = Math.max(0, ms) / 1000; return `${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(2).padStart(5, '0')}`; };
+  const fmtVal = (prop, v) => prop === 'opacity' || prop === 'scale' ? `${Math.round(v)}%` : prop === 'rotation' ? `${Math.round(v)}°` : String(Math.round(v));
+  // ตั้งค่า: คุณสมบัติที่มีคีย์ → ใส่/แก้คีย์ ณ หัวอ่าน (auto-key) · ไม่มีคีย์ → ค่าคงที่
+  function setProp(el, prop, value) {
+    const keys = el.anim?.[prop];
+    if (!keys?.length) { el.transform[prop] = value; return; }
+    const t = Math.round(playhead), at = keys.findIndex(k => Math.abs(k.t - t) < 1);
+    if (at >= 0) keys[at].v = value;
+    else { keys.push({ t, v: value, e: keys.find(k => k.t < t)?.e || 'ease' }); keys.sort((a, b) => a.t - b.t); }
+  }
+  function upsertKey(el, prop, t, v, e) {
+    el.anim = el.anim || {}; const keys = el.anim[prop] = el.anim[prop] || [];
+    const at = keys.findIndex(k => Math.abs(k.t - t) < 1);
+    if (at >= 0) { keys[at].v = v; if (e) keys[at].e = e; } else { keys.push({ t: Math.round(t), v, e: e || 'ease' }); keys.sort((a, b) => a.t - b.t); }
+  }
+  function dropEmpty(el) { if (!el.anim) return; for (const p of Object.keys(el.anim)) if (!el.anim[p]?.length) delete el.anim[p]; if (!Object.keys(el.anim).length) delete el.anim; }
+  // นาฬิกาจับเวลา: เปิด = เริ่มทำแอนิเมชัน (คีย์แรกที่หัวอ่าน) · ปิด = ลบคีย์ทั้งหมดและคงค่าปัจจุบัน
+  function toggleStopwatch(id, prop) {
+    mutate(next => {
+      const el = findElementIn(next, id); if (!el) return;
+      const now = api.valueAt(el, prop, playhead);
+      if (el.anim?.[prop]) { delete el.anim[prop]; el.transform[prop] = Math.round(now); dropEmpty(el); if (selectedKey?.id === id && selectedKey.prop === prop) selectedKey = null; }
+      else { upsertKey(el, prop, Math.round(playhead), now); selectedKey = { id, prop, t: Math.round(playhead) }; }
+    });
+  }
+  // ◆ ที่หัวอ่าน: มีคีย์อยู่ = ลบ · ไม่มี = เพิ่มด้วยค่าปัจจุบัน
+  function toggleKeyHere(id, prop) {
+    mutate(next => {
+      const el = findElementIn(next, id); if (!el) return;
+      const t = Math.round(playhead), keys = el.anim?.[prop] || [], at = keys.findIndex(k => Math.abs(k.t - t) < 1);
+      if (at >= 0) { el.transform[prop] = Math.round(api.valueAt(el, prop, t)); keys.splice(at, 1); dropEmpty(el); selectedKey = null; }
+      else { upsertKey(el, prop, t, api.valueAt(el, prop, t)); selectedKey = { id, prop, t }; }
+    });
+  }
+  function keyAllHere() {
+    const el = selectedElement(); if (!el) return tell('เลือกชิ้นที่จะใส่คีย์ก่อน');
+    mutate(next => { const target = findElementIn(next, el.id); const t = Math.round(playhead); for (const p of api.animProps) upsertKey(target, p, t, api.valueAt(target, p, t)); });
+    tell(`ใส่คีย์ทุกค่าที่ ${fmtTime(playhead)}`);
+  }
+  function deleteKey() {
+    if (!selectedKey) return;
+    const { id, prop, t } = selectedKey; selectedKey = null;
+    mutate(next => { const el = findElementIn(next, id); const keys = el?.anim?.[prop]; if (!keys) return; const at = keys.findIndex(k => k.t === t); if (at < 0) return; if (keys.length === 1) el.transform[prop] = Math.round(keys[0].v); keys.splice(at, 1); dropEmpty(el); });
+  }
+  function selectedKeyObj() { const el = selectedKey && elements().find(e => e.id === selectedKey.id); return el?.anim?.[selectedKey.prop]?.find(k => k.t === selectedKey.t) || null; }
+  // แอนิเมชันสำเร็จรูป: เริ่มที่หัวอ่าน ยาว 0.6 วิ จบที่ค่าปัจจุบัน
+  function applyPreset(name) {
+    const el = selectedElement(); if (!el) return tell('เลือกชิ้นที่จะใส่ Preset ก่อน');
+    mutate(next => {
+      const target = findElementIn(next, el.id), r = api.resolve(target, playhead), T = Math.round(playhead), D = 600, E = Math.min(duration(), T + D);
+      const set = (prop, a, b, e = 'out', t0 = T, t1 = E) => { target.anim = target.anim || {}; target.anim[prop] = [{ t: t0, v: a, e }, { t: t1, v: b, e: 'ease' }]; };
+      if (name === 'fly-left') { set('x', r.x - 320, r.x); set('opacity', 0, r.opacity); }
+      else if (name === 'fly-right') { set('x', r.x + 320, r.x); set('opacity', 0, r.opacity); }
+      else if (name === 'rise') { set('y', r.y + 120, r.y); set('opacity', 0, r.opacity); }
+      else if (name === 'fade-in') set('opacity', 0, r.opacity, 'ease');
+      else if (name === 'pop') { set('scale', 0, r.scale, 'back'); set('opacity', 0, r.opacity, 'out', T, Math.min(duration(), T + 200)); }
+      else if (name === 'wipe-in') set('width', 1, r.width, 'out');
+      else if (name === 'fade-out') { const end = duration(); set('opacity', r.opacity, 0, 'in', Math.max(0, end - 500), end); }
+    });
+    tell('ใส่ Preset แล้ว — กด ▶ เพื่อดู');
+  }
+  function seek(t, { snap = true } = {}) {
+    playhead = snap ? snapT(t) : Math.max(0, Math.min(duration(), t));
+    if (playing) playStart = performance.now() - playhead;
+    drawPreview(); positionSelection(); updatePlayhead();
+    if (!playing) renderInspector();
+  }
+  function updatePlayhead() {
+    $('#kf-inner').style.setProperty('--p', String(Math.min(1, playhead / duration())));
+    $('#kf-time').textContent = fmtTime(playhead);
+    const sel = selectedElement();
+    if (sel) $$('#kf-rows [data-val]').forEach(node => { node.textContent = fmtVal(node.dataset.val, api.valueAt(sel, node.dataset.val, playhead)); });
+  }
+  function playLoop(now) {
+    if (!playing) return;
+    const tl = sceneTl(); let t = now - playStart;
+    if (t >= tl.duration) { if (tl.loop) { playStart += tl.duration * Math.floor(t / tl.duration); t %= tl.duration; } else { playhead = tl.duration; stopPlay(); seek(tl.duration); return; } }
+    playhead = t; drawPreview(); positionSelection(); updatePlayhead();
+    requestAnimationFrame(playLoop);
+  }
+  function togglePlay() { playing ? stopPlay() : startPlay(); }
+  function startPlay() {
+    if (playhead >= duration() - 1) playhead = 0;
+    playing = true; playStart = performance.now() - playhead; $('#kf-play').textContent = '⏸'; $('#kf-play').classList.add('is-on'); requestAnimationFrame(playLoop);
+  }
+  function stopPlay() { if (!playing) return; playing = false; $('#kf-play').textContent = '▶'; $('#kf-play').classList.remove('is-on'); renderInspector(); }
+  function renderTimeline() {
+    const tl = sceneTl(), D = tl.duration, pct = t => `${Math.min(100, t / D * 100)}%`;
+    if (document.activeElement !== $('#kf-duration')) $('#kf-duration').value = String(+(D / 1000).toFixed(2));
+    $('#kf-loop').checked = tl.loop;
+    if (playhead > D) playhead = D;
+    const step = D <= 3000 ? 500 : D <= 8000 ? 1000 : D <= 20000 ? 2000 : 5000;
+    let ticks = '';
+    for (let t = 0; t <= D + 1; t += step / 2) ticks += t % step ? `<span class="kf-tick minor" style="left:${pct(t)}"></span>` : `<span class="kf-tick" style="left:${pct(t)}">${t / 1000}s</span>`;
+    $('#kf-ruler').innerHTML = ticks;
+    const ordered = [...elements()].sort((a, b) => b.transform.zIndex - a.transform.zIndex);
+    const icon = type => type === 'text' ? 'T' : type === 'ticker' ? '≋' : type === 'image' ? '▧' : '▭';
+    let html = '';
+    for (const el of ordered) {
+      const times = [...new Set(Object.values(el.anim || {}).flatMap(keys => keys.map(k => k.t)))].sort((a, b) => a - b);
+      const span = times.length > 1 ? `<span class="kf-span" style="left:${pct(times[0])};width:calc(${pct(times.at(-1))} - ${pct(times[0])})"></span>` : '';
+      const isSel = el.id === selectedId;
+      html += `<div class="kf-row is-layer${isSel ? ' is-selected' : ''}" data-kf-layer="${escapeHtml(el.id)}"><div class="kf-name"><span class="kf-ic">${icon(el.type)}</span><span class="kf-label">${escapeHtml(el.name)}</span>${times.length ? `<small class="kf-val">${times.length}◆</small>` : ''}</div><div class="kf-track">${span}${times.map(t => `<i class="kf-key is-sum" style="left:${pct(t)}"></i>`).join('')}</div></div>`;
+      if (!isSel) continue;
+      for (const prop of api.animProps) {
+        const keys = el.anim?.[prop] || [], on = keys.length > 0, here = keys.some(k => Math.abs(k.t - playhead) < 1);
+        const pspan = keys.length > 1 ? `<span class="kf-span" style="left:${pct(keys[0].t)};width:calc(${pct(keys.at(-1).t)} - ${pct(keys[0].t)})"></span>` : '';
+        html += `<div class="kf-row is-prop" data-kf-prop="${prop}"><div class="kf-name"><button class="kf-btn${on ? ' is-on' : ''}" data-kf-watch="${prop}" title="${on ? 'ปิดแอนิเมชัน (ลบคีย์ทั้งหมด)' : 'เริ่มทำแอนิเมชัน (ใส่คีย์แรกที่หัวอ่าน)'}">⏱</button><span class="kf-label">${PROP_LABEL[prop]}</span><span class="kf-val" data-val="${prop}">${fmtVal(prop, api.valueAt(el, prop, playhead))}</span><button class="kf-btn kf-diamond-btn${here ? ' is-on' : ''}" data-kf-here="${prop}" title="เพิ่ม / ลบคีย์ที่หัวอ่าน">◆</button></div><div class="kf-track" data-kf-track="${prop}">${pspan}${keys.map(k => `<i class="kf-key${k.e === 'hold' ? ' is-hold' : ''}${selectedKey && selectedKey.id === el.id && selectedKey.prop === prop && selectedKey.t === k.t ? ' is-selected' : ''}" data-kf-key="${prop}" data-t="${k.t}" style="left:${pct(k.t)}" title="${fmtTime(k.t)} · ${fmtVal(prop, k.v)} · ${k.e}"></i>`).join('')}</div></div>`;
+      }
+    }
+    $('#kf-rows').innerHTML = html || '<div class="kf-empty">Scene นี้ยังไม่มีชิ้นงาน — เพิ่ม Text / Shape / Image จากแผงซ้าย แล้วกด ⏱ ที่คุณสมบัติเพื่อเริ่มทำแอนิเมชัน</div>';
+    if (selectedKey && selectedKey.id !== selectedId) selectedKey = null;
+    const key = selectedKeyObj();
+    if (selectedKey && !key) selectedKey = null;
+    $('#kf-ease').disabled = $('#kf-delkey').disabled = !key;
+    if (key) $('#kf-ease').value = key.e;
+    $('#kf-addkey').disabled = $('#kf-preset').disabled = !selectedElement();
+    updatePlayhead();
+  }
+  const timeAt = clientX => { const r = $('#kf-ruler').getBoundingClientRect(); return (clientX - r.left) / Math.max(1, r.width) * duration(); };
+  const kfInner = $('#kf-inner');
+  kfInner.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    const btn = event.target.closest('button'); if (btn) return;
+    // ปล่อยโฟกัสช่องตัวเลข เพื่อให้ค่าใน Properties เปลี่ยนตามหัวอ่าน
+    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) document.activeElement.blur();
+    const keyNode = event.target.closest('[data-kf-key]');
+    if (keyNode) {
+      event.preventDefault(); stopPlay();
+      const prop = keyNode.dataset.kfKey, t = +keyNode.dataset.t;
+      selectedKey = { id: selectedId, prop, t }; checkpoint();
+      kfDrag = { kind: 'key', pointerId: event.pointerId, prop, from: t, cur: t, x0: event.clientX, moved: false };
+      kfInner.setPointerCapture(event.pointerId); renderTimeline(); return;
+    }
+    const layer = event.target.closest('[data-kf-layer] .kf-name');
+    if (layer) { selectedId = layer.parentElement.dataset.kfLayer; selectedKey = null; renderAll(); return; }
+    if (event.target.closest('.kf-track')) {
+      event.preventDefault(); stopPlay();
+      kfDrag = { kind: 'scrub', pointerId: event.pointerId }; kfInner.setPointerCapture(event.pointerId); seek(timeAt(event.clientX));
+    }
+  });
+  kfInner.addEventListener('pointermove', event => {
+    if (!kfDrag || kfDrag.pointerId !== event.pointerId) return;
+    if (kfDrag.kind === 'scrub') { seek(timeAt(event.clientX)); return; }
+    if (!kfDrag.moved && Math.abs(event.clientX - kfDrag.x0) < 3) return;
+    kfDrag.moved = true;
+    // ลากคีย์: จับกริดเฟรม · ดูดเข้าหัวอ่านเมื่อใกล้ · ห้ามทับคีย์อื่น
+    let t = snapT(timeAt(event.clientX));
+    const r = $('#kf-ruler').getBoundingClientRect();
+    if (Math.abs(t - playhead) / duration() * r.width < 6) t = Math.round(playhead);
+    const el = selectedElement(), keys = el?.anim?.[kfDrag.prop];
+    if (!keys || t === kfDrag.cur || keys.some(k => k.t === t)) return;
+    const prev = kfDrag.cur; kfDrag.cur = t;
+    mutate(next => { const k = findElementIn(next, selectedId).anim[kfDrag.prop].find(item => item.t === prev); if (k) k.t = t; findElementIn(next, selectedId).anim[kfDrag.prop].sort((a, b) => a.t - b.t); }, { history: false, localRender: false, sync: false });
+    selectedKey = { id: selectedId, prop: kfDrag.prop, t };
+    drawPreview(); positionSelection(); renderTimeline(); renderInspector();
+  });
+  function endKfDrag(event) {
+    if (!kfDrag || (event && kfDrag.pointerId !== event.pointerId)) return;
+    const was = kfDrag; kfDrag = null;
+    if (was.kind === 'key') {
+      if (!was.moved) { undoStack.pop(); refreshHistoryButtons(); seek(was.from); renderTimeline(); }
+      else queueSync();
+    }
+  }
+  kfInner.addEventListener('pointerup', endKfDrag); kfInner.addEventListener('pointercancel', endKfDrag); kfInner.addEventListener('lostpointercapture', endKfDrag);
+  kfInner.addEventListener('click', event => {
+    const watch = event.target.closest('[data-kf-watch]'); if (watch) { stopPlay(); toggleStopwatch(selectedId, watch.dataset.kfWatch); return; }
+    const here = event.target.closest('[data-kf-here]'); if (here) { stopPlay(); toggleKeyHere(selectedId, here.dataset.kfHere); }
+  });
+  // ดับเบิลคลิกบนแถวคุณสมบัติ = ใส่คีย์ ณ จุดนั้น
+  kfInner.addEventListener('dblclick', event => {
+    const track = event.target.closest('[data-kf-track]'); if (!track || event.target.closest('[data-kf-key]')) return;
+    const prop = track.dataset.kfTrack, t = snapT(timeAt(event.clientX));
+    seek(t); mutate(next => { const el = findElementIn(next, selectedId); if (el) upsertKey(el, prop, t, api.valueAt(el, prop, t)); }); selectedKey = { id: selectedId, prop, t }; renderTimeline();
+  });
+  $('#kf-play').addEventListener('click', togglePlay);
+  $('#kf-start').addEventListener('click', () => { stopPlay(); seek(0); });
+  $('#kf-duration').addEventListener('change', event => {
+    const ms = Math.round(Math.max(0.5, Math.min(60, Number(event.target.value) || 3)) * 1000);
+    mutate(next => { const scene = next.scenes.find(item => item.id === next.activeSceneId); scene.timeline = { ...(scene.timeline || {}), duration: ms }; });
+  });
+  $('#kf-loop').addEventListener('change', event => mutate(next => { const scene = next.scenes.find(item => item.id === next.activeSceneId); scene.timeline = { ...(scene.timeline || { duration: 3000 }), loop: event.target.checked }; }));
+  $('#kf-ease').addEventListener('change', event => {
+    if (!selectedKey) return; const { id, prop, t } = selectedKey;
+    mutate(next => { const k = findElementIn(next, id)?.anim?.[prop]?.find(item => item.t === t); if (k) k.e = event.target.value; });
+  });
+  $('#kf-delkey').addEventListener('click', deleteKey);
+  $('#kf-addkey').addEventListener('click', () => { stopPlay(); keyAllHere(); });
+  $('#kf-preset').addEventListener('change', event => { const v = event.target.value; event.target.value = ''; if (v) { stopPlay(); applyPreset(v); } });
+  $$('.dock-tab').forEach(tab => tab.addEventListener('click', () => {
+    $$('.dock-tab').forEach(item => item.classList.toggle('is-active', item === tab));
+    $('#kf-panel').hidden = tab.dataset.dock !== 'timeline'; $('#scenes-panel').hidden = tab.dataset.dock !== 'scenes';
+  }));
   $('#save-project').addEventListener('click', saveLibrary);
   $('#library').addEventListener('change', event => {
     if (!event.target.value) return;

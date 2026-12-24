@@ -902,7 +902,7 @@
       case 'cg': {
         const fallback = inp.cg.onAirSnapshot && cgSceneId === inp.cg.onAirSceneId && !inp.cg.design.scenes.some(scene => scene.id === cgSceneId) ? inp.cg.onAirSnapshot : null;
         const design = fallback ? { ...inp.cg.design, scenes: [fallback], activeSceneId: fallback.id } : inp.cg.design;
-        window.WebMixCG.draw(ctx, design, w, h, { sceneId: cgSceneId }); return;
+        window.WebMixCG.draw(ctx, design, w, h, { sceneId: cgSceneId, time: cgTime(inp, cgSceneId) }); return;
       }
       case 'image': if (inp.status === 'live') drawFitColored(ctx, inp, inp.el, inp.el.naturalWidth, inp.el.naturalHeight, w, h); return;
       case 'bars': case 'black': case 'slate': case 'clock': case 'scene': drawSource(ctx, inp, w, h); return;
@@ -964,6 +964,11 @@
       ctx.strokeStyle = 'rgba(255,255,255,.92)'; ctx.lineWidth = Math.max(1, 3 * h / 720);
       ctx.strokeRect(vis.x, vis.y, vis.w, vis.h);
     }
+  }
+
+  // เวลาแอนิเมชันคีย์เฟรมของ CG: นับจากตอนขึ้นจอ (Scene ที่ออกอากาศ) · Preview / Scene อื่นแสดงท่าสุดท้าย
+  function cgTime(inp, sceneId) {
+    return inp.cg.onAirAt && (sceneId || inp.cg.design.activeSceneId) === (inp.cg.onAirSceneId || inp.cg.design.activeSceneId) ? performance.now() - inp.cg.onAirAt : undefined;
   }
 
   function drawOverlayChannel(ctx, c, w, h, a, preview = false) {
@@ -1186,12 +1191,13 @@
       case 'cg': {
         const renderSceneId = cgSceneId || inp.cg.onAirSceneId || inp.cg.design.activeSceneId;
         const renderScene = inp.cg.design.scenes?.find(scene => scene.id === renderSceneId) || inp.cg.design.scenes?.[0];
-        const animated = renderScene?.elements?.some(element => element.type === 'ticker' && element.visible);
+        const cgT = cgTime(inp, renderSceneId);
+        const animated = renderScene?.elements?.some(element => element.type === 'ticker' && element.visible) || window.WebMixCG.animating(inp.cg.design, renderSceneId, cgT);
         const stamp = `${renderSceneId}|${window.WebMixCG.assetRevision}|${stampJson('cg:' + inp.id, inp.cg.design)}|${animated ? Math.floor(performance.now() / 33) : 'static'}`;
         return { e: genTexture('cg:' + inp.id, stamp, W, H, (c, w, h) => {
           const fallback = inp.cg.onAirSnapshot && cgSceneId === inp.cg.onAirSceneId && !inp.cg.design.scenes.some(scene => scene.id === cgSceneId) ? inp.cg.onAirSnapshot : null;
           const design = fallback ? { ...inp.cg.design, scenes: [fallback], activeSceneId: fallback.id } : inp.cg.design;
-          window.WebMixCG.draw(c, design, w, h, { sceneId: renderSceneId });
+          window.WebMixCG.draw(c, design, w, h, { sceneId: renderSceneId, time: cgT });
         }), full: true, under: transparent ? null : C_BLACK };
       }
       case 'timer': {
@@ -2051,7 +2057,7 @@
           const effect = Object.hasOwn(OVL_EFFECTS, msg.effect) ? msg.effect : 'fade';
           ovl[at].inputId = inp.id; ovl[at].effect = effect; ovl[at].duration = Math.max(150, Math.min(3000, +msg.duration || inp.cg.design.playback?.durationMs || 500));
           ovl[at].staged = false;
-          inp.cg.onAirSceneId = inp.cg.design.activeSceneId; inp.cg.onAirSnapshot = null;
+          inp.cg.onAirSceneId = inp.cg.design.activeSceneId; inp.cg.onAirSnapshot = null; inp.cg.onAirAt = performance.now();
           if (!ovl[at].on) setChannel(at, true); else updateOverlayUI();
           reply('onair:state', { visible: true, slot: at });
         } else if (msg.type === 'clear') {
@@ -4037,7 +4043,7 @@
     const c = ovl[i];
     if (on && !byId(c.inputId)) { toast(`เลือกแหล่งภาพให้ Overlay ${c.n} ก่อน (แท็บ ซ้อนภาพ หรือปุ่ม ${c.n} ใต้การ์ดแหล่งภาพ)`, 'warn'); return; }
     const input = byId(c.inputId);
-    if (on && input?.type === 'cg' && !c.on) { input.cg.onAirSceneId = input.cg.design.activeSceneId; input.cg.onAirSnapshot = null; }
+    if (on && input?.type === 'cg' && !c.on) { input.cg.onAirSceneId = input.cg.design.activeSceneId; input.cg.onAirSnapshot = null; input.cg.onAirAt = performance.now(); }
     c.on = on;
     if (on) { c.staged = false; playIfMedia(byId(c.inputId)); }
     updateOverlayUI();
@@ -4052,7 +4058,7 @@
       c.on = true;
       c.staged = false;
       const input = byId(id);
-      if (input?.type === 'cg') { input.cg.onAirSceneId = input.cg.design.activeSceneId; input.cg.onAirSnapshot = null; }
+      if (input?.type === 'cg') { input.cg.onAirSceneId = input.cg.design.activeSceneId; input.cg.onAirSnapshot = null; input.cg.onAirAt = performance.now(); }
       playIfMedia(byId(id));
     }
     updateOverlayUI();

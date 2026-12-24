@@ -10,6 +10,10 @@
   const ALLOWED_FONTS = ['Inter', 'IBM Plex Sans Thai', 'system-ui', 'Arial', 'sans-serif'];
   const MOTIONS = ['cut', 'fade', 'zoom', 'slide-left', 'slide-right', 'slide-up', 'slide-down', 'wipe'];
   const LEGACY_TEMPLATES = ['lower-third', 'top-banner', 'live-bug', 'ticker', 'score-card', 'full-screen'];
+  // คีย์เฟรม: คุณสมบัติที่ทำแอนิเมชันได้ · ชนิดการเร่ง/ผ่อน (ใช้กับช่วงจากคีย์นี้ไปคีย์ถัดไป)
+  const ANIM_PROPS = ['x', 'y', 'width', 'height', 'rotation', 'opacity', 'scale'];
+  const EASES = ['linear', 'ease', 'in', 'out', 'hold', 'back'];
+  const MAX_KEYS = 60;
   const uid = () => `cg-${Math.random().toString(36).slice(2, 10)}`;
   // ข้อความตัวอย่างของแบบใหม่ — ตามภาษาหน้าจอตอนสร้าง (ผู้ใช้แก้เองได้)
   const tr = s => (root.WebMix && root.WebMix.i18n ? root.WebMix.i18n.t(s) : s);
@@ -93,9 +97,12 @@
       visible: raw?.visible !== false, locked: !!raw?.locked,
       transform: {
         x: clamp(tr.x, -1920, 3840, 100), y: clamp(tr.y, -1080, 2160, 100),
-        width: clamp(tr.width, 1, 3840, 400), height: clamp(tr.height, 1, 2160, 100), rotation: clamp(tr.rotation, -360, 360, 0), zIndex: clamp(tr.zIndex, -1000, 1000, index)
+        width: clamp(tr.width, 1, 3840, 400), height: clamp(tr.height, 1, 2160, 100), rotation: clamp(tr.rotation, -360, 360, 0), zIndex: clamp(tr.zIndex, -1000, 1000, index),
+        opacity: clamp(tr.opacity, 0, 100, 100), scale: clamp(tr.scale, 1, 1000, 100)
       }, style: {}, content: {}
     };
+    const anim = sanitizeAnim(raw?.anim);
+    if (anim) result.anim = anim;
     if (type === 'text' || type === 'ticker') {
       const font = ALLOWED_FONTS.includes(st.fontFamily) ? st.fontFamily : 'IBM Plex Sans Thai';
       result.style = {
@@ -116,6 +123,55 @@
     }
     return result;
   }
+  const PROP_RANGE = { x: [-3840, 5760], y: [-2160, 3240], width: [1, 3840], height: [1, 2160], rotation: [-3600, 3600], opacity: [0, 100], scale: [1, 1000] };
+  function sanitizeAnim(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const out = {};
+    for (const prop of ANIM_PROPS) {
+      if (!Array.isArray(raw[prop])) continue;
+      const [lo, hi] = PROP_RANGE[prop], seen = new Set();
+      const keys = raw[prop].filter(k => k && Number.isFinite(+k.t) && Number.isFinite(+k.v))
+        .map(k => ({ t: Math.round(clamp(k.t, 0, 60000, 0)), v: clamp(k.v, lo, hi, 0), e: EASES.includes(k.e) ? k.e : 'ease' }))
+        .sort((a, b) => a.t - b.t).filter(k => !seen.has(k.t) && seen.add(k.t)).slice(0, MAX_KEYS);
+      if (keys.length) out[prop] = keys;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  const easeFn = {
+    linear: p => p, hold: () => 0, in: p => p * p * p, out: p => 1 - (1 - p) ** 3,
+    ease: p => p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2,
+    back: p => { const c = 1.70158; return 1 + (c + 1) * (p - 1) ** 3 + c * (p - 1) ** 2; }
+  };
+  // ค่าของคุณสมบัติ ณ เวลา t (ms) — ไม่มีคีย์ = ค่าคงที่ใน transform
+  function valueAt(el, prop, t) {
+    const keys = el.anim?.[prop];
+    if (!keys || !keys.length) return el.transform[prop];
+    if (!(t > keys[0].t)) return keys[0].v;
+    const last = keys[keys.length - 1];
+    if (t >= last.t) return last.v;
+    let i = 0; while (keys[i + 1].t <= t) i++;
+    const a = keys[i], b = keys[i + 1], p = (t - a.t) / (b.t - a.t);
+    return a.v + (b.v - a.v) * easeFn[a.e](p);
+  }
+  // ความยาวแอนิเมชันของ Scene: ตั้งเอง หรือถึงคีย์สุดท้าย
+  function sceneTimeline(scene) {
+    const tl = scene?.timeline || {};
+    let lastKey = 0;
+    for (const el of scene?.elements || []) for (const keys of Object.values(el.anim || {})) lastKey = Math.max(lastKey, keys[keys.length - 1].t);
+    return { duration: tl.duration || 3000, loop: !!tl.loop, lastKey, hasKeys: lastKey > 0 || (scene?.elements || []).some(el => el.anim) };
+  }
+  // เวลาจริงที่ใช้วาด: วน (loop) หรือค้างที่ท้าย · ไม่ระบุเวลา = ท่าสุดท้าย
+  function localTime(scene, time) {
+    if (!Number.isFinite(time)) return Infinity;
+    const { duration, loop } = sceneTimeline(scene);
+    return loop ? time % duration : Math.min(time, duration);
+  }
+  // ยังเคลื่อนไหวอยู่ไหม (ใช้ตัดสินใจวาดใหม่ทุกเฟรม)
+  function animating(raw, sceneId, time) {
+    const doc = sanitize(raw), scene = doc.scenes.find(item => item.id === (sceneId || doc.activeSceneId)) || doc.scenes[0];
+    const tl = sceneTimeline(scene);
+    return tl.hasKeys && Number.isFinite(time) && (tl.loop || time <= Math.min(tl.duration, tl.lastKey) + 40);
+  }
   function sanitize(raw) {
     const source = raw && typeof raw === 'object' ? raw : {};
     if (source.schemaVersion === SCHEMA_VERSION && sanitizedCache.has(source)) return sanitizedCache.get(source);
@@ -124,7 +180,8 @@
     const scenes = (Array.isArray(migrated.scenes) ? migrated.scenes : []).slice(0, MAX_SCENES).map((scene, sceneIndex) => {
       const safeElements = (Array.isArray(scene?.elements) ? scene.elements : []).slice(0, Math.min(MAX_ELEMENTS_PER_SCENE, remainingElements)).map(sanitizeElement);
       remainingElements -= safeElements.length;
-      return { id: cleanText(scene?.id, 80, uid()), name: cleanText(scene?.name, 80, `Scene ${sceneIndex + 1}`), elements: safeElements };
+      const tl = scene?.timeline && typeof scene.timeline === 'object' ? scene.timeline : {};
+      return { id: cleanText(scene?.id, 80, uid()), name: cleanText(scene?.name, 80, `Scene ${sceneIndex + 1}`), elements: safeElements, timeline: { duration: Math.round(clamp(tl.duration, 500, 60000, 3000)), loop: !!tl.loop } };
     });
     if (!scenes.length) scenes.push({ id: 'scene-main', name: 'Scene 1', elements: [] });
     const activeSceneId = scenes.some(scene => scene.id === migrated.activeSceneId) ? migrated.activeSceneId : scenes[0].id;
@@ -163,12 +220,14 @@
   function draw(ctx, raw, w, h, options = {}) {
     const doc = sanitize(raw), scene = doc.scenes.find(item => item.id === (options.sceneId || doc.activeSceneId)) || doc.scenes[0];
     if (!scene) return;
-    const sx = w / 1920, sy = h / 1080;
+    const sx = w / 1920, sy = h / 1080, time = localTime(scene, options.time);
     ctx.save(); ctx.scale(sx, sy);
     for (const el of [...scene.elements].sort((a, b) => (a.transform.zIndex || 0) - (b.transform.zIndex || 0))) {
       if (!el.visible) continue;
-      const t = el.transform, x = t.x, y = t.y, ew = t.width, eh = t.height;
-      ctx.save(); ctx.translate(x + ew / 2, y + eh / 2); ctx.rotate(t.rotation * Math.PI / 180); ctx.translate(-ew / 2, -eh / 2);
+      const t = resolve(el, time), x = t.x, y = t.y, ew = t.width, eh = t.height;
+      if (t.opacity <= 0 || t.scale <= 0) continue;
+      ctx.save(); ctx.globalAlpha *= t.opacity / 100;
+      ctx.translate(x + ew / 2, y + eh / 2); ctx.rotate(t.rotation * Math.PI / 180); if (t.scale !== 100) ctx.scale(t.scale / 100, t.scale / 100); ctx.translate(-ew / 2, -eh / 2);
       if (el.type === 'shape') {
         if (el.style.fill2) {
           // ไล่สีตามมุม (0 = ซ้าย→ขวา · 90 = บน→ล่าง)
@@ -225,5 +284,13 @@
     }
     ctx.restore();
   }
-  root.WebMixCG = { schemaVersion: SCHEMA_VERSION, templates: LEGACY_TEMPLATES, defaults, sanitize, draw, createTemplate, addScene, migrateLegacy, get assetRevision() { return assetRevision; } };
+  // transform ณ เวลา t (รวมคีย์เฟรม)
+  function resolve(el, time) {
+    if (!el.anim) return el.transform;
+    const out = { ...el.transform };
+    for (const prop of ANIM_PROPS) if (el.anim[prop]) out[prop] = valueAt(el, prop, time);
+    out.width = Math.max(1, out.width); out.height = Math.max(1, out.height);
+    return out;
+  }
+  root.WebMixCG = { animProps: ANIM_PROPS, eases: EASES, valueAt, resolve, sceneTimeline, localTime, animating, schemaVersion: SCHEMA_VERSION, templates: LEGACY_TEMPLATES, defaults, sanitize, draw, createTemplate, addScene, migrateLegacy, get assetRevision() { return assetRevision; } };
 })(window);
