@@ -104,7 +104,27 @@
       scenes: [{ id: 'scene-main', name: template, elements: templateElements(template, raw || {}) }]
     };
   }
-  function sanitizeElement(raw, index) {
+  // ฟอนต์ที่ฝังในโปรเจกต์ (ระลอก 4): ชื่อภายใน wmf-xxxx ไม่ชนฟอนต์ระบบ · data URL ของ ttf / otf / woff / woff2
+  const MAX_FONTS = 6, MAX_FONT_DATA = 1_400_000;
+  function sanitizeFonts(raw) {
+    const out = [], seen = new Set();
+    for (const f of Array.isArray(raw) ? raw : []) {
+      if (out.length >= MAX_FONTS || !f || typeof f !== 'object') continue;
+      const family = /^wmf-[a-z\d]{4,16}$/.test(f.family) ? f.family : '';
+      const src = typeof f.src === 'string' && f.src.length <= MAX_FONT_DATA && /^data:(font\/(ttf|otf|woff2?|sfnt)|application\/(font-woff2?|x-font-(ttf|otf)|vnd\.ms-opentype|octet-stream));base64,[a-z\d+/=]+$/i.test(f.src) ? f.src : '';
+      if (!family || !src || seen.has(family)) continue;
+      seen.add(family);
+      out.push({ family, name: cleanText(f.name, 60, 'Custom font') || 'Custom font', src });
+    }
+    return out;
+  }
+  // ไกด์ที่ลากเอง: ตำแหน่งบนเฟรม 1920×1080 (เฉพาะตอนออกแบบ ไม่ออกอากาศ)
+  function sanitizeGuides(raw) {
+    const pick = (list, max) => [...new Set((Array.isArray(list) ? list : []).filter(v => Number.isFinite(+v)).map(v => Math.round(clamp(v, 0, max, 0))))].sort((a, b) => a - b).slice(0, 30);
+    const g = raw && typeof raw === 'object' ? raw : {};
+    return { x: pick(g.x, 1920), y: pick(g.y, 1080) };
+  }
+  function sanitizeElement(raw, index, families) {
     const type = TYPES.includes(raw?.type) ? raw.type : 'text';
     const tr = raw?.transform && typeof raw.transform === 'object' ? raw.transform : {};
     const st = raw?.style && typeof raw.style === 'object' ? raw.style : {};
@@ -127,7 +147,7 @@
       result.field = { key: key || `f${index + 1}`, label: cleanText(raw.field.label, 40, result.name), kind: raw.field.kind === 'number' ? 'number' : 'text' };
     }
     if (TEXTUAL.includes(type)) {
-      const font = ALLOWED_FONTS.includes(st.fontFamily) ? st.fontFamily : 'IBM Plex Sans Thai';
+      const font = ALLOWED_FONTS.includes(st.fontFamily) || families?.has(st.fontFamily) ? st.fontFamily : 'IBM Plex Sans Thai';
       result.style = {
         color: color(st.color, '#ffffff'), backgroundColor: st.backgroundColor === 'transparent' ? 'transparent' : color(st.backgroundColor, 'transparent'),
         fontFamily: font, fontSize: clamp(st.fontSize, 8, 240, 48), fontWeight: [400, 500, 600, 700, 800, 900].includes(+st.fontWeight) ? +st.fontWeight : 700,
@@ -216,8 +236,9 @@
     if (source.schemaVersion === SCHEMA_VERSION && sanitizedCache.has(source)) return sanitizedCache.get(source);
     const migrated = source.schemaVersion === SCHEMA_VERSION ? source : migrateLegacy(source);
     let remainingElements = MAX_ELEMENTS;
+    const fonts = sanitizeFonts(migrated.fonts), families = new Set(fonts.map(f => f.family));
     const scenes = (Array.isArray(migrated.scenes) ? migrated.scenes : []).slice(0, MAX_SCENES).map((scene, sceneIndex) => {
-      const safeElements = (Array.isArray(scene?.elements) ? scene.elements : []).slice(0, Math.min(MAX_ELEMENTS_PER_SCENE, remainingElements)).map(sanitizeElement);
+      const safeElements = (Array.isArray(scene?.elements) ? scene.elements : []).slice(0, Math.min(MAX_ELEMENTS_PER_SCENE, remainingElements)).map((el, i) => sanitizeElement(el, i, families));
       remainingElements -= safeElements.length;
       const tl = scene?.timeline && typeof scene.timeline === 'object' ? scene.timeline : {};
       const hotkey = HOTKEYS.includes(scene?.hotkey) ? scene.hotkey : '';
@@ -231,6 +252,9 @@
       output: { width: 1920, height: 1080 }, activeSceneId, scenes,
       playback: { in: MOTIONS.includes(playback.in) ? playback.in : 'fade', out: MOTIONS.includes(playback.out) ? playback.out : 'fade', durationMs: clamp(playback.durationMs, 150, 3000, 500) }
     };
+    if (fonts.length) result.fonts = fonts;
+    const guides = sanitizeGuides(migrated.guides);
+    if (guides.x.length || guides.y.length) result.guides = guides;
     sanitizedCache.set(source, result);
     return result;
   }
@@ -251,6 +275,22 @@
     ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x, y, w, h, radius); else ctx.rect(x, y, w, h); ctx.closePath();
   }
   const imageCache = new Map();
+  // โหลดฟอนต์ที่ฝังไว้ (ครั้งเดียวต่อหน้าต่าง) → วาดใหม่เมื่อพร้อม (เหมือนภาพ)
+  const fontState = new Map();
+  function ensureFonts(doc) {
+    if (!doc.fonts || typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts) return;
+    for (const f of doc.fonts) {
+      const key = `${f.family}|${f.src.length}|${f.src.slice(-32)}`;
+      if (fontState.has(key)) continue;
+      fontState.set(key, 'loading');
+      try {
+        const face = new FontFace(f.family, `url(${f.src})`);
+        face.load().then(loaded => { document.fonts.add(loaded); fontState.set(key, 'ready'); assetRevision++; root.dispatchEvent(new Event('webmix-cg-image-ready')); })
+          .catch(() => { fontState.set(key, 'error'); root.dispatchEvent(new Event('webmix-cg-font-error')); });
+      } catch (e) { fontState.set(key, 'error'); }
+    }
+  }
+  const fontReady = f => [...fontState.entries()].some(([k, v]) => k.startsWith(f.family + '|') && v === 'ready');
   function getImage(src) {
     if (!src) return null;
     let img = imageCache.get(src);
@@ -313,6 +353,7 @@
   }
   function draw(ctx, raw, w, h, options = {}) {
     const doc = sanitize(raw), scene = doc.scenes.find(item => item.id === (options.sceneId || doc.activeSceneId)) || doc.scenes[0];
+    ensureFonts(doc);
     if (!scene) return;
     const sx = w / 1920, sy = h / 1080, time = options.edit ? (Number.isFinite(options.time) ? options.time : Infinity) : localTime(scene, options.time, options.outTime), rawTime = options.time;
     ctx.save(); ctx.scale(sx, sy);
@@ -430,5 +471,5 @@
   }
   // ชิ้นที่ต้องวาดใหม่ทุกเฟรมแม้ไม่มีคีย์เฟรม (ตัววิ่ง นาฬิกา ตัวจับเวลา ป้ายกะพริบ)
   const isLive = el => el.visible && (el.type === 'ticker' || el.type === 'clock' || el.type === 'timer' || (el.type === 'badge' && el.style?.dot && el.style?.blink !== false));
-  root.WebMixCG = { fieldTypes: FIELD_TYPES, hotkeys: HOTKEYS, fieldsOf, setField, types: TYPES, clockFormats: CLOCK_FORMATS, clockText, timerState, isLive, animProps: ANIM_PROPS, eases: EASES, valueAt, resolve, sceneTimeline, localTime, animating, schemaVersion: SCHEMA_VERSION, templates: LEGACY_TEMPLATES, defaults, sanitize, draw, createTemplate, addScene, migrateLegacy, get assetRevision() { return assetRevision; } };
+  root.WebMixCG = { ensureFonts, fontReady, maxFonts: MAX_FONTS, maxFontData: MAX_FONT_DATA, allowedFonts: ALLOWED_FONTS, fieldTypes: FIELD_TYPES, hotkeys: HOTKEYS, fieldsOf, setField, types: TYPES, clockFormats: CLOCK_FORMATS, clockText, timerState, isLive, animProps: ANIM_PROPS, eases: EASES, valueAt, resolve, sceneTimeline, localTime, animating, schemaVersion: SCHEMA_VERSION, templates: LEGACY_TEMPLATES, defaults, sanitize, draw, createTemplate, addScene, migrateLegacy, get assetRevision() { return assetRevision; } };
 })(window);

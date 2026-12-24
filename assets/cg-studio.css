@@ -209,3 +209,36 @@ body { font-size: 13px; background: var(--bg); padding: 8px; display: flex; flex
 .snap-guides i.h { left: 0; right: 0; height: 1px; }
 .align-row { display: flex; gap: 4px; margin-top: 10px; }
 .align-row .tool { flex: 1; height: 30px; padding: 0; display: grid; place-items: center; }
+
+/* ระลอก 4: เลือกหลายชิ้น · ไม้บรรทัด + ไกด์ที่ลากเอง · ฟอนต์ที่อัปโหลด */
+.marquee { position: absolute; z-index: 7; border: 1px solid var(--blue2); background: rgba(79,134,240,.12); pointer-events: none; }
+.selection-box.is-group .handle { display: none; }
+.selection-box.is-group { border-style: dashed; }
+.ruler { position: absolute; z-index: 8; background: rgba(13,17,23,.88); color: var(--dim); font: 600 9px var(--mono); user-select: none; touch-action: none; }
+.ruler-x { left: 0; right: 0; top: -15px; height: 14px; cursor: row-resize; border-bottom: 1px solid var(--line2);
+  background-image: repeating-linear-gradient(90deg, #4a5466 0 1px, transparent 1px calc(100% / 19.2)); background-size: 100% 5px; background-repeat: no-repeat; background-position: 0 100%; }
+.ruler-y { top: 0; bottom: 0; left: -17px; width: 14px; cursor: col-resize; border-right: 1px solid var(--line2);
+  background-image: repeating-linear-gradient(180deg, #4a5466 0 1px, transparent 1px calc(100% / 10.8)); background-size: 5px 100%; background-repeat: no-repeat; background-position: 100% 0; }
+.ruler span { position: absolute; pointer-events: none; }
+.ruler-x span { top: 1px; transform: translateX(3px); }
+.ruler-y span { left: 1px; transform: translateY(2px); writing-mode: vertical-rl; }
+.canvas-stage.no-guides .ruler, .canvas-stage.no-guides .user-guides { display: none; }
+.user-guides { position: absolute; inset: 0; z-index: 6; pointer-events: none; }
+.user-guides i { position: absolute; pointer-events: auto; }
+.user-guides i::after { content: ""; position: absolute; background: #23d5f5; opacity: .85; }
+.user-guides i.v { top: 0; bottom: 0; width: 9px; margin-left: -4px; cursor: col-resize; }
+.user-guides i.v::after { left: 4px; top: 0; bottom: 0; width: 1px; }
+.user-guides i.h { left: 0; right: 0; height: 9px; margin-top: -4px; cursor: row-resize; }
+.user-guides i.h::after { top: 4px; left: 0; right: 0; height: 1px; }
+.user-guides i.is-new::after { background: #7ff0ff; }
+.font-list { display: grid; gap: 6px; margin-bottom: 8px; }
+.font-list:empty { display: none; }
+.font-row { min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line2); border-radius: 7px; background: var(--panel2); }
+.font-row > * { flex: none; }
+.font-row b { flex: 1 1 auto; min-width: 0; font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.font-row small { color: var(--muted); font-size: 10.5px; font-family: var(--mono); }
+.font-upload-btn { width: 100%; justify-content: center; margin-top: 6px; }
+/* ไม้บรรทัดอยู่นอกเฟรม (ไม่บังการคลิกชิ้นงานที่ขอบภาพ) */
+.canvas-stage { overflow: visible; min-height: 0; min-width: 0; }
+.canvas-stage > canvas { border-radius: inherit; }
+@media (max-width: 860px) { .ruler { display: none; } }

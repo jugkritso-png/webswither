@@ -53,6 +53,8 @@
     alTop: '<path d="M3 4h18"/><rect x="6" y="8" width="4" height="10" rx="1"/><rect x="14" y="8" width="4" height="6" rx="1"/>',
     alMiddle: '<path d="M3 12h18"/><rect x="6" y="6" width="4" height="12" rx="1"/><rect x="14" y="8" width="4" height="8" rx="1"/>',
     alBottom: '<path d="M3 20h18"/><rect x="6" y="6" width="4" height="10" rx="1"/><rect x="14" y="10" width="4" height="6" rx="1"/>',
+    distH: '<path d="M3 4v16M21 4v16"/><rect x="9" y="7" width="6" height="10" rx="1"/>',
+    distV: '<path d="M4 3h16M4 21h16"/><rect x="7" y="9" width="10" height="6" rx="1"/>',
     keyAll: '<path d="M10 5 17 12 10 19 3 12z"/><path d="M19 3v6"/><path d="M16 6h6"/>'
   };
   const icon = (name, cls = '') => `<svg class="ic${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -65,6 +67,22 @@
   const activeScene = () => doc.scenes.find(scene => scene.id === doc.activeSceneId) || doc.scenes[0];
   const elements = () => activeScene()?.elements || [];
   const selectedElement = () => elements().find(element => element.id === selectedId) || null;
+  // เลือกหลายชิ้น: selectedId = ชิ้นหลัก · multi = ชิ้นที่เลือกเพิ่ม (ใช้ได้เฉพาะเมื่อชิ้นหลักยังเป็นตัวเดิม)
+  let multi = new Set(), multiOwner = '';
+  function setSelection(ids) { selectedId = ids[0] || ''; multi = new Set(ids.slice(1)); multiOwner = selectedId; }
+  const selIds = () => {
+    if (!selectedId) return [];
+    const have = new Set(elements().map(el => el.id)); if (!have.has(selectedId)) return [];
+    return [selectedId, ...(multiOwner === selectedId ? [...multi].filter(id => id !== selectedId && have.has(id)) : [])];
+  };
+  const selEls = () => selIds().map(id => elements().find(el => el.id === id)).filter(Boolean);
+  const isMulti = () => selIds().length > 1;
+  function bboxOf(list) {
+    if (!list.length) return null;
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (const el of list) { const t = tf(el); x1 = Math.min(x1, t.x); y1 = Math.min(y1, t.y); x2 = Math.max(x2, t.x + t.width); y2 = Math.max(y2, t.y + t.height); }
+    return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
+  }
   const tell = message => { $('#toast').textContent = message; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('#toast').textContent = ''; }, 4500); };
   const setSaveState = message => { $('#save-state').textContent = message; };
   const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -110,7 +128,7 @@
   function renderAll() {
     if (document.activeElement !== $('#doc-name')) $('#doc-name').value = doc.name;
     if (document.activeElement !== $('#inspector-doc-name')) $('#inspector-doc-name').value = doc.name;
-    renderScenes(); renderTree(); renderInspector(); positionSelection(); drawPreview(); refreshHistoryButtons();
+    renderScenes(); renderTree(); renderInspector(); positionSelection(); drawPreview(); refreshHistoryButtons(); renderGuides();
     $('#transition-in').value = doc.playback.in; $('#transition-out').value = doc.playback.out; $('#transition-duration').value = doc.playback.durationMs;
     $('#overlay-slot').value = String(currentSlot); $('#overlay-label').textContent = `Overlay ${currentSlot + 1}`;
     $('#take').disabled = $('#clear').disabled = $('#preview-webmix').disabled = !connected;
@@ -134,12 +152,15 @@
   }
   function renderTree() {
     const ordered = [...elements()].sort((a, b) => b.transform.zIndex - a.transform.zIndex);
-    $('#element-tree').innerHTML = ordered.length ? ordered.map(element => `<div class="element-row${element.id === selectedId ? ' is-selected' : ''}" data-select-element="${escapeHtml(element.id)}"><button class="eye${element.visible ? '' : ' is-off'}" data-toggle-visible="${escapeHtml(element.id)}" title="แสดง/ซ่อน">${icon(element.visible ? 'eye' : 'eyeOff')}</button><span class="layer-icon">${typeIcon(element.type)}</span><span class="layer-name">${escapeHtml(element.name)}</span>${element.locked ? `<span class="lock" title="ล็อกตำแหน่ง">${icon('lock')}</span>` : ''}</div>`).join('') : '<div class="empty-tree">Scene นี้ยังไม่มี elements<br>เพิ่ม Text, Shape, Image หรือ Ticker ด้านล่าง</div>';
+    $('#element-tree').innerHTML = ordered.length ? ordered.map(element => `<div class="element-row${selIds().includes(element.id) ? ' is-selected' : ''}" data-select-element="${escapeHtml(element.id)}"><button class="eye${element.visible ? '' : ' is-off'}" data-toggle-visible="${escapeHtml(element.id)}" title="แสดง/ซ่อน">${icon(element.visible ? 'eye' : 'eyeOff')}</button><span class="layer-icon">${typeIcon(element.type)}</span><span class="layer-name">${escapeHtml(element.name)}</span>${element.locked ? `<span class="lock" title="ล็อกตำแหน่ง">${icon('lock')}</span>` : ''}</div>`).join('') : '<div class="empty-tree">Scene นี้ยังไม่มี elements<br>เพิ่ม Text, Shape, Image หรือ Ticker ด้านล่าง</div>';
   }
   function renderInspector() {
-    const element = selectedElement(), documentMode = !element;
-    $('#inspector-title').textContent = element ? element.name : 'Document';
-    $('#document-inspector').hidden = !documentMode; $('#element-inspector').hidden = documentMode; $('#delete-element').hidden = documentMode;
+    const element = selectedElement(), documentMode = !element, many = isMulti();
+    $('#inspector-title').textContent = many ? `เลือก ${selIds().length} ชิ้น` : element ? element.name : 'Document';
+    $('#document-inspector').hidden = !documentMode; $('#element-inspector').hidden = documentMode || many; $('#delete-element').hidden = documentMode || many;
+    $('#multi-inspector').hidden = !many;
+    if (many) { $('#multi-note').textContent = selEls().map(el => el.name).join(' · '); $$('[data-malign^="dist"]').forEach(b => { b.disabled = selIds().length < 3; }); return; }
+    if (documentMode) renderFonts();
     if (!element) {
       const sc = activeScene(); $('#hotkey-scene').textContent = sc ? `· ${sc.name}` : '';
       if (document.activeElement !== $('#scene-hotkey')) $('#scene-hotkey').value = sc?.hotkey || '';
@@ -184,7 +205,7 @@
       put('#letter-spacing', element.style.letterSpacing || 0); put('#text-valign', element.style.vAlign || 'top'); put('#text-fit', element.style.fit || 'squash');
       $('#text-upper').checked = !!element.style.uppercase; $('#text-shadow').checked = !!element.style.shadow;
       put('#text-stroke', element.style.strokeWidth || 0); put('#text-stroke-color', /^#[\da-f]{6}$/i.test(element.style.strokeColor || '') ? element.style.strokeColor : '#000000');
-      put('#font-family', element.style.fontFamily); put('#text-color', element.style.color.startsWith('#') && element.style.color.length === 7 ? element.style.color : '#ffffff'); put('#text-align', element.style.align); put('#ticker-speed', element.style.tickerSpeed);
+      fillFontSelect(); put('#font-family', element.style.fontFamily); put('#text-color', element.style.color.startsWith('#') && element.style.color.length === 7 ? element.style.color : '#ffffff'); put('#text-align', element.style.align); put('#ticker-speed', element.style.tickerSpeed);
     } else if (element.type === 'shape') {
       put('#shape-fill', element.style.fill.startsWith('#') && element.style.fill.length === 7 ? element.style.fill : '#ef4c38'); put('#shape-radius', element.style.radius);
       const grad = !!element.style.fill2; $('#shape-grad').checked = grad; $('.shape-grad-fields').hidden = !grad;
@@ -194,21 +215,21 @@
     else put('#image-fit', element.style.fit);
   }
   function positionSelection() {
-    const element = selectedElement();
+    const element = selectedElement(), many = isMulti();
     if (!element) { selectionBox.hidden = true; return; }
-    const rect = stage.getBoundingClientRect(), t = tf(element);
+    const rect = stage.getBoundingClientRect(), t = many ? { ...bboxOf(selEls()), rotation: 0 } : tf(element);
+    selectionBox.classList.toggle('is-group', many);
     selectionBox.hidden = false;
     selectionBox.style.left = `${t.x / 1920 * 100}%`; selectionBox.style.top = `${t.y / 1080 * 100}%`;
     selectionBox.style.width = `${t.width / 1920 * 100}%`; selectionBox.style.height = `${t.height / 1080 * 100}%`;
     selectionBox.style.transform = `rotate(${t.rotation}deg)`;
-    selectionBox.setAttribute('aria-label', `เลือก ${element.name}`);
+    selectionBox.setAttribute('aria-label', many ? `เลือก ${selIds().length} ชิ้น` : `เลือก ${element.name}`);
     selectionBox.style.visibility = rect.width ? 'visible' : 'hidden';
   }
   function drawPreview() {
     if (rendering) return; rendering = true;
     ctx.clearRect(0, 0, canvas.width, canvas.height); api.draw(ctx, doc, canvas.width, canvas.height, { time: playhead, edit: true });
-    const element = selectedElement();
-    if (element) {
+    for (const element of selEls()) {
       const t = tf(element); ctx.save(); ctx.translate(t.x + t.width / 2, t.y + t.height / 2); ctx.rotate(t.rotation * Math.PI / 180);
       ctx.strokeStyle = '#4a9aff'; ctx.lineWidth = 2; ctx.setLineDash([8, 5]); ctx.strokeRect(-t.width / 2, -t.height / 2, t.width, t.height); ctx.restore();
     }
@@ -271,8 +292,7 @@
     if (file.size > MAX_IMAGE_BYTES) return tell('ไฟล์ภาพต้องมีขนาดไม่เกิน 1 MB ในเวอร์ชันนี้');
     const reader = new FileReader(); reader.onload = () => {
       const data = String(reader.result || ''); if (data.length > 3_000_000) return tell('ไฟล์ภาพหลังเข้ารหัสมีขนาดใหญ่เกินไป');
-      const existing = doc.scenes.flatMap(scene => scene.elements).reduce((sum, element) => sum + (element.type === 'image' ? element.content.src.length : 0), 0);
-      if (existing + data.length > MAX_EMBEDDED_IMAGE_CHARS) return tell('พื้นที่ภาพรวมในเอกสาร CG เต็มแล้ว (ไม่เกิน 1.5 MB หลังเข้ารหัส)');
+      if (embeddedChars(doc) + data.length > MAX_EMBEDDED_IMAGE_CHARS) return tell('พื้นที่ฝังไฟล์ในเอกสาร CG เต็มแล้ว (ภาพ + ฟอนต์ รวมไม่เกิน 1.5 MB)');
       addElement('image', { content: { src: data, alt: file.name.slice(0, 120) } }); tell('เพิ่มภาพลงบน Canvas แล้ว');
     }; reader.onerror = () => tell('อ่านไฟล์ภาพไม่สำเร็จ'); reader.readAsDataURL(file);
   }
@@ -345,7 +365,7 @@
     try {
       const data = JSON.parse(await file.text()), incoming = api.sanitize(data.document || data.design || data);
       const embedded = incoming.scenes.flatMap(scene => scene.elements).reduce((sum, element) => sum + (element.type === 'image' ? element.content.src.length : 0), 0);
-      if (embedded > MAX_EMBEDDED_IMAGE_CHARS) return tell('ไฟล์มีภาพรวมเกิน 1.5 MB หลังเข้ารหัส');
+      if (embeddedChars(incoming) > MAX_EMBEDDED_IMAGE_CHARS) return tell('ไฟล์มีภาพและฟอนต์รวมเกิน 1.5 MB หลังเข้ารหัส');
       replaceDocument(incoming, { history: true }); tell(`นำเข้า “${doc.name}” แล้ว`);
     } catch { tell('ไฟล์ไม่ถูกต้อง หรือข้อมูล CG ไม่รองรับ'); }
   }
@@ -361,33 +381,63 @@
   function hitTest(point) {
     return [...elements()].sort((a, b) => b.transform.zIndex - a.transform.zIndex).find(el => { const t = tf(el); return el.visible && !el.locked && point.x >= t.x && point.x <= t.x + t.width && point.y >= t.y && point.y <= t.y + t.height; }) || null;
   }
-  function startDrag(event, mode, corner = 'se') {
-    const element = selectedElement(); if (!element || element.locked) return;
+  function startDrag(event, mode, corner = 'se', collapseTo = '') {
+    const element = selectedElement(); if (!element) return;
+    const group = selEls().filter(el => !el.locked);
+    if (!group.length || (mode === 'resize' && (element.locked || group.length > 1))) return;
     event.preventDefault(); event.stopPropagation(); checkpoint(); const point = pointerPosition(event), t = snapshot(tf(element));
-    drag = { pointerId: event.pointerId, mode, corner, start: point, transform: t };
+    drag = { pointerId: event.pointerId, mode, corner, start: point, transform: t, group: group.map(el => ({ id: el.id, t: snapshot(tf(el)) })), box: bboxOf(group), moved: false, collapseTo };
     stage.setPointerCapture?.(event.pointerId);
   }
   canvas.addEventListener('pointerdown', event => {
     if (event.button !== 0) return;
-    const point = pointerPosition(event), target = hitTest(point);
-    if (!target) { selectedId = ''; renderAll(); return; }
-    selectedId = target.id; renderAll(); startDrag(event, 'move');
+    const point = pointerPosition(event), target = hitTest(point), ids = selIds();
+    // พื้นที่ว่าง: ลากกรอบเลือก (Shift = เพิ่มจากที่เลือกไว้)
+    if (!target) { const keep = event.shiftKey ? ids : []; setSelection(keep); renderAll(); startMarquee(event, point, keep); return; }
+    if (event.shiftKey) { setSelection(ids.includes(target.id) ? ids.filter(id => id !== target.id) : [...ids, target.id]); renderAll(); return; }
+    // คลิกชิ้นที่อยู่ในกลุ่ม: ลาก = ย้ายทั้งกลุ่ม · คลิกเฉยๆ = เลือกชิ้นนั้นชิ้นเดียว
+    if (ids.length > 1 && ids.includes(target.id)) { renderAll(); startDrag(event, 'move', 'se', target.id); return; }
+    setSelection([target.id]); renderAll(); startDrag(event, 'move');
   });
+  let marquee = null;
+  function startMarquee(event, point, keep) {
+    event.preventDefault(); marquee = { pointerId: event.pointerId, start: point, keep };
+    stage.setPointerCapture?.(event.pointerId);
+  }
+  function updateMarquee(point) {
+    const x1 = Math.min(marquee.start.x, point.x), y1 = Math.min(marquee.start.y, point.y), x2 = Math.max(marquee.start.x, point.x), y2 = Math.max(marquee.start.y, point.y);
+    const box = $('#marquee'); box.hidden = (x2 - x1) < 4 && (y2 - y1) < 4;
+    Object.assign(box.style, { left: `${x1 / 19.2}%`, top: `${y1 / 10.8}%`, width: `${(x2 - x1) / 19.2}%`, height: `${(y2 - y1) / 10.8}%` });
+    if (box.hidden) return;
+    const hit = elements().filter(el => { const t = tf(el); return el.visible && !el.locked && t.x < x2 && t.x + t.width > x1 && t.y < y2 && t.y + t.height > y1; }).map(el => el.id);
+    setSelection([...new Set([...marquee.keep, ...hit])]); renderTree(); renderInspector(); positionSelection(); drawPreview();
+  }
   selectionBox.addEventListener('pointerdown', event => {
     const handle = event.target.closest('.handle');
+    // Shift+คลิกในกรอบ: เพิ่ม/เอาออกชิ้นที่อยู่ใต้เมาส์
+    if (event.shiftKey && !handle) { const target = hitTest(pointerPosition(event)); if (target) { event.preventDefault(); const ids = selIds(); setSelection(ids.includes(target.id) ? ids.filter(id => id !== target.id) : [...ids, target.id]); renderAll(); } return; }
     if (!handle) { startDrag(event, 'move'); return; }
     startDrag(event, 'resize', [...handle.classList].find(name => ['nw', 'ne', 'sw', 'se'].includes(name)) || 'se');
   });
   stage.addEventListener('pointermove', event => {
+    if (marquee && marquee.pointerId === event.pointerId) { updateMarquee(pointerPosition(event)); return; }
+    if (guideDrag && guideDrag.pointerId === event.pointerId) { moveGuide(event); return; }
     if (!drag || drag.pointerId !== event.pointerId) return;
     const point = pointerPosition(event), dx = point.x - drag.start.x, dy = point.y - drag.start.y, start = drag.transform;
+    if (!drag.moved && Math.hypot(dx, dy) < 2) return;
+    drag.moved = true;
     mutate(next => {
-      const el = findElementIn(next, selectedId); if (!el) return;
       if (drag.mode === 'move') {
-        const snapped = event.altKey ? { x: start.x + dx, y: start.y + dy, gx: [], gy: [] } : snapMove(start.x + dx, start.y + dy, start.width, start.height);
-        setProp(el, 'x', Math.round(snapped.x)); setProp(el, 'y', Math.round(snapped.y)); showGuides(snapped.gx, snapped.gy);
+        // ย้ายทั้งกลุ่ม: ดูดแนวด้วยกรอบรวมของกลุ่ม แล้วขยับทุกชิ้นเท่ากัน
+        const b = drag.box;
+        const snapped = event.altKey ? { x: b.x + dx, y: b.y + dy, gx: [], gy: [] } : snapMove(b.x + dx, b.y + dy, b.width, b.height);
+        const mx = snapped.x - b.x, my = snapped.y - b.y;
+        for (const g of drag.group) { const el = findElementIn(next, g.id); if (el) { setProp(el, 'x', Math.round(g.t.x + mx)); setProp(el, 'y', Math.round(g.t.y + my)); } }
+        showGuides(snapped.gx, snapped.gy);
+        return;
       }
-      else {
+      const el = findElementIn(next, selectedId); if (!el) return;
+      {
         const left = drag.corner.includes('w'), top = drag.corner.includes('n');
         setProp(el, 'width', Math.max(30, Math.round(start.width + (left ? -dx : dx))));
         setProp(el, 'height', Math.max(24, Math.round(start.height + (top ? -dy : dy))));
@@ -398,9 +448,10 @@
   });
   // ดูดแนว (snap): ขอบ/กึ่งกลางของเฟรม · Title Safe · ชิ้นอื่น — กด Alt ค้างเพื่อปิด
   function snapTargets(axis) {
-    const size = axis === 'x' ? 1920 : 1080, safe = size * 0.05, out = [0, size / 2, size, safe, size - safe];
+    const size = axis === 'x' ? 1920 : 1080, safe = size * 0.05, out = [0, size / 2, size, safe, size - safe], skip = new Set(selIds());
+    if (guidesOn()) out.push(...(doc.guides?.[axis] || []));
     for (const other of elements()) {
-      if (other.id === selectedId || !other.visible) continue;
+      if (skip.has(other.id) || !other.visible) continue;
       const t = tf(other), a = axis === 'x' ? t.x : t.y, len = axis === 'x' ? t.width : t.height;
       out.push(a, a + len / 2, a + len);
     }
@@ -422,11 +473,21 @@
   function showGuides(gx = [], gy = []) {
     $('#snap-guides').innerHTML = gx.map(v => `<i class="v" style="left:${v / 19.2}%"></i>`).join('') + gy.map(v => `<i class="h" style="top:${v / 10.8}%"></i>`).join('');
   }
-  function endDrag(event) { if (drag) showGuides(); if (drag && (!event || drag.pointerId === event.pointerId)) { drag = null; renderTree(); renderInspector(); positionSelection(); queueSync(); } }
+  function endDrag(event) {
+    if (marquee && (!event || marquee.pointerId === event.pointerId)) { marquee = null; $('#marquee').hidden = true; renderAll(); return; }
+    if (guideDrag && (!event || guideDrag.pointerId === event.pointerId)) { endGuide(event); return; }
+    if (drag) showGuides();
+    if (drag && (!event || drag.pointerId === event.pointerId)) {
+      const d = drag; drag = null;
+      if (!d.moved && d.collapseTo) { setSelection([d.collapseTo]); renderAll(); return; }
+      renderTree(); renderInspector(); positionSelection(); if (d.moved) queueSync();
+    }
+  }
   stage.addEventListener('pointerup', endDrag); stage.addEventListener('pointercancel', endDrag); stage.addEventListener('lostpointercapture', endDrag);
   $('#element-tree').addEventListener('click', event => {
     const toggle = event.target.closest('[data-toggle-visible]'); if (toggle) { event.stopPropagation(); toggleVisibility(toggle.dataset.toggleVisible); return; }
-    const row = event.target.closest('[data-select-element]'); if (row) { selectedId = row.dataset.selectElement; renderAll(); }
+    const row = event.target.closest('[data-select-element]');
+    if (row) { const id = row.dataset.selectElement, ids = selIds(); setSelection(event.shiftKey || event.metaKey || event.ctrlKey ? (ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]) : [id]); renderAll(); }
   });
   function sceneActions(event) {
     const button = event.target.closest('[data-scene-select],[data-scene-copy],[data-scene-up],[data-scene-down]'); if (!button) return;
@@ -531,11 +592,23 @@
     if (!typing && event.key === ' ') { event.preventDefault(); togglePlay(); return; }
     if (!typing && event.key === 'Home') { event.preventDefault(); seek(0); return; }
     if (!typing && (event.key === 'Backspace' || event.key === 'Delete') && selectedKey) { event.preventDefault(); deleteKey(); return; }
-    if ((event.key === 'Backspace' || event.key === 'Delete') && selectedId && !typing) { event.preventDefault(); deleteElement(); }
+    if ((event.key === 'Backspace' || event.key === 'Delete') && selectedId && !typing) { event.preventDefault(); isMulti() ? deleteGroup() : deleteElement(); }
     if (typing) return;
     // Esc: ยกเลิกการเลือก → แสดงค่าของ Document / Scene (ปุ่มลัดของ Scene)
-    if (event.key === 'Escape' && selectedId) { selectedId = ''; renderAll(); return; }
+    if (event.key === 'Escape' && selectedId) { setSelection([]); renderAll(); return; }
     const mod = event.metaKey || event.ctrlKey, el = selectedElement();
+    if (mod && event.key.toLowerCase() === 'a') { event.preventDefault(); setSelection(elements().filter(x => x.visible && !x.locked).map(x => x.id)); renderAll(); return; }
+    if (isMulti()) {
+      const group = selEls().filter(x => !x.locked);
+      if (event.key.startsWith('Arrow') && !mod) {
+        event.preventDefault(); const step = event.shiftKey ? 10 : 1;
+        const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0, dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
+        patchGroup(group, (target, t) => { if (dx) setProp(target, 'x', Math.round(t.x + dx)); if (dy) setProp(target, 'y', Math.round(t.y + dy)); }, { history: !event.repeat });
+        return;
+      }
+      if (mod && event.key.toLowerCase() === 'd') { event.preventDefault(); duplicateGroup(); return; }
+      if (mod && event.key.toLowerCase() === 'c' && !getSelection().toString()) { clipboard = selEls().map(snapshot); tell(`คัดลอก ${clipboard.length} ชิ้นแล้ว — กด Ctrl+V เพื่อวาง`); return; }
+    }
     // ลูกศร: ขยับ 1 px (Shift = 10 px)
     if (el && !el.locked && event.key.startsWith('Arrow') && !mod) {
       event.preventDefault(); const step = event.shiftKey ? 10 : 1, t = tf(el);
@@ -544,16 +617,151 @@
       return;
     }
     if (mod && event.key.toLowerCase() === 'd' && el) { event.preventDefault(); duplicateElement(); return; }
-    if (mod && event.key.toLowerCase() === 'c' && el && !getSelection().toString()) { clipboard = snapshot(el); tell('คัดลอกชิ้นงานแล้ว — กด Ctrl+V เพื่อวาง (วางข้าม Scene ได้)'); return; }
+    if (mod && event.key.toLowerCase() === 'c' && el && !getSelection().toString()) { clipboard = [snapshot(el)]; tell('คัดลอกชิ้นงานแล้ว — กด Ctrl+V เพื่อวาง (วางข้าม Scene ได้)'); return; }
     if (mod && event.key.toLowerCase() === 'v' && clipboard) { event.preventDefault(); pasteElement(); }
   });
   let clipboard = null;
   function pasteElement() {
-    const scene = activeScene(); if (!scene || !clipboard) return;
-    const copy = snapshot(clipboard); copy.id = `el-${Math.random().toString(36).slice(2, 9)}`; copy.transform.zIndex = scene.elements.length;
-    if (scene.elements.some(item => item.transform.x === copy.transform.x && item.transform.y === copy.transform.y)) { copy.transform.x += 30; copy.transform.y += 30; copy.anim?.x?.forEach(k => { k.v += 30; }); copy.anim?.y?.forEach(k => { k.v += 30; }); }
-    checkpoint(); doc = snapshot(doc); activeScene().elements.push(copy); doc = api.sanitize(doc); selectedId = copy.id; renderAll(); persistDraft(); queueSync();
+    const scene = activeScene(); if (!scene || !clipboard?.length) return;
+    const list = clipboard.map(snapshot);
+    // วางซ้ำที่เดิม → เลื่อนทั้งชุด 30 px
+    const clash = list.some(c => scene.elements.some(item => item.transform.x === c.transform.x && item.transform.y === c.transform.y));
+    list.forEach((copy, i) => {
+      copy.id = `el-${Math.random().toString(36).slice(2, 9)}`; copy.transform.zIndex = scene.elements.length + i;
+      if (clash) { copy.transform.x += 30; copy.transform.y += 30; copy.anim?.x?.forEach(k => { k.v += 30; }); copy.anim?.y?.forEach(k => { k.v += 30; }); }
+    });
+    checkpoint(); doc = snapshot(doc); activeScene().elements.push(...list); doc = api.sanitize(doc); setSelection(list.map(c => c.id)); renderAll(); persistDraft(); queueSync();
   }
+  // แก้หลายชิ้นในครั้งเดียว (ย้อนกลับได้ทีเดียว)
+  function patchGroup(group, fn, { history = true } = {}) {
+    const ts = new Map(group.map(el => [el.id, tf(el)]));
+    mutate(next => { for (const [id, t] of ts) { const el = findElementIn(next, id); if (el) fn(el, t); } }, { history });
+  }
+  function duplicateGroup() {
+    const list = selEls().map(snapshot); if (!list.length) return;
+    const scene = activeScene();
+    list.forEach((copy, i) => { copy.id = `el-${Math.random().toString(36).slice(2, 9)}`; copy.name = `${copy.name} Copy`; copy.transform.x += 30; copy.transform.y += 30; copy.anim?.x?.forEach(k => { k.v += 30; }); copy.anim?.y?.forEach(k => { k.v += 30; }); copy.transform.zIndex = scene.elements.length + i; delete copy.field; });
+    checkpoint(); doc = snapshot(doc); activeScene().elements.push(...list); doc = api.sanitize(doc); setSelection(list.map(c => c.id)); renderAll(); persistDraft(); queueSync();
+  }
+  function deleteGroup() {
+    const ids = new Set(selEls().filter(el => !el.locked).map(el => el.id)); if (!ids.size) return;
+    mutate(next => { const scene = next.scenes.find(item => item.id === next.activeSceneId); scene.elements = scene.elements.filter(el => !ids.has(el.id)); });
+    setSelection([]); renderAll(); tell(`ลบ ${ids.size} ชิ้นแล้ว`);
+  }
+  // จัดชิดกันในกลุ่ม: เทียบกับกรอบรวมของชิ้นที่เลือก · กระจาย = ช่องว่างระหว่างชิ้นเท่ากัน
+  $$('[data-malign]').forEach(button => button.addEventListener('click', () => {
+    const group = selEls().filter(el => !el.locked); if (group.length < 2) return;
+    const mode = button.dataset.malign, b = bboxOf(group);
+    if (mode === 'dist-h' || mode === 'dist-v') {
+      if (group.length < 3) return;
+      const ax = mode === 'dist-h' ? 'x' : 'y', len = ax === 'x' ? 'width' : 'height';
+      const sorted = [...group].sort((p, q) => tf(p)[ax] - tf(q)[ax]);
+      const total = sorted.reduce((s, el) => s + tf(el)[len], 0), gap = ((ax === 'x' ? b.width : b.height) - total) / (sorted.length - 1);
+      let at = ax === 'x' ? b.x : b.y; const pos = new Map();
+      for (const el of sorted) { pos.set(el.id, Math.round(at)); at += tf(el)[len] + gap; }
+      patchGroup(group, el => setProp(el, ax, pos.get(el.id)));
+      return;
+    }
+    patchGroup(group, (el, t) => {
+      if (mode === 'left') setProp(el, 'x', Math.round(b.x)); if (mode === 'center') setProp(el, 'x', Math.round(b.x + (b.width - t.width) / 2)); if (mode === 'right') setProp(el, 'x', Math.round(b.x + b.width - t.width));
+      if (mode === 'top') setProp(el, 'y', Math.round(b.y)); if (mode === 'middle') setProp(el, 'y', Math.round(b.y + (b.height - t.height) / 2)); if (mode === 'bottom') setProp(el, 'y', Math.round(b.y + b.height - t.height));
+    });
+  }));
+  $('#multi-duplicate').addEventListener('click', duplicateGroup);
+  $('#multi-delete').addEventListener('click', deleteGroup);
+
+  /* ---------------------------------------------------------------- ไม้บรรทัด + ไกด์ที่ลากเอง (เก็บในเอกสาร ไม่ออกอากาศ) */
+  let guideDrag = null;
+  const guidesOn = () => $('#show-guides').checked;
+  function renderGuides() {
+    const g = doc.guides || { x: [], y: [] };
+    $('#user-guides').innerHTML = g.x.map((v, i) => `<i class="v" data-guide="x" data-i="${i}" style="left:${v / 19.2}%" title="ไกด์ X ${v} — ลากเพื่อย้าย · ลากออกนอกภาพหรือดับเบิลคลิกเพื่อลบ"></i>`).join('')
+      + g.y.map((v, i) => `<i class="h" data-guide="y" data-i="${i}" style="top:${v / 10.8}%" title="ไกด์ Y ${v} — ลากเพื่อย้าย · ลากออกนอกภาพหรือดับเบิลคลิกเพื่อลบ"></i>`).join('');
+    $('#clear-guides').hidden = !(g.x.length || g.y.length);
+    if (!$('#ruler-x').childElementCount) {
+      $('#ruler-x').innerHTML = [240, 480, 720, 960, 1200, 1440, 1680].map(v => `<span style="left:${v / 19.2}%">${v}</span>`).join('');
+      $('#ruler-y').innerHTML = [270, 540, 810].map(v => `<span style="top:${v / 10.8}%">${v}</span>`).join('');
+    }
+  }
+  function setGuides(fn, opts = {}) { mutate(next => { const g = next.guides ? { x: [...next.guides.x], y: [...next.guides.y] } : { x: [], y: [] }; fn(g); next.guides = g; }, opts); }
+  function beginGuide(event, axis, index) {
+    event.preventDefault(); event.stopPropagation();
+    checkpoint();
+    if (index < 0) { setGuides(g => { g[axis].push(axis === 'x' ? 960 : 540); }, { history: false }); index = -1; }
+    guideDrag = { pointerId: event.pointerId, axis, index, fresh: index < 0, value: null };
+    stage.setPointerCapture?.(event.pointerId);
+    moveGuide(event);
+  }
+  function moveGuide(event) {
+    const p = pointerPosition(event), v = guideDrag.axis === 'x' ? p.x : p.y, max = guideDrag.axis === 'x' ? 1920 : 1080;
+    guideDrag.value = Math.round(v); guideDrag.out = v < -4 || v > max + 4 || (guideDrag.axis === 'x' ? p.y < 0 : p.x < 0);
+    const nodes = [...$('#user-guides').querySelectorAll(`[data-guide="${guideDrag.axis}"]`)];
+    const node = guideDrag.index < 0 ? nodes[nodes.length - 1] : nodes[guideDrag.index];
+    if (node) { node.style[guideDrag.axis === 'x' ? 'left' : 'top'] = `${Math.max(0, Math.min(max, v)) / (max / 100)}%`; node.style.opacity = guideDrag.out ? '.3' : ''; node.classList.add('is-new'); }
+  }
+  function endGuide() {
+    const d = guideDrag; guideDrag = null;
+    setGuides(g => {
+      const list = g[d.axis], at = d.index < 0 ? list.length - 1 : d.index;
+      if (d.out || d.value == null) list.splice(at, 1); else list[at] = d.value;
+    }, { history: false });
+    if (d.out) tell('ลบไกด์แล้ว');
+  }
+  $('#ruler-x').addEventListener('pointerdown', e => { if (e.button === 0) beginGuide(e, 'x', -1); });
+  $('#ruler-y').addEventListener('pointerdown', e => { if (e.button === 0) beginGuide(e, 'y', -1); });
+  $('#user-guides').addEventListener('pointerdown', e => { const n = e.target.closest('[data-guide]'); if (n && e.button === 0) beginGuide(e, n.dataset.guide, +n.dataset.i); });
+  $('#user-guides').addEventListener('dblclick', e => { const n = e.target.closest('[data-guide]'); if (n) setGuides(g => { g[n.dataset.guide].splice(+n.dataset.i, 1); }); });
+  $('#clear-guides').addEventListener('click', () => setGuides(g => { g.x = []; g.y = []; }));
+  $('#show-guides').addEventListener('change', e => { stage.classList.toggle('no-guides', !e.target.checked); });
+
+  /* ---------------------------------------------------------------- ฟอนต์ที่อัปโหลด (ฝังในเอกสาร) */
+  const MAX_FONT_BYTES = 1024 * 1024;
+  const embeddedChars = d => d.scenes.flatMap(sc => sc.elements).reduce((sum, el) => sum + (el.type === 'image' ? el.content.src.length : 0), 0) + (d.fonts || []).reduce((s, f) => s + f.src.length, 0);
+  function fillFontSelect() {
+    const sel = $('#font-family'), custom = doc.fonts || [];
+    const sig = custom.map(f => f.family + f.name).join('|');
+    if (sel.dataset.sig === sig) return; sel.dataset.sig = sig;
+    sel.innerHTML = api.allowedFonts.filter(f => f !== 'sans-serif').map(f => `<option>${escapeHtml(f)}</option>`).join('')
+      + (custom.length ? `<optgroup label="ฟอนต์ที่อัปโหลด">${custom.map(f => `<option value="${escapeHtml(f.family)}">${escapeHtml(f.name)}</option>`).join('')}</optgroup>` : '');
+  }
+  function renderFonts() {
+    const list = doc.fonts || [];
+    $('#font-list').innerHTML = list.map(f => `<div class="font-row"><b style="font-family:'${escapeHtml(f.family)}'">${escapeHtml(f.name)}</b><small>${Math.round(f.src.length * 0.75 / 1024)} KB</small><button class="tiny-button danger" data-font-remove="${escapeHtml(f.family)}" title="ลบฟอนต์ (ข้อความที่ใช้อยู่จะกลับเป็น IBM Plex Sans Thai)">${icon('trash')}</button></div>`).join('');
+  }
+  function addFontFile(file) {
+    if (!file) return;
+    const ext = (/\.(ttf|otf|woff2?)$/i.exec(file.name || '') || [])[1]?.toLowerCase();
+    if (!ext) return tell('รองรับไฟล์ฟอนต์ .ttf .otf .woff และ .woff2');
+    if (file.size > MAX_FONT_BYTES) return tell('ไฟล์ฟอนต์ต้องไม่เกิน 1 MB — ลองใช้ .woff2 หรือฟอนต์ที่ตัดเฉพาะอักษรที่ใช้');
+    if ((doc.fonts || []).length >= api.maxFonts) return tell(`ฝังฟอนต์ได้สูงสุด ${api.maxFonts} ไฟล์ต่อโปรเจกต์`);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const b64 = String(reader.result || '').split(',')[1] || '';
+      const src = `data:font/${ext};base64,${b64}`;
+      if (embeddedChars(doc) + src.length > MAX_EMBEDDED_IMAGE_CHARS) return tell('พื้นที่ฝังไฟล์ในเอกสาร CG เต็มแล้ว (ภาพ + ฟอนต์ รวมไม่เกิน 1.5 MB)');
+      const family = `wmf-${Math.random().toString(36).slice(2, 10)}`, name = file.name.replace(/\.[^.]+$/, '').slice(0, 60) || 'Custom font';
+      // ตรวจว่าเบราว์เซอร์อ่านไฟล์นี้ได้ก่อนเพิ่ม
+      new FontFace(family, `url(${src})`).load().then(face => {
+        document.fonts.add(face);
+        mutate(next => {
+          next.fonts = [...(next.fonts || []), { family, name, src }];
+          const el = findElementIn(next, selectedId);
+          if (el && el.style && 'fontFamily' in el.style && !isMulti()) el.style.fontFamily = family;
+        });
+        tell(`เพิ่มฟอนต์ “${name}” แล้ว`);
+      }).catch(() => tell('ไฟล์ฟอนต์เสียหายหรือเบราว์เซอร์อ่านไม่ได้'));
+    };
+    reader.onerror = () => tell('อ่านไฟล์ฟอนต์ไม่สำเร็จ'); reader.readAsDataURL(file);
+  }
+  $('#font-upload').addEventListener('click', () => $('#font-file').click());
+  $('#font-upload-inline').addEventListener('click', () => $('#font-file').click());
+  $('#font-file').addEventListener('change', e => { addFontFile(e.target.files[0]); e.target.value = ''; });
+  $('#font-list').addEventListener('click', e => {
+    const b = e.target.closest('[data-font-remove]'); if (!b) return;
+    const fam = b.dataset.fontRemove;
+    mutate(next => { next.fonts = (next.fonts || []).filter(f => f.family !== fam); for (const sc of next.scenes) for (const el of sc.elements) if (el.style?.fontFamily === fam) el.style.fontFamily = 'IBM Plex Sans Thai'; });
+    tell('ลบฟอนต์แล้ว');
+  });
   // จัดชิดขอบ/กึ่งกลางของเฟรม
   $$('[data-align]').forEach(button => button.addEventListener('click', () => {
     const el = selectedElement(); if (!el || el.locked) return; const t = tf(el), mode = button.dataset.align;

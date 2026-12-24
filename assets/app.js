@@ -2286,8 +2286,8 @@
   const isCGData = d => !!d && typeof d === 'object' && (d.app === 'webmix-cg' || Array.isArray((d.document || d.design || d).scenes));
   function addCGDesign(data, fallbackName) {
     const design = window.WebMixCG.sanitize(data.document || data.design || data);
-    const embedded = design.scenes.flatMap(sc => sc.elements).reduce((sum, el) => sum + (el.type === 'image' ? el.content.src.length : 0), 0);
-    if (embedded > CG_IMAGE_MAX) { toast(`“${fallbackName}”: ภาพในไฟล์รวมเกิน 1.5 MB`, 'warn'); return null; }
+    const embedded = design.scenes.flatMap(sc => sc.elements).reduce((sum, el) => sum + (el.type === 'image' ? el.content.src.length : 0), 0) + (design.fonts || []).reduce((sum, f) => sum + f.src.length, 0);
+    if (embedded > CG_IMAGE_MAX) { toast(`“${fallbackName}”: ภาพและฟอนต์ในไฟล์รวมเกิน 1.5 MB`, 'warn'); return null; }
     const name = String(design.name && design.name !== 'Untitled' ? design.name : fallbackName).trim().slice(0, 40) || `CG ${inputs.filter(i => i.type === 'cg').length + 1}`;
     const inp = addInput({ type: 'cg', name, status: 'live', cg: { channel: `${uid()}${uid()}`, design } });
     attachCGBridge(inp);
