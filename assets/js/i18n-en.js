@@ -3001,5 +3001,15 @@
     "ลบจุด Out แล้ว": "Out point removed",
     "ตั้งจุด Out แล้ว — Take เล่นถึงจุดนี้แล้วค้าง · Clear เล่นช่วงที่เหลือก่อนเอาออก": "Out point set — Take plays up to here and holds · Clear plays the rest before removing",
     "กำลังเล่นแอนิเมชันขาออก — กด Clear อีกครั้งเพื่อเอาออกทันที": "Playing the out animation — press Clear again to remove it now",
+    "“{}”: ภาพในไฟล์รวมเกิน 1.5 MB": "“{1}”: images in the file exceed 1.5 MB in total",
+    "“{}” ใหญ่เกิน 12 MB": "“{1}” is larger than 12 MB",
+    "“{}” ไม่ใช่ไฟล์ CG ที่ส่งออกจาก CG Studio": "“{1}” is not a CG file exported from CG Studio",
+    "เพิ่มไฟล์ CG {} ไฟล์แล้ว": "Added {1} CG files",
+    "เพิ่มไฟล์ CG แล้ว — ขึ้นจอได้เลย หรือเปิด CG Studio เพื่อแก้": "CG file added — put it on air now, or open CG Studio to edit it",
+    "“{}” ไม่ใช่ไฟล์ CG หรือ Lottie": "“{1}” is not a CG or Lottie file",
+    "ไฟล์ชนิดนี้ใช้เป็นแหล่งภาพไม่ได้ — รองรับวิดีโอ รูป PDF ไฟล์เสียง และไฟล์ CG": "This file type can't be used as a source — video, images, PDF, audio and CG files are supported",
+    "ข้าม {} ไฟล์ที่ใช้ไม่ได้ — รองรับวิดีโอ รูป PDF ไฟล์เสียง และไฟล์ CG": "Skipped {1} unsupported file(s) — video, images, PDF, audio and CG files are supported",
+    "เปิดไฟล์ CG": "Open CG file",
+    "ไฟล์ .webmix-cg.json ที่ส่งออกจาก CG Studio — ขึ้นจอได้ทันที และแก้ต่อได้": "A .webmix-cg.json file exported from CG Studio — goes on air at once and stays editable",
   });
 })(window.WebMix = window.WebMix || {});

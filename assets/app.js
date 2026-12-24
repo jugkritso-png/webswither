@@ -2095,6 +2095,47 @@
       inp.status = 'live';
     } catch (e) { console.warn('CG Studio channel unavailable', e); }
   }
+  // เปิดไฟล์ CG ที่ส่งออกจาก CG Studio (.webmix-cg.json) เป็นแหล่งภาพ CG ใหม่ — แก้ต่อใน CG Studio ได้
+  const CG_FILE_MAX = 12 * 1024 * 1024, CG_IMAGE_MAX = 1_500_000;
+  const isCGData = d => !!d && typeof d === 'object' && (d.app === 'webmix-cg' || Array.isArray((d.document || d.design || d).scenes));
+  function addCGDesign(data, fallbackName) {
+    const design = window.WebMixCG.sanitize(data.document || data.design || data);
+    const embedded = design.scenes.flatMap(sc => sc.elements).reduce((sum, el) => sum + (el.type === 'image' ? el.content.src.length : 0), 0);
+    if (embedded > CG_IMAGE_MAX) { toast(`“${fallbackName}”: ภาพในไฟล์รวมเกิน 1.5 MB`, 'warn'); return null; }
+    const name = String(design.name && design.name !== 'Untitled' ? design.name : fallbackName).trim().slice(0, 40) || `CG ${inputs.filter(i => i.type === 'cg').length + 1}`;
+    const inp = addInput({ type: 'cg', name, status: 'live', cg: { channel: `${uid()}${uid()}`, design } });
+    attachCGBridge(inp);
+    return inp;
+  }
+  async function addCGFiles(files) {
+    let added = 0;
+    for (const file of files.slice(0, 8)) {
+      const label = baseName(String(file.name || 'CG').replace(/\.webmix-cg\.json$/i, '.json'));
+      if (file.size > CG_FILE_MAX) { toast(`“${label}” ใหญ่เกิน 12 MB`, 'warn'); continue; }
+      let data = null;
+      try { data = JSON.parse(await file.text()); } catch {}
+      if (!isCGData(data)) { toast(`“${label}” ไม่ใช่ไฟล์ CG ที่ส่งออกจาก CG Studio`, 'warn'); continue; }
+      if (addCGDesign(data, label)) added++;
+    }
+    if (added) {
+      renderInputs(); refreshSourceSelects(); show.autosave();
+      toast(added > 1 ? `เพิ่มไฟล์ CG ${added} ไฟล์แล้ว` : 'เพิ่มไฟล์ CG แล้ว — ขึ้นจอได้เลย หรือเปิด CG Studio เพื่อแก้', 'ok');
+    }
+    return added;
+  }
+  // ไฟล์ .json ที่ลากมาวาง: แยกเองว่าเป็นไฟล์ CG หรือแอนิเมชัน Lottie
+  async function addJsonFiles(files) {
+    const cg = [], lottie = [];
+    for (const file of files) {
+      let data = null;
+      if (file.size <= CG_FILE_MAX) { try { data = JSON.parse(await file.text()); } catch {} }
+      if (isCGData(data)) cg.push(file);
+      else if (data && Array.isArray(data.layers)) lottie.push(file);
+      else toast(`“${baseName(file.name || 'JSON')}” ไม่ใช่ไฟล์ CG หรือ Lottie`, 'warn');
+    }
+    if (cg.length) await addCGFiles(cg);
+    if (lottie.length) addLottieFiles(lottie);
+  }
   function addCGInput() {
     const n = inputs.filter(i => i.type === 'cg').length + 1;
     const inp = addInput({ type: 'cg', name: `CG ${n}`, status: 'live', cg: { channel: `${uid()}${uid()}`, design: window.WebMixCG.defaults() } });
@@ -3160,14 +3201,17 @@
     const by = re => files.filter(f => re.test(f.type) || re.test(f.name));
     const vids = by(/^video\/|\.(mp4|m4v|webm|mov|mkv)$/i), imgs = by(/^image\/|\.(png|jpe?g|gif|webp|avif|bmp|svg)$/i), pdfs = by(/pdf$/i);
     const auds = by(/^audio\/|\.(mp3|wav|m4a|aac|ogg|opus|flac)$/i).filter(f => !vids.includes(f));
+    // ไฟล์ CG จาก CG Studio (.webmix-cg.json) หรือ Lottie (.json)
+    const jsons = by(/^application\/json$|\.json$/i);
+    if (jsons.length) addJsonFiles(jsons);
     if (vids.length) addVideoFiles(vids);
     if (imgs.length) addImageFiles(imgs);
     if (pdfs.length) addSlidesFiles(pdfs);
     // ไฟล์เสียง → เครื่องเล่นเพลง (หลายไฟล์ เล่นต่อกัน)
     if (auds.length) { audio.ensure(); addMusicPlayer(auds.sort(natSort)); }
-    const n = vids.length + imgs.length + pdfs.length + auds.length;
-    if (!n) toast('ไฟล์ชนิดนี้ใช้เป็นแหล่งภาพไม่ได้ — รองรับวิดีโอ รูป PDF และไฟล์เสียง', 'warn');
-    else if (n < files.length) toast(`ข้าม ${files.length - n} ไฟล์ที่ใช้ไม่ได้ — รองรับวิดีโอ รูป PDF และไฟล์เสียง`, 'warn');
+    const n = vids.length + imgs.length + pdfs.length + auds.length + jsons.length;
+    if (!n) toast('ไฟล์ชนิดนี้ใช้เป็นแหล่งภาพไม่ได้ — รองรับวิดีโอ รูป PDF ไฟล์เสียง และไฟล์ CG', 'warn');
+    else if (n < files.length) toast(`ข้าม ${files.length - n} ไฟล์ที่ใช้ไม่ได้ — รองรับวิดีโอ รูป PDF ไฟล์เสียง และไฟล์ CG`, 'warn');
   }
 
   const baseName = name => name.replace(/\.[^.]+$/, '').slice(0, 32);
@@ -4136,6 +4180,7 @@
         <button type="button" class="gfx-card gfx-add" data-gfx-add="timer">${icon('plus')}<b>นับถอยหลัง</b></button>
         <button type="button" class="gfx-card gfx-add" data-gfx-add="score">${icon('plus')}<b>ป้ายคะแนน</b></button>
         <button type="button" class="gfx-card gfx-add" data-gfx-add="cg">${icon('plus')}<b>CG Studio</b></button>
+        <button type="button" class="gfx-card gfx-add" data-gfx-add="cgfile">${icon('folder')}<b>เปิดไฟล์ CG</b></button>
         <button type="button" class="gfx-card gfx-add" data-gfx-add="image">${icon('plus')}<b>โลโก้</b></button>
       </div>`;
   }
@@ -4143,7 +4188,7 @@
     if (e.target.closest('[data-gfx-clear]')) { ovl.forEach((c, i) => { if (c.on) setChannel(i, false); }); return; }
     const add = e.target.closest('[data-gfx-add]');
     if (add) {
-      ({ title: addTitleInput, timer: addTimerInput, score: addScoreInput, cg: addCGInput, image: () => pickFiles('image/*', addImageFiles) })[add.dataset.gfxAdd]();
+      ({ title: addTitleInput, timer: addTimerInput, score: addScoreInput, cg: addCGInput, cgfile: () => pickFiles('.json,application/json', addCGFiles), image: () => pickFiles('image/*', addImageFiles) })[add.dataset.gfxAdd]();
       return;
     }
     const card = e.target.closest('[data-gfx]');
@@ -10972,6 +11017,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     ['กราฟิกและข้อความ', [
       ['type', 'Title กราฟิกข้อความ', 'ป้ายชื่อ/ข้อความบนพื้นโปร่งใส', addTitleInput],
       ['type', 'CG Studio', 'ออกแบบแถบชื่อ ตัววิ่ง ป้าย LIVE และคะแนนในหน้าแยก เชื่อมกับ WebMix แบบสด', addCGInput],
+      ['folder', 'เปิดไฟล์ CG', 'ไฟล์ .webmix-cg.json ที่ส่งออกจาก CG Studio — ขึ้นจอได้ทันที และแก้ต่อได้', () => pickFiles('.json,application/json', addCGFiles)],
       ['clock', 'นาฬิกานับถอยหลัง / จับเวลา', 'นับถอยหลังก่อนเริ่ม หรือจับเวลาการแข่ง', addTimerInput],
       ['grid', 'ป้ายคะแนน', 'คะแนนสองทีม พร้อมเวลาแข่ง', addScoreInput],
       ['type', 'ตัววิ่งข่าว', 'ข้อความวิ่งด้านล่างจอ', addTickerInput],
