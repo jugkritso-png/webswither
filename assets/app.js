@@ -2732,7 +2732,8 @@
       const ICONS = { overlay: 'layers', title: 'type', pip: 'pip', key: 'checker', chat: 'chat', macro: 'zap' };
       const row = (attr, ic, name, live) => `<button type="button" role="menuitem" ${attr}><svg class="i" aria-hidden="true"><use href="#i-${ic}"/></svg><span class="gfx-name">${esc(name)}</span>${live ? '<span class="gfx-live">LIVE</span>' : ''}</button>`;
       if (on) m.innerHTML = this.items().map(i => row(`data-gfx="${i.tab}"`, ICONS[i.tab] || 'square', i.name, i.live)).join('')
-        + '<hr>' + row('data-gfx-cg', 'wand', 'CG Studio', inputs.some(i => i.type === 'cg' && cgLiveSlot(i) >= 0));
+        + '<hr>' + row('data-gfx-cg', 'wand', 'CG Studio', inputs.some(i => i.type === 'cg' && cgLiveSlot(i) >= 0))
+        + row('data-gfx-cgctl', 'sliders', 'แผงควบคุม CG', false);
       m.hidden = !on;
       b.setAttribute('aria-expanded', String(on));
       if (on) m.querySelector('button')?.focus();
@@ -2749,6 +2750,7 @@
       b.addEventListener('click', e => { e.stopPropagation(); this.menu(); });
       m.addEventListener('click', e => {
         if (e.target.closest('[data-gfx-cg]')) { this.menu(false); this.studio(); return; }
+        if (e.target.closest('[data-gfx-cgctl]')) { this.menu(false); if (!inputs.some(i => i.type === 'cg')) toast('ยังไม่มีกราฟิก CG — เปิด CG Studio เพื่อสร้างก่อน หรือเปิดแผงไว้รอได้', 'info'); cgCtl.open(); return; }
         const it = e.target.closest('[data-gfx]'); if (it) this.open(it.dataset.gfx);
       });
       m.addEventListener('keydown', e => {

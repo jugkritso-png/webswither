@@ -3151,5 +3151,6 @@
     "พื้นช่วงเวลา": "Period box",
     "ช่วงเวลา": "Period",
     "นาฬิกาการแข่ง": "Game clock",
+    "ยังไม่มีกราฟิก CG — เปิด CG Studio เพื่อสร้างก่อน หรือเปิดแผงไว้รอได้": "No CG graphics yet \u2014 open CG Studio to create one, or keep the panel open and wait",
   });
 })(window.WebMix = window.WebMix || {});

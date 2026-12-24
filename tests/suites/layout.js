@@ -73,7 +73,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.click('#gfx-dd-btn');
   const items = await p.locator('#gfx-dd-menu [data-gfx]').allTextContents();
   ok('dropdown lists the six graphics sections', items.length === 6 && /ซ้อนภาพ/.test(items[0]) && /Macro/.test(items[5]), JSON.stringify(items));
-  ok('every item has an icon, plus a CG Studio entry', await p.locator('#gfx-dd-menu button svg.i').count() === 7 && /CG Studio/.test(await p.textContent('#gfx-dd-menu [data-gfx-cg]')));
+  ok('every item has an icon, plus CG Studio and CG control panel entries', await p.locator('#gfx-dd-menu button svg.i').count() === 8 && await p.locator('#gfx-dd-menu [data-gfx-cgctl]').count() === 1 && /CG Studio/.test(await p.textContent('#gfx-dd-menu [data-gfx-cg]')));
   await p.screenshot({ path: S + '/layout-gfx-menu.png' });
   await p.click('#gfx-dd-menu [data-gfx=title]');
   ok('choosing one opens it as a modal', await p.locator('.overlays-panel.is-pop').isVisible() && await p.isVisible('#title-headline') && !(await p.isVisible('#gfx-dd-menu')));
@@ -89,6 +89,11 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.click('#gfx-dd-btn'); await p.click('#gfx-dd-menu [data-gfx-cg]'); await p.waitForTimeout(500);
   ok('…and reuses the existing CG source next time', await p.evaluate(() => window.webmix.inputs.filter(i => i.type === 'cg').length === 1));
   for (const pg of p.context().pages()) if (/cg-studio/.test(pg.url())) await pg.close();
+  const ctlPage = p.context().waitForEvent('page', { timeout: 6000 }).catch(() => null);
+  await p.click('#gfx-dd-btn'); await p.click('#gfx-dd-menu [data-gfx-cgctl]');
+  const cp = await ctlPage;
+  ok('CG control panel entry opens the control panel window', !!cp && /cg-control/.test(cp.url()));
+  if (cp) { ok('…which connects to WebMix', await cp.waitForFunction(() => /เชื่อมต่อ/.test(document.querySelector('#conn')?.textContent || ''), null, { timeout: 6000 }).then(() => true, () => false)); await cp.close(); }
   await p.click('#gfx-dd-btn'); await p.click('#gfx-dd-menu [data-gfx=overlay]');
   ok('overlay rows available in the modal', await p.isVisible('#ovl-rows'));
   await p.mouse.click(20, 500); await p.waitForTimeout(100);
