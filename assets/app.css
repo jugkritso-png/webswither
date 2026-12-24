@@ -224,8 +224,12 @@ button { -webkit-appearance: none; appearance: none; }
 @media (max-width: 1180px) { .btn-remote span { display: none; } .btn-remote { width: 34px; padding: 0; } }
 .btn-primary { background: var(--accent-tint); border-color: var(--amber); color: var(--accent-ink); }
 .btn-primary:hover { background: linear-gradient(#3b7af0, #2a62d4); border-color: #6a99f3; }
-.btn-green { background: linear-gradient(#18a34c, #12803b); border-color: #2fc463; color: #fff; }
-.btn-green:hover { background: linear-gradient(#1db254, #158c41); border-color: #4ad27a; }
+.btn-live { background: #b91c1c; border-color: #ef4444; color: #fff; }
+.btn-live:hover { background: #c92424; border-color: #f26b6b; }
+.btn-stop { background: var(--panel-2); border-color: #ef4444; color: #ff8a8e; }
+.btn-stop:hover { background: #3a1518; }
+.btn-pvw { background: #15803d; border-color: #22c55e; color: #fff; }
+.btn-pvw:hover { background: #18913f; }
 .btn-danger { background: linear-gradient(#dc3a3a, #b42323); border-color: #f16a6a; color: #fff; }
 .btn-danger:hover { background: linear-gradient(#e64545, #c02a2a); border-color: #f58585; }
 .btn-ghost { background: transparent; border-color: transparent; color: var(--muted); }
@@ -1078,7 +1082,7 @@ kbd {
 
   /* แหล่งภาพ: 3 คอลัมน์ ปุ่มใหญ่พอให้นิ้วกด */
   .inputs-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-  .inputs-panel .head-actions .btn-green { display: none; }
+  .inputs-panel .head-actions .btn-wireless { display: none; }
 
   /* เมนูเพิ่ม Input / เพิ่มเติม = แผ่นเลื่อนขึ้นจากล่าง */
   .menu { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; max-width: none; max-height: 72vh; overflow-y: auto;
@@ -1266,7 +1270,7 @@ kbd {
     display: block; margin: 0; overflow-y: auto; overscroll-behavior: contain; }
   html[data-mview=switch] .inputs-panel { height: auto; min-height: 100%; }
   html[data-mview=switch] .inputs-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  html[data-mview=switch] .inputs-panel .head-actions .btn-green { display: none; }
+  html[data-mview=switch] .inputs-panel .head-actions .btn-wireless { display: none; }
 
   /* หน้าเสียง: มิกเซอร์เต็มพื้นที่ */
   html[data-mview=audio] .stage, html[data-mview=audio] .inputs-panel, html[data-mview=audio] .overlays-panel { display: none; }
@@ -2147,7 +2151,7 @@ html.is-resizing iframe, html.is-resizing canvas { pointer-events: none; }
 .fx-sw input { position: absolute; left: 0; top: 50%; width: 40px; height: 22px; margin: -11px 0 0; opacity: 0; cursor: pointer; }
 .fx-sw i { width: 40px; height: 22px; flex: none; border-radius: 999px; background: #38383e; position: relative; transition: background .15s; pointer-events: none; }
 .fx-sw i::after { content: ''; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
-.fx-sw input:checked + i { background: #2ea36b; }
+.fx-sw input:checked + i { background: var(--amber); }
 .fx-sw input:checked + i::after { transform: translateX(18px); }
 .fx-sw input:focus-visible + i { outline: 2px solid var(--amber); outline-offset: 2px; }
 .fx-gr { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
@@ -2397,7 +2401,7 @@ html.is-resizing iframe, html.is-resizing canvas { pointer-events: none; }
 .set-sw input { position: absolute; right: 0; width: 40px; height: 22px; margin: 0; opacity: 0; cursor: pointer; }
 .set-sw i { width: 40px; height: 22px; flex: none; border-radius: 999px; background: #38383e; position: relative; pointer-events: none; }
 .set-sw i::after { content: ''; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
-.set-sw input:checked + i { background: #2ea36b; } .set-sw input:checked + i::after { transform: translateX(18px); }
+.set-sw input:checked + i { background: var(--amber); } .set-sw input:checked + i::after { transform: translateX(18px); }
 .set-sw input:focus-visible + i { outline: 2px solid var(--amber); outline-offset: 2px; }
 @media (max-width: 760px) { .set-row { grid-template-columns: 1fr; gap: 6px; } .set-modal .set-tabs { flex-wrap: wrap; } .set-level { margin-left: 8px; } }
 
@@ -2559,7 +2563,7 @@ html[data-orient=v] .safe-area { inset: 5% auto auto 50%; height: 90%; aspect-ra
 .lv-abr input { position: absolute; right: 0; width: 40px; height: 22px; margin: 0; opacity: 0; cursor: pointer; }
 .lv-abr i { width: 40px; height: 22px; flex: none; border-radius: 999px; background: #38383e; position: relative; pointer-events: none; }
 .lv-abr i::after { content: ''; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
-.lv-abr input:checked + i { background: #2ea36b; } .lv-abr input:checked + i::after { transform: translateX(18px); }
+.lv-abr input:checked + i { background: var(--amber); } .lv-abr input:checked + i::after { transform: translateX(18px); }
 
 /* ---------- เพิ่มแหล่งภาพ (จอใหญ่): หน้าต่างกลางจอ · ค้นหา · ลากไฟล์มาวาง */
 .menu.add-scrim { position: fixed; inset: 0; z-index: 99; background: rgba(14, 14, 15, .62); border: 0; border-radius: 0; padding: 0; box-shadow: none; }

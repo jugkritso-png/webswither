@@ -3,7 +3,7 @@
   color-scheme: dark;
   --bg: #141416; --panel: #1a1a1d; --panel2: #202023; --panel3: #252529;
   --line: #2c2c31; --line2: #333339; --text: #E8ECF1; --muted: #a2a2aa; --dim: #8a8a94;
-  --pgm: #E5484D; --pvw: #2EA36B; --blue: #2F6FE8; --amber: #F0B44C;
+  --pgm: #E5484D; --pvw: #2EA36B; --blue: #e8a33d; --amber: #F0B44C;
   --mono: "IBM Plex Mono", ui-monospace, monospace;
   font-family: "IBM Plex Sans Thai", Inter, system-ui, sans-serif;
 }
@@ -123,7 +123,6 @@ kbd, .key { font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-
 .fld label .col { font-weight: 500; color: var(--muted); font-size: 11.5px; margin-left: 6px; }
 
 /* ธีมกราฟไฟต์ (Pro) — แผงชิดกันแบ่งด้วยเส้น 1px · ส้ม = เลือกอยู่/ถัดไป */
-:root { --blue: #e8a33d; }
 .btn.primary, .t-next { background: #2b2418; border-color: var(--blue); color: #f0b75a; }
 @media (min-width: 861px) {
   body { padding: 0; gap: 0; }

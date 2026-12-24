@@ -8012,7 +8012,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
             <div class="field"><span>แขกเห็นอะไร</span><div class="seg gi-view"><button type="button" data-v="program" class="${v === 'program' ? 'is-active' : ''}">ภาพ Program</button><button type="button" data-v="self" class="${v === 'self' ? 'is-active' : ''}">ภาพของตัวเอง</button></div></div>
             <p class="note">เสียงที่ส่งกลับเป็นแบบ mix-minus — แขกได้ยินรายการ แต่ไม่ได้ยินเสียงตัวเองย้อน</p>
             <div class="field"><span>ส่งข้อความถึงแขก</span><div class="link-row"><input class="input gi-msg" maxlength="160" placeholder="เช่น อีก 1 นาทีพิธีกรจะถามคำถามแรก"><button type="button" class="btn gi-msg-send" ${cur.status === 'live' ? '' : 'disabled'}>ส่ง</button></div></div>
-            <div class="gi-acts"><button type="button" class="btn btn-danger gi-remove">ตัดแขกออก</button><span class="ml-auto"></span><button type="button" class="btn btn-green gi-pvw" ${cur.status === 'live' ? '' : 'disabled'}>ส่งเข้า Preview</button></div>`;
+            <div class="gi-acts"><button type="button" class="btn btn-danger gi-remove">ตัดแขกออก</button><span class="ml-auto"></span><button type="button" class="btn btn-pvw gi-pvw" ${cur.status === 'live' ? '' : 'disabled'}>ส่งเข้า Preview</button></div>`;
           const target = $('#qr-target', edit);
           if (typeof QRCode !== 'undefined') new QRCode(target, { text: link, width: 150, height: 150, correctLevel: QRCode.CorrectLevel.L });
           else target.remove();
@@ -9063,7 +9063,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         const t = setInterval(() => { if (!modal.isConnected) clearInterval(t); else refreshLiveDialog(); }, 1000);
         const foot = $('.modal-foot', modal);
         foot.insertAdjacentHTML('afterbegin', `
-          <button type="button" class="btn btn-green dest-start-all">${icon('broadcast')}เริ่มทั้งหมด</button>
+          <button type="button" class="btn btn-live dest-start-all">${icon('broadcast')}เริ่มทั้งหมด</button>
           <button type="button" class="btn btn-danger dest-stop-all">หยุดทั้งหมด</button>
           <span class="ml-auto"></span>`);
         modal.addEventListener('click', async e => {
@@ -9105,7 +9105,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         liveDialog = modal;
         closeLiveDialog = close;
         $('.modal-foot', modal).insertAdjacentHTML('afterbegin', `
-          <button type="button" class="btn btn-green btn-golive ml-go">${icon('broadcast')}เริ่มไลฟ์</button>
+          <button type="button" class="btn btn-golive ml-go">${icon('broadcast')}เริ่มไลฟ์</button>
           <button type="button" class="btn btn-danger dest-stop-all">หยุดไลฟ์…</button>`);
         modal.addEventListener('click', async e => {
           const b = e.target.closest('[data-dest-toggle]');
@@ -9172,7 +9172,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
           <div class="dest-info"><b>${esc(destLabel(d))}</b><small>${esc((state === 'error' || (isNet(d) && state === 'live')) && st.message ? st.message : destMasked(d))}</small></div>
           <span class="dest-state">${text[state]}${state === 'live' && st.kbps && !isNet(d) ? ` · ${st.kbps} kbps` : ''}</span>
           ${isLan(d) && running && lanLink(st) ? `<button type="button" class="btn btn-sm" data-lan-show="${esc(d.id)}" title="ลิงก์ + QR สำหรับเปิดดูในเบราว์เซอร์">${icon('phone')}ลิงก์ดู</button>` : ''}
-          <button type="button" class="btn btn-sm ${running ? 'btn-danger' : 'btn-green'}" data-dest-toggle="${esc(d.id)}" data-on="${running ? 0 : 1}">${running ? 'หยุด' : 'เริ่ม'}</button>
+          <button type="button" class="btn btn-sm ${running ? 'btn-stop' : 'btn-live'}" data-dest-toggle="${esc(d.id)}" data-on="${running ? 0 : 1}">${running ? 'หยุด' : 'เริ่ม'}</button>
         </div>`;
     }).join('') || '<p class="note">ยังไม่มีปลายทาง — กด “แก้ไขปลายทาง” เพื่อเพิ่ม</p>';
     const enabledIdle = settings.destinations.some(d => d.enabled && !isRunning(d.id));
@@ -9589,7 +9589,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
             <div class="seg pf-cd" role="group" aria-label="นับถอยหลัง">${[[0, 'ไม่นับ'], [3, '3-2-1'], [10, '10 วิ']].map(([v, l]) => `<button type="button" data-cd="${v}" aria-pressed="${v === cd}">${l}</button>`).join('')}</div>
             <span class="pf-grow"></span>
             <div class="pf-warn" hidden></div>
-            <button type="button" class="btn btn-green btn-golive pf-go" data-pf="go">${icon('broadcast')}เริ่มไลฟ์</button>
+            <button type="button" class="btn btn-golive pf-go" data-pf="go">${icon('broadcast')}เริ่มไลฟ์</button>
             <button type="button" class="btn pf-test" data-pf="test">ทดสอบก่อนไลฟ์ ${DRY_RUN_SEC} วินาที (ไม่ออกอากาศ)</button>
             <p class="pf-test-out" hidden></p>
           </aside>
@@ -9989,7 +9989,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         return `<div class="ml-dest is-${state}">
           <span class="ml-badge">${esc((PLATFORMS[d.platform]?.label || '?').slice(0, 1))}</span>
           <div class="ml-info"><b>${esc(destLabel(d))}</b><small>${esc(state === 'error' && st.message ? st.message : text[state] + (state === 'live' && st.kbps ? ` · ${(st.kbps / 1000).toFixed(1)} Mbps` : ''))}</small></div>
-          <button type="button" class="btn btn-sm ${running ? 'btn-danger' : 'btn-green'}" data-dest-toggle="${esc(d.id)}" data-on="${running ? 0 : 1}">${running ? 'หยุด' : 'เริ่ม'}</button>
+          <button type="button" class="btn btn-sm ${running ? 'btn-stop' : 'btn-live'}" data-dest-toggle="${esc(d.id)}" data-on="${running ? 0 : 1}">${running ? 'หยุด' : 'เริ่ม'}</button>
         </div>`;
       }).join('') || '<p class="note">ยังไม่มีปลายทาง</p>'}
       <button type="button" class="btn ml-add" data-ml-edit>+ เพิ่ม / แก้ไขปลายทาง</button></div>
