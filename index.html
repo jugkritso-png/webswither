@@ -396,7 +396,13 @@
       <button id="caller-cam" class="round" data-caller="cam" title="ปิด/เปิดกล้อง" hidden><svg class="i"><use href="#i-video"/></svg></button>
       <button id="caller-quality" class="round quality" data-caller="quality" title="คุณภาพภาพ">FHD</button>
       <button class="round pc-only" data-caller="lock" title="ล็อกจอ กันนิ้วโดนระหว่างถ่าย"><svg class="i"><use href="#i-lock"/></svg></button>
+      <button id="caller-mix" class="round" data-caller="mix" title="หูฟังของฉัน — ปรับเสียงที่ได้ยินเอง" hidden><svg class="i"><use href="#i-headphones"/></svg></button>
       <button class="round" data-caller="end" title="หยุดส่งภาพ"><svg class="i"><use href="#i-power"/></svg></button>
+    </div>
+    <div id="guest-mix" class="guest-mix" role="dialog" aria-modal="false" aria-labelledby="guest-mix-h" hidden>
+      <div class="gm-head"><b id="guest-mix-h">หูฟังของฉัน</b><button type="button" class="gm-reset">คืนค่าเดิม</button><button type="button" class="gm-x" aria-label="ปิด">×</button></div>
+      <p class="gm-note">ปรับเฉพาะเสียงที่คุณได้ยิน — ไม่มีผลกับเสียงที่ออกอากาศ</p>
+      <div class="gm-list"></div>
     </div>
   </div>
 

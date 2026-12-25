@@ -6862,7 +6862,9 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
   const { mixPro } = window.WebMix.createMixPro({
     get audio() { return audio; }, get lufs() { return lufs; }, get lufsTargets() { return LUFS_TARGETS; }, get cardVu() { return cardVu; }, get isOnAir() { return !!onAirSince; },
     byId: id => byId(id), chanKey: c => chanKey(c), fmtDb, dbToPos, posToDb, eqActive: f => eqActive(f),
-    makeFader: (el, o) => makeFader(el, o), renderMixer: () => renderMixer(), openChannelFx: ch => openChannelFx(ch)
+    makeFader: (el, o) => makeFader(el, o), renderMixer: () => renderMixer(), openChannelFx: ch => openChannelFx(ch),
+    get inputs() { return inputs; }, get wireless() { return wireless; }, get remoteCtl() { return remoteCtl; },
+    openRecordFile: (n, t) => openRecordFile(n, t), padChannel: () => padChannel(), padFire: (c, i) => padFire(c, i), addSoundPad: () => addSoundPad()
   });
   const audio = {
     ctx: null, master: null, monitor: null, dest: null, analyser: null, buf: null,
@@ -6942,8 +6944,11 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       node.connect(trim); trim.connect(delay);
       // ตัดเสียงทุ้ม (Low cut) อยู่หน้า EQ เสมอ — ปิดอยู่ = ความถี่ 10 Hz (ไม่มีผลกับเสียงที่ได้ยิน)
       const hpf = ctx.createBiquadFilter(); hpf.type = 'highpass'; hpf.frequency.value = 10; hpf.Q.value = 0.707;
-      delay.connect(hpf); hpf.connect(low); low.connect(lmid); lmid.connect(mid); mid.connect(high); high.connect(fader);
-      comp.connect(fader);
+      // pre = จุดแยกสัญญาณก่อนเฟดเดอร์ (ส่ง Aux แบบ Pre-fader)
+      const pre = ctx.createGain();
+      pre.connect(fader);
+      delay.connect(hpf); hpf.connect(low); low.connect(lmid); lmid.connect(mid); mid.connect(high); high.connect(pre);
+      comp.connect(pre);
       // ducking: เกนแยกหลังเฟดเดอร์ ลดเสียงอัตโนมัติเมื่อช่องเสียงพูดดัง (ดู duckTick)
       const duck = ctx.createGain();
       fader.connect(duck);
@@ -6961,9 +6966,9 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       anL.fftSize = anR.fftSize = 512;
       afv.connect(st); st.connect(split); split.connect(anL, 0); split.connect(anR, 1);
       const ch = {
-        id: uid(), node, input: trim, trimGain: trim, delay, hpf, low, lmid, mid, high, comp, fader, duckGain: duck, panner: pan, soloSend, afvGain: afv, analyser, split: st, anL, anR,
+        id: uid(), node, input: trim, trimGain: trim, delay, hpf, low, lmid, mid, high, comp, pre, fader, duckGain: duck, panner: pan, soloSend, afvGain: afv, analyser, split: st, anL, anR,
         lr: { l: -90, r: -90, peak: -90, peakAt: 0, clipAt: 0, lastAt: 0 },
-        db: 0, muted: false, afv: false, level: -90, peak: -90, peakAt: 0, trim: 0, phase: false, pan: 0, solo: false,
+        db: 0, muted: false, afv: false, level: -90, peak: -90, peakAt: 0, trim: 0, phase: false, pan: 0, solo: false, toMaster: true, sends: {},
         fx: { ...FX_DEFAULT },
         ...opts
       };
@@ -6977,6 +6982,8 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         ch.trim = clamp(+saved.trim || 0, -20, 20);
         ch.phase = !!saved.phase;
         ch.pan = clamp(+saved.pan || 0, -1, 1);
+        ch.toMaster = saved.toMaster !== false;
+        ch.sends = mixPro.cleanSends(saved.sends);
         if (saved.fx && typeof saved.fx === 'object') {
           const f = saved.fx;
           ch.fx = { delayMs: clamp(+f.delayMs || 0, 0, 1000), low: clamp(+f.low || 0, -15, 15), mid: clamp(+f.mid || 0, -15, 15), high: clamp(+f.high || 0, -15, 15),
@@ -6990,7 +6997,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         }
       }
       this.channels.push(ch);
-      for (const [id, m] of this.mm) if (ch.inputId !== id) afv.connect(m.bus);
+      for (const [id, m] of this.mm) if (ch.inputId !== id) this.mmLink(ch, m);
       this.applyGain(ch);
       this.applyTrim(ch);
       this.applyPan(ch);
@@ -7021,7 +7028,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       if (ch.compOn !== f.comp) {
         ch.compOn = f.comp;
         try { ch.high.disconnect(); } catch (e) {}
-        ch.high.connect(f.comp ? ch.comp : ch.fader);
+        ch.high.connect(f.comp ? ch.comp : ch.pre);
       }
       this.applyGate(ch);
       if (ch.ducked) ch.duckGain.gain.setTargetAtTime(f.duck ? dbToGain(f.duckDb) : 1, t, 0.05);
@@ -7085,7 +7092,9 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       return this.addChannel(node, { name, kind: 'mic', stream, dispose, ...extra });
     },
     remove(ch) {
-      try { ch.node.disconnect(); ch.afvGain.disconnect(); ch.split.disconnect(); ch.soloSend.disconnect(); } catch (e) {}
+      try { ch.node.disconnect(); ch.afvGain.disconnect(); ch.split.disconnect(); ch.soloSend.disconnect(); ch.pre.disconnect(); } catch (e) {}
+      for (const m of this.mm.values()) { const g = m.gains.get(ch.id); if (g) { try { g.disconnect(); } catch (e) {} m.gains.delete(ch.id); } }
+      mixPro.dropChannel(ch);
       if (ch.dispose) ch.dispose();
       this.channels.splice(this.channels.indexOf(ch), 1);
       if (ch.solo) this.applySolo();
@@ -7100,17 +7109,26 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       if (!m) {
         const bus = this.ctx.createGain(), dest = this.ctx.createMediaStreamDestination();
         bus.connect(dest);
-        m = { bus, dest };
+        m = { bus, dest, gains: new Map(), levels: mixPro.guestLevels(inputId) };
         this.mm.set(inputId, m);
-        for (const ch of this.channels) if (ch.inputId !== inputId) ch.afvGain.connect(bus);
+        setTimeout(() => mixPro.sync(), 0);
+        for (const ch of this.channels) if (ch.inputId !== inputId) this.mmLink(ch, m);
         this.applyMaster();
       }
       return m.dest.stream;
     },
+    // เสียงแต่ละช่องในหูฟังแขก: ผ่านเกนแยกต่อแขก — แขกปรับระดับของตัวเองได้จากหน้าเข้าร่วม (หูฟังของฉัน)
+    mmLink(ch, m) {
+      const g = this.ctx.createGain();
+      ch.afvGain.connect(g); g.connect(m.bus);
+      m.gains.set(ch.id, g);
+      const v = m.levels[chanKey(ch)];
+      if (v) g.gain.value = v.mute ? 0 : dbToGain(v.db);
+    },
     dropMixMinus(inputId) {
       const m = this.mm.get(inputId);
       if (!m) return;
-      for (const ch of this.channels) { try { ch.afvGain.disconnect(m.bus); } catch (e) {} }
+      for (const g of m.gains.values()) { try { g.disconnect(); } catch (e) {} }
       try { m.bus.disconnect(); } catch (e) {}
       this.mm.delete(inputId);
     },
@@ -7119,7 +7137,10 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     },
     applyGain(ch, tc = 0.015) {
       if (!this.ctx) return;
-      ch.fader.gain.setTargetAtTime(ch.muted ? 0 : dbToGain(ch.db), this.ctx.currentTime, tc);
+      // DCA บวกระดับเพิ่ม/ลด · DCA หรือ Mute group ที่ปิดเสียงอยู่ = ปิดช่องนี้ด้วย
+      const o = mixPro.gainOffset(ch);
+      ch.fader.gain.setTargetAtTime(ch.muted || o.mute ? 0 : dbToGain(ch.db === -Infinity ? -Infinity : Math.min(10, ch.db + o.db)), this.ctx.currentTime, tc);
+      mixPro.applySends(ch);
     },
     applyTrim(ch) {
       if (!this.ctx) return;
@@ -7568,7 +7589,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     updateStatus, get H() { return H; }, get audio() { return audio; }, get camCtl() { return camCtl; }, get gatewayUrl() { return gatewayUrl; },
     get guestPeerId() { return guestPeerId; }, get inputs() { return inputs; }, get isOnAir() { return isOnAir; },
     get pageBase() { return pageBase; }, get pgmCanvas() { return pgmOut(); }, get remoteCtl() { return remoteCtl; }, get show() { return show; },
-    get state() { return state; }
+    get state() { return state; }, get mixPro() { return mixPro; }
   });
   /* ---- remote control → assets/js/remotectl.js ---- */
   const { remoteCtl } = window.WebMix.createRemoteControl({
@@ -11857,7 +11878,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
 
     // secrets = รวมรหัส SRT/Stream Key (เฉพาะเมื่อผู้ใช้เลือกให้จำรหัสไว้)
     serialize(secrets = settings.rememberKey) {
-      const chan = c => ({ db: c.db === -Infinity ? null : +c.db.toFixed(2), muted: c.muted, afv: c.afv, trim: c.trim || 0, phase: !!c.phase, pan: +(c.pan || 0).toFixed(2), fx: { ...c.fx } });
+      const chan = c => ({ db: c.db === -Infinity ? null : +c.db.toFixed(2), muted: c.muted, afv: c.afv, trim: c.trim || 0, phase: !!c.phase, pan: +(c.pan || 0).toFixed(2), toMaster: c.toMaster !== false, sends: mixPro.cleanSends(c.sends), fx: { ...c.fx } });
       return {
         app: 'webmix', version: 1, name: this.name,
         output: { resolution: settings.resolution, fps: settings.fps, videoKbps: settings.videoKbps, transition: settings.transition, duration: settings.duration },

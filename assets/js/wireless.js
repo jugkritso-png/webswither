@@ -165,6 +165,12 @@
           if (g && n && n !== g.name) { g.name = n; renderInputs(); renderMixer(); }
           return;
         }
+        // แขกปรับหูฟังของตัวเอง (mix-minus ส่วนตัว)
+        if (msg && (msg.type === 'mix-set' || msg.type === 'mix-reset' || msg.type === 'mix-get')) {
+          const g = studio.inputs.find(i => i.type === 'guest' && i.peerId === peerId);
+          if (g && studio.mixPro) studio.mixPro.guestMsg(g, msg);
+          return;
+        }
         // ช่างกล้องขอดูภาพ Program: สตูดิโอโทรกลับไปพร้อมภาพย่อ (ไม่มีเสียง กันเสียงย้อน)
         if (msg && msg.type === 'cam-return') {
           const w = studio.inputs.find(i => i.type === 'wireless' && i.peerId === peerId);

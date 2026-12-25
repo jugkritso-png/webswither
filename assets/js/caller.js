@@ -380,7 +380,7 @@
       if (stopped || !peer || peer.destroyed) return;
       const d = peer.connect(targetId, { reliable: true });
       conn = d;
-      d.on('open', () => { if (pro) pro.onConnected(); if (guestSlot) { try { d.send({ type: 'guest-info', name: guestName }); } catch (e) {} } });
+      d.on('open', () => { if (pro) pro.onConnected(); if (guestSlot) { try { d.send({ type: 'guest-info', name: guestName }); d.send({ type: 'mix-get' }); } catch (e) {} } });
       d.on('data', msg => {
         if (!msg || typeof msg !== 'object') return;
         if (pro && (msg.type === 'cam-set' || msg.type === 'cam-cmd')) pro.onStudioMsg(msg);
@@ -390,6 +390,7 @@
         if (!guestSlot && msg.type === 'hello') { const n = $('#cam-num'); if (n) { n.hidden = !(msg.num > 0); n.textContent = `CAM ${msg.num | 0}`; } }
         if (guestSlot && msg.type === 'msg' && typeof msg.text === 'string') teamMsg(msg.text);
         if (guestSlot && msg.type === 'view') root.classList.toggle('view-self', msg.v === 'self');
+        if (guestSlot && msg.type === 'mix' && Array.isArray(msg.ch)) guestMix(msg.ch);
         if (msg.type === 'removed') stop(guestSlot ? 'สตูดิโอจบการเชื่อมต่อแล้ว ขอบคุณที่ร่วมรายการ' : 'สตูดิโอนำกล้องนี้ออกจากรายการแล้ว');
       });
       d.on('close', () => { if (conn === d && !stopped) setTimeout(openData, 3000); });
@@ -483,7 +484,33 @@
       else if (b.dataset.caller === 'quality') cycleQuality();
       else if (b.dataset.caller === 'cam') toggleCam();
       else if (b.dataset.caller === 'end') stop();
+      else if (b.dataset.caller === 'mix') { const p = $('#guest-mix'); p.hidden = !p.hidden; b.setAttribute('aria-pressed', String(!p.hidden)); }
     });
+
+    // หูฟังของฉัน (แขก): สตูดิโอส่งรายชื่อเสียงมา แขกปรับระดับ/ปิดเสียงแต่ละช่องที่ได้ยินเอง
+    function guestMix(list) {
+      const btn = $('#caller-mix'), box = $('#guest-mix .gm-list');
+      if (!btn || !box) return;
+      btn.hidden = !list.length;
+      if (!list.length) { $('#guest-mix').hidden = true; return; }
+      const active = document.activeElement && box.contains(document.activeElement) ? document.activeElement.closest('[data-k]')?.dataset.k : null;
+      if (active) return; // กำลังเลื่อนอยู่ ไม่วาดทับ
+      box.innerHTML = '';
+      for (const c of list.slice(0, 24)) {
+        const row = document.createElement('div');
+        row.className = 'gm-row'; row.dataset.k = String(c.k).slice(0, 80);
+        const name = document.createElement('span'); name.className = 'gm-n'; name.textContent = String(c.name || '').slice(0, 32);
+        const r = document.createElement('input'); r.type = 'range'; r.min = -40; r.max = 10; r.step = 1; r.value = Math.max(-40, Math.min(10, +c.db || 0)); r.setAttribute('aria-label', `ระดับ ${name.textContent}`);
+        const m = document.createElement('button'); m.type = 'button'; m.className = 'gm-m'; m.textContent = 'ปิด'; m.setAttribute('aria-pressed', String(!!c.mute)); m.setAttribute('aria-label', `ปิดเสียง ${name.textContent}`);
+        const send = () => { try { conn && conn.open && conn.send({ type: 'mix-set', k: row.dataset.k, db: +r.value <= -40 ? -60 : +r.value, mute: m.getAttribute('aria-pressed') === 'true' }); } catch (e) {} };
+        r.addEventListener('input', send);
+        m.addEventListener('click', () => { m.setAttribute('aria-pressed', String(m.getAttribute('aria-pressed') !== 'true')); send(); });
+        row.append(name, r, m);
+        box.append(row);
+      }
+    }
+    $('#guest-mix .gm-x')?.addEventListener('click', () => { $('#guest-mix').hidden = true; $('#caller-mix')?.setAttribute('aria-pressed', 'false'); });
+    $('#guest-mix .gm-reset')?.addEventListener('click', () => { try { conn && conn.open && conn.send({ type: 'mix-reset' }); } catch (e) {} });
 
     if (guestSlot) {
       // หน้าเข้าร่วม (design 33): ภาพตัวอย่าง · ชื่อ · เลือกกล้อง/ไมค์ · ระดับเสียง · ทดสอบลำโพง

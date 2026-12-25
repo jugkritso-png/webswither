@@ -71,6 +71,15 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; while (Da
   ok('guest hears the rest of the show', withShow > 0.05, withShow.toFixed(3));
   const atGuest = await level(guest, `document.querySelector('#guest-return').srcObject`);
   ok('show audio arrives at the guest page', atGuest > 0.02, atGuest.toFixed(3));
+  // หูฟังของฉัน: แขกปิดเสียงวิดีโอในหูฟังตัวเอง → mix-minus ของแขกเงียบ แต่ Program ยังได้ยิน
+  ok('guest page offers “my headphones” with the show channels', await until(() => guest.evaluate(() => !document.querySelector('#caller-mix').hidden && document.querySelectorAll('#guest-mix .gm-row').length >= 1), 8000));
+  await guest.click('#caller-mix'); await guest.click('#guest-mix .gm-row .gm-m');
+  await host.waitForTimeout(800);
+  const muted = await level(host, mmExpr);
+  ok('guest can mute a channel in their own headphones only', muted < 0.01 && await host.evaluate(() => window.webmix.audio.masterStrip.level > -40), muted.toFixed(4));
+  await guest.click('#guest-mix .gm-reset'); await guest.click('#guest-mix .gm-x');
+  await host.waitForTimeout(800);
+  ok('reset brings their mix back', await level(host, mmExpr) > 0.05);
 
   // --- tally on the guest page (program + overlay count as on air)
   await host.evaluate(id => { const w = window.webmix; w.setPreview(id); w.cut(); }, gid);
