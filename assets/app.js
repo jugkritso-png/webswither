@@ -6771,7 +6771,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
   const fmtDb = db => db === -Infinity || db <= -59.9 ? '−∞' : `${db > 0 ? '+' : ''}${db.toFixed(1)}`;
   const meterPct = db => clamp((db + 60) / 60, 0, 1);
 
-  const FX_DEFAULT = { delayMs: 0, lowCut: false, lowCutHz: 80, low: 0, mid: 0, midHz: 1000, high: 0, comp: false, threshold: -18, ratio: 4, attack: 5, release: 150, gate: false, gateDb: -50, duck: false, duckDb: -15, duckThr: -40, duckBy: 'voice' };
+  const FX_DEFAULT = { delayMs: 0, lowCut: false, lowCutHz: 80, low: 0, lmid: 0, lmidHz: 400, lmidQ: 1, mid: 0, midHz: 1000, midQ: 1, high: 0, eqOff: false, comp: false, threshold: -18, ratio: 4, attack: 5, release: 150, gate: false, gateDb: -50, duck: false, duckDb: -15, duckThr: -40, duckBy: 'voice' };
   // ช่องที่นับว่าเป็น "เสียงพูด" สำหรับ Ducking: ไมค์ แขกรับเชิญ และกล้องมือถือไร้สาย
   const isVoiceChannel = c => c.kind === 'mic' || (!!c.inputId && ['guest', 'wireless'].includes(byId(c.inputId)?.type));
   /* ------------------------------------------------------ loudness (LUFS) */
@@ -6858,6 +6858,12 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     }
   };
 
+  /* ---- แผงเสียงเต็มจอ → assets/js/mixpro.js ---- */
+  const { mixPro } = window.WebMix.createMixPro({
+    get audio() { return audio; }, get lufs() { return lufs; }, get lufsTargets() { return LUFS_TARGETS; }, get cardVu() { return cardVu; }, get isOnAir() { return !!onAirSince; },
+    byId: id => byId(id), chanKey: c => chanKey(c), fmtDb, dbToPos, posToDb, eqActive: f => eqActive(f),
+    makeFader: (el, o) => makeFader(el, o), renderMixer: () => renderMixer(), openChannelFx: ch => openChannelFx(ch)
+  });
   const audio = {
     ctx: null, master: null, monitor: null, dest: null, analyser: null, buf: null,
     channels: [],
@@ -6891,6 +6897,11 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         this.post.connect(this.dest);
         this.post.connect(this.monitor);
         this.monitor.connect(ctx.destination);
+        this.soloBus = ctx.createGain();
+        this.soloOut = ctx.createGain();
+        this.soloOut.gain.value = 0;
+        this.soloBus.connect(this.soloOut);
+        this.soloOut.connect(ctx.destination);
         this.setLimiter(this.masterStrip.limiter);
         this.buf = new Float32Array(1024);
         this.applyMaster();
@@ -6919,21 +6930,29 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       const ctx = this.ctx;
       const delay = ctx.createDelay(1.0);
       const low = ctx.createBiquadFilter(); low.type = 'lowshelf'; low.frequency.value = 120;
+      const lmid = ctx.createBiquadFilter(); lmid.type = 'peaking'; lmid.frequency.value = 400; lmid.Q.value = 1;
       const mid = ctx.createBiquadFilter(); mid.type = 'peaking'; mid.frequency.value = 1000; mid.Q.value = 1;
       const high = ctx.createBiquadFilter(); high.type = 'highshelf'; high.frequency.value = 8000;
       const comp = ctx.createDynamicsCompressor();
       comp.knee.value = 6; comp.attack.value = 0.005; comp.release.value = 0.15;
       const fader = ctx.createGain(), afv = ctx.createGain(), analyser = ctx.createAnalyser();
       analyser.fftSize = 1024;
-      node.connect(delay);
+      // Trim (input gain) + กลับเฟส อยู่หน้าสุดของสาย
+      const trim = ctx.createGain();
+      node.connect(trim); trim.connect(delay);
       // ตัดเสียงทุ้ม (Low cut) อยู่หน้า EQ เสมอ — ปิดอยู่ = ความถี่ 10 Hz (ไม่มีผลกับเสียงที่ได้ยิน)
       const hpf = ctx.createBiquadFilter(); hpf.type = 'highpass'; hpf.frequency.value = 10; hpf.Q.value = 0.707;
-      delay.connect(hpf); hpf.connect(low); low.connect(mid); mid.connect(high); high.connect(fader);
+      delay.connect(hpf); hpf.connect(low); low.connect(lmid); lmid.connect(mid); mid.connect(high); high.connect(fader);
       comp.connect(fader);
       // ducking: เกนแยกหลังเฟดเดอร์ ลดเสียงอัตโนมัติเมื่อช่องเสียงพูดดัง (ดู duckTick)
       const duck = ctx.createGain();
       fader.connect(duck);
-      duck.connect(afv);
+      // แพนซ้าย-ขวา หลังเฟดเดอร์ (StereoPanner — เบราว์เซอร์เก่าที่ไม่มีให้ต่อตรง)
+      const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      if (pan) { duck.connect(pan); pan.connect(afv); } else duck.connect(afv);
+      // Solo (ฟังเดี่ยว): ส่งหลัง AFV เข้าบัสฟังเดี่ยว — ไม่กระทบเสียงที่ออกสตรีม/บันทึก
+      const soloSend = ctx.createGain(); soloSend.gain.value = 0;
+      afv.connect(soloSend); soloSend.connect(this.soloBus);
       afv.connect(analyser);
       afv.connect(this.master);
       // มิเตอร์ L/R บนการ์ดแหล่งภาพ — เสียงโมโนกระจายเข้าทั้งสองข้าง
@@ -6942,9 +6961,9 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       anL.fftSize = anR.fftSize = 512;
       afv.connect(st); st.connect(split); split.connect(anL, 0); split.connect(anR, 1);
       const ch = {
-        id: uid(), node, input: delay, delay, hpf, low, mid, high, comp, fader, duckGain: duck, afvGain: afv, analyser, split: st, anL, anR,
+        id: uid(), node, input: trim, trimGain: trim, delay, hpf, low, lmid, mid, high, comp, fader, duckGain: duck, panner: pan, soloSend, afvGain: afv, analyser, split: st, anL, anR,
         lr: { l: -90, r: -90, peak: -90, peakAt: 0, clipAt: 0, lastAt: 0 },
-        db: 0, muted: false, afv: false, level: -90, peak: -90, peakAt: 0,
+        db: 0, muted: false, afv: false, level: -90, peak: -90, peakAt: 0, trim: 0, phase: false, pan: 0, solo: false,
         fx: { ...FX_DEFAULT },
         ...opts
       };
@@ -6955,6 +6974,9 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         ch.db = typeof saved.db === 'number' ? clamp(saved.db, -60, 10) : -Infinity;
         ch.muted = !!saved.muted;
         ch.afv = !!saved.afv;
+        ch.trim = clamp(+saved.trim || 0, -20, 20);
+        ch.phase = !!saved.phase;
+        ch.pan = clamp(+saved.pan || 0, -1, 1);
         if (saved.fx && typeof saved.fx === 'object') {
           const f = saved.fx;
           ch.fx = { delayMs: clamp(+f.delayMs || 0, 0, 1000), low: clamp(+f.low || 0, -15, 15), mid: clamp(+f.mid || 0, -15, 15), high: clamp(+f.high || 0, -15, 15),
@@ -6963,12 +6985,15 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
             duck: !!f.duck, duckDb: clamp(+f.duckDb || FX_DEFAULT.duckDb, -40, -3), duckThr: clamp(+f.duckThr || FX_DEFAULT.duckThr, -60, -10),
             duckBy: typeof f.duckBy === 'string' && f.duckBy ? f.duckBy.slice(0, 80) : 'voice',
             lowCut: !!f.lowCut, lowCutHz: clamp(+f.lowCutHz || 80, 20, 400), midHz: clamp(+f.midHz || 1000, 200, 8000),
-            attack: clamp(+f.attack || 5, 1, 200), release: clamp(+f.release || 150, 20, 1000) };
+            attack: clamp(+f.attack || 5, 1, 200), release: clamp(+f.release || 150, 20, 1000),
+            lmid: clamp(+f.lmid || 0, -15, 15), lmidHz: clamp(+f.lmidHz || 400, 100, 2000), lmidQ: clamp(+f.lmidQ || 1, 0.3, 6), midQ: clamp(+f.midQ || 1, 0.3, 6), eqOff: !!f.eqOff };
         }
       }
       this.channels.push(ch);
       for (const [id, m] of this.mm) if (ch.inputId !== id) afv.connect(m.bus);
       this.applyGain(ch);
+      this.applyTrim(ch);
+      this.applyPan(ch);
       this.applyAfv();
       this.applyFx(ch);
       renderMixer();
@@ -6978,13 +7003,19 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       if (!this.ctx) return;
       const t = this.ctx.currentTime, f = ch.fx;
       ch.delay.delayTime.setTargetAtTime(f.delayMs / 1000, t, 0.01);
-      ch.hpf.frequency.setTargetAtTime(f.lowCut ? f.lowCutHz : 10, t, 0.01);
+      // EQ OFF = บายพาสทุกย่าน (เก็บค่าไว้ เปิดกลับได้ทันที)
+      const eq = !f.eqOff;
+      ch.hpf.frequency.setTargetAtTime(eq && f.lowCut ? f.lowCutHz : 10, t, 0.01);
       ch.mid.frequency.setTargetAtTime(f.midHz || 1000, t, 0.01);
+      ch.mid.Q.setTargetAtTime(f.midQ || 1, t, 0.01);
+      ch.lmid.frequency.setTargetAtTime(f.lmidHz || 400, t, 0.01);
+      ch.lmid.Q.setTargetAtTime(f.lmidQ || 1, t, 0.01);
+      ch.lmid.gain.setTargetAtTime(eq ? f.lmid || 0 : 0, t, 0.01);
       ch.comp.attack.setTargetAtTime((f.attack || 5) / 1000, t, 0.01);
       ch.comp.release.setTargetAtTime((f.release || 150) / 1000, t, 0.01);
-      ch.low.gain.setTargetAtTime(f.low, t, 0.01);
-      ch.mid.gain.setTargetAtTime(f.mid, t, 0.01);
-      ch.high.gain.setTargetAtTime(f.high, t, 0.01);
+      ch.low.gain.setTargetAtTime(eq ? f.low : 0, t, 0.01);
+      ch.mid.gain.setTargetAtTime(eq ? f.mid : 0, t, 0.01);
+      ch.high.gain.setTargetAtTime(eq ? f.high : 0, t, 0.01);
       ch.comp.threshold.setTargetAtTime(f.threshold, t, 0.01);
       ch.comp.ratio.setTargetAtTime(f.ratio, t, 0.01);
       if (ch.compOn !== f.comp) {
@@ -7054,9 +7085,10 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       return this.addChannel(node, { name, kind: 'mic', stream, dispose, ...extra });
     },
     remove(ch) {
-      try { ch.node.disconnect(); ch.afvGain.disconnect(); ch.split.disconnect(); } catch (e) {}
+      try { ch.node.disconnect(); ch.afvGain.disconnect(); ch.split.disconnect(); ch.soloSend.disconnect(); } catch (e) {}
       if (ch.dispose) ch.dispose();
       this.channels.splice(this.channels.indexOf(ch), 1);
+      if (ch.solo) this.applySolo();
       // ไมค์ที่แยกช่อง 1/2 ใช้อุปกรณ์เดียวกัน — ปิดอุปกรณ์เมื่อไม่มีช่องไหนใช้แล้ว
       if (ch.stream && !this.channels.some(c => c.stream === ch.stream)) ch.stream.getTracks().forEach(t => t.stop());
       renderMixer();
@@ -7085,9 +7117,25 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     removeForInput(id) {
       this.channels.filter(c => c.inputId === id).forEach(c => this.remove(c));
     },
-    applyGain(ch) {
+    applyGain(ch, tc = 0.015) {
       if (!this.ctx) return;
-      ch.fader.gain.setTargetAtTime(ch.muted ? 0 : dbToGain(ch.db), this.ctx.currentTime, 0.015);
+      ch.fader.gain.setTargetAtTime(ch.muted ? 0 : dbToGain(ch.db), this.ctx.currentTime, tc);
+    },
+    applyTrim(ch) {
+      if (!this.ctx) return;
+      ch.trimGain.gain.setTargetAtTime((ch.phase ? -1 : 1) * Math.pow(10, (ch.trim || 0) / 20), this.ctx.currentTime, 0.015);
+    },
+    applyPan(ch) {
+      if (this.ctx && ch.panner) ch.panner.pan.setTargetAtTime(clamp(ch.pan || 0, -1, 1), this.ctx.currentTime, 0.015);
+    },
+    // Solo: มีช่องไหน Solo อยู่ ลำโพง/หูฟังของเครื่องนี้ได้ยินเฉพาะช่องนั้น (สตรีม/บันทึกยังเป็นมิกซ์เต็มเหมือนเดิม)
+    get anySolo() { return this.channels.some(c => c.solo); },
+    applySolo() {
+      if (!this.ctx) return;
+      const t = this.ctx.currentTime, solo = this.anySolo;
+      for (const c of this.channels) c.soloSend.gain.setTargetAtTime(c.solo ? 1 : 0, t, 0.02);
+      this.monitor.gain.setTargetAtTime(this.monitorOn && !solo ? 1 : 0, t, 0.02);
+      this.soloOut.gain.setTargetAtTime(this.monitorOn && solo ? 1 : 0, t, 0.02);
     },
     applyMaster() {
       if (!this.ctx) return;
@@ -7106,8 +7154,9 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     setMonitor(on) {
       this.monitorOn = on;
       if (on) this.ensure();
-      if (this.ctx) this.monitor.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, 0.02);
+      if (this.ctx) this.applySolo();
       $('#btn-monitor').classList.toggle('is-active', on);
+      mixPro.sync();
     },
     measure(analyser, obj, now) {
       analyser.getFloatTimeDomainData(this.buf);
@@ -7169,6 +7218,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         ch.ui.fxBtn.classList.toggle('is-duck', !!ch.ducked);
       }
       for (const ch of this.channels) if (ch.src) stripSourceTick(ch);
+      mixPro.tick(now);
     }
   };
 
@@ -7249,6 +7299,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       mixer.appendChild(hint);
     }
     cardVu.sync();
+    mixPro.sync();
   }
 
   function buildStrip(ch, isMaster) {
@@ -7313,7 +7364,8 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     });
   }
 
-  const fxActive = ch => ch.fx && (ch.fx.delayMs || ch.fx.lowCut || ch.fx.low || ch.fx.mid || ch.fx.high || ch.fx.comp || ch.fx.gate || ch.fx.duck);
+  const eqActive = f => !f.eqOff && !!(f.lowCut || f.low || f.lmid || f.mid || f.high);
+  const fxActive = ch => ch.fx && (ch.fx.delayMs || eqActive(ch.fx) || ch.fx.comp || ch.fx.gate || ch.fx.duck);
 
   // หน้าต่างปรับเสียงต่อช่อง — เปลี่ยนค่าแล้วได้ยินผลทันที
   // หน้าต่างเอฟเฟกต์เสียงรายช่อง: รายชื่อช่องซ้าย · กราฟ EQ จริงจากฟิลเตอร์ · คอมเพรสเซอร์พร้อมมิเตอร์ลดระดับ · เกต / ดีเลย์ / ดั๊กกิ้ง
@@ -7322,7 +7374,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
   function openChannelFx(ch) {
     const f = ch.fx;
     const fmt = (key, v) => key === 'delayMs' || key === 'attack' || key === 'release' ? `${v} ms` : key === 'ratio' ? `${v} : 1`
-      : key === 'lowCutHz' || key === 'midHz' ? (v >= 1000 ? `${+(v / 1000).toFixed(1)} kHz` : `${v} Hz`) : `${v > 0 && /low|mid|high/.test(key) ? '+' : ''}${v} dB`;
+      : key === 'lowCutHz' || key === 'midHz' || key === 'lmidHz' ? (v >= 1000 ? `${+(v / 1000).toFixed(1)} kHz` : `${v} Hz`) : key === 'midQ' || key === 'lmidQ' ? `Q ${v}` : `${v > 0 && /low|mid|high/.test(key) ? '+' : ''}${v} dB`;
     const row = (key, label, min, max, step) => `
       <label class="fx-row"><span>${label}<b class="mono" data-val="${key}">${fmt(key, f[key])}</b></span>
         <input class="range" type="range" data-fx="${key}" min="${min}" max="${max}" step="${step}" value="${f[key]}"></label>`;
@@ -7330,7 +7382,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     const others = audio.channels.filter(c => c !== ch);
     const list = audio.channels.map(c => `<button type="button" class="fx-ch ${c === ch ? 'is-on' : ''}" data-ch="${c.id}">
         <b>${esc(c.name)}</b><span class="fx-ch-meter"><i></i></span>
-        <span class="fx-ch-tags">${c.fx.lowCut || c.fx.low || c.fx.mid || c.fx.high ? '<em>EQ</em>' : ''}${c.fx.comp ? '<em>COMP</em>' : ''}${c.fx.gate ? '<em>GATE</em>' : ''}${c.fx.duck ? '<em>DUCK</em>' : ''}</span></button>`).join('');
+        <span class="fx-ch-tags">${eqActive(c.fx) ? '<em>EQ</em>' : ''}${c.fx.comp ? '<em>COMP</em>' : ''}${c.fx.gate ? '<em>GATE</em>' : ''}${c.fx.duck ? '<em>DUCK</em>' : ''}</span></button>`).join('');
     dialog({
       title: `เอฟเฟกต์เสียง — ${ch.name}`,
       wide: true,
@@ -7338,12 +7390,13 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         <nav class="fx-list" aria-label="ช่องเสียง">${list}</nav>
         <div class="fx-main">
           <section class="fx-card fx-eq">
-            <div class="fx-h"><h3>EQ 4 ย่าน</h3><span class="fx-sub">ลากแถบเพื่อปรับ · เส้นกราฟคือผลรวมจริง</span></div>
+            <div class="fx-h"><h3>EQ 5 ย่าน</h3><span class="fx-sub">ลากแถบเพื่อปรับ · เส้นกราฟคือผลรวมจริง</span>${sw('eqOff', 'บายพาส EQ')}</div>
             <svg class="fx-graph" viewBox="0 0 700 150" preserveAspectRatio="none" aria-label="กราฟ EQ"><g class="fx-grid"></g><path class="fx-fill"/><path class="fx-curve"/></svg>
             <div class="fx-bands">
               <div class="fx-band">${sw('lowCut', 'Low cut')}${row('lowCutHz', 'ความถี่', 20, 400, 5)}</div>
               <div class="fx-band"><b>Low</b>${row('low', 'เสียงต่ำ 120 Hz', -12, 12, 0.5)}</div>
-              <div class="fx-band"><b>Presence</b>${row('mid', 'ระดับ', -12, 12, 0.5)}${row('midHz', 'ความถี่', 200, 8000, 50)}</div>
+              <div class="fx-band"><b>Low-mid</b>${row('lmid', 'ระดับ', -12, 12, 0.5)}${row('lmidHz', 'ความถี่', 100, 2000, 10)}${row('lmidQ', 'ความกว้าง', 0.3, 6, 0.1)}</div>
+              <div class="fx-band"><b>Presence</b>${row('mid', 'ระดับ', -12, 12, 0.5)}${row('midHz', 'ความถี่', 200, 8000, 50)}${row('midQ', 'ความกว้าง', 0.3, 6, 0.1)}</div>
               <div class="fx-band"><b>Air</b>${row('high', 'เสียงสูง 8 kHz', -12, 12, 0.5)}</div>
             </div>
           </section>
@@ -7379,7 +7432,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         $('.fx-grid', modal).innerHTML = [50, 200, 1000, 4000, 12000].map(hz => `<line x1="${xOf(hz)}" x2="${xOf(hz)}" y1="0" y2="150"/><text x="${xOf(hz) + 4}" y="144">${hz >= 1000 ? hz / 1000 + 'k' : hz}</text>`).join('') + '<line x1="0" x2="700" y1="75" y2="75" class="z"/>';
         const draw = () => {
           const total = new Float32Array(N);
-          if (audio.ctx) for (const node of [ch.hpf, ch.low, ch.mid, ch.high]) {
+          if (audio.ctx) for (const node of [ch.hpf, ch.low, ch.lmid, ch.mid, ch.high]) {
             node.getFrequencyResponse(freqs, mag, ph);
             for (let i = 0; i < N; i++) total[i] += 20 * Math.log10(Math.max(mag[i], 1e-5));
           }
@@ -11718,6 +11771,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
       settings: () => openSettings(), help: openHelp, show: openShowDialog,
       wireless: showWirelessDialog, 'add-mic': openMicDialog,
       monitor: () => { audio.setMonitor(!audio.monitorOn); updateStatus(); },
+      mixpro: () => mixPro.open(),
       'audio-on': () => { audio.ensure(); setTimeout(updateStatus, 100); }
     };
     document.addEventListener('click', e => {
@@ -11803,7 +11857,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
 
     // secrets = รวมรหัส SRT/Stream Key (เฉพาะเมื่อผู้ใช้เลือกให้จำรหัสไว้)
     serialize(secrets = settings.rememberKey) {
-      const chan = c => ({ db: c.db === -Infinity ? null : +c.db.toFixed(2), muted: c.muted, afv: c.afv, fx: { ...c.fx } });
+      const chan = c => ({ db: c.db === -Infinity ? null : +c.db.toFixed(2), muted: c.muted, afv: c.afv, trim: c.trim || 0, phase: !!c.phase, pan: +(c.pan || 0).toFixed(2), fx: { ...c.fx } });
       return {
         app: 'webmix', version: 1, name: this.name,
         output: { resolution: settings.resolution, fps: settings.fps, videoKbps: settings.videoKbps, transition: settings.transition, duration: settings.duration },
@@ -12392,7 +12446,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { remoteCtl, cgCtl, cgTake, cgClear, cgStep, cgHotkey, cgTimerAction, cgSetField, gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), lowMem: LOW_MEM, renderCard, zcState: () => ({ capable: !!zc.pgm, on: zc.on, pvw: !!zc.pvwOn }), pgmOut, pvwOut, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gpuOut, gfxPop,
+    window.webmix = { mixPro, remoteCtl, cgCtl, cgTake, cgClear, cgStep, cgHotkey, cgTimerAction, cgSetField, gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), lowMem: LOW_MEM, renderCard, zcState: () => ({ capable: !!zc.pgm, on: zc.on, pvw: !!zc.pvwOn }), pgmOut, pvwOut, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gpuOut, gfxPop,
       // ชุดทดสอบ longrun (เพิ่ม/ลบแหล่งภาพซ้ำ): ขนาดแคชที่ต้องไม่โตตามจำนวนแหล่งภาพที่เคยลบ
       addImageFiles, leakStats: () => ({ inputs: inputs.length, genCanvases: genCanvases.size, jsonStamps: jsonStamps.size, thumbs: thumbs.size, textures: localGpu && localGpu.textureCount, vsBg: vsBgCache.size }) };
     window.webmix.openBenchmark = openBenchmark;
