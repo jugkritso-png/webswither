@@ -6,8 +6,9 @@
 //   จับคู่:   ขึ้นรหัส 4 หลักบนจอ → ผู้ใช้กด "จับคู่" ในแอป → ได้รหัสลับเก็บใน NVS
 //   ตัวหนังสือ: แอปวาดเป็นบิตแมปขาวดำมาให้ (บอร์ดไม่มีฟอนต์ไทย)
 //
-// รหัส Wi-Fi ไม่อยู่ในโค้ด: ครั้งแรก (หรือแตะจอค้างตอนเปิดเครื่อง) บอร์ดเปิด Wi-Fi "WebMix-CYD"
-// ให้ต่อด้วยมือถือแล้วเลือกเครือข่ายเอง (WiFiManager)
+// รหัส Wi-Fi ไม่อยู่ในโค้ด: ครั้งแรก (หรือแตะจอค้างตอนเปิดเครื่อง) บอร์ดเปิด Wi-Fi "WebMix-CYD-xxxx"
+// (รหัสผ่านสุ่มต่อบอร์ด เก็บใน NVS) จอขึ้น QR 2 อัน: สแกนต่อ Wi-Fi ของบอร์ด · สแกนเปิดหน้าตั้งค่า
+// แล้วผู้ใช้เลือกเครือข่ายของตัวเองในหน้านั้น (WiFiManager)
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -18,7 +19,10 @@
 #include <WiFiManager.h>
 #include <WiFiUdp.h>
 #include <XPT2046_Touchscreen.h>
+#include <esp_random.h>
 #include <mbedtls/base64.h>
+
+#include "qrcodegen.h"
 
 #include <map>
 #include <vector>
@@ -49,7 +53,7 @@ WiFiUDP udp;
 // ---------------- สถานะเครื่อง ----------------
 enum Phase { P_SEARCH, P_PAIR, P_DENIED, P_RUN };
 Phase phase = P_SEARCH;
-String devId, devName, devKey, hostOverride, mode = "tally", pairCode;
+String devId, devName, devKey, hostOverride, mode = "tally", pairCode, apSsid, apPass;
 int bright = 80, savedBright = 80;
 IPAddress hostIp;
 uint16_t hostPort = 0;
@@ -147,6 +151,52 @@ void screenPair() {
   center("Touchscreen devices, check this code", 168, 2, C_MUTED, C_BG);
   center("and press Pair.", 186, 2, C_MUTED, C_BG);
   center(devName, 216, 2, C_TEXT, C_BG);
+}
+
+// ---------------- หน้าตั้ง Wi-Fi พร้อม QR ----------------
+// วาด QR ในกรอบสีขาว (ขอบเงียบ 2 โมดูล) ขนาดโมดูลใหญ่สุดที่พอดี box — คืน false ถ้าสร้างไม่ได้
+bool drawQr(const String &text, int x, int y, int box) {
+  static uint8_t qr[qrcodegen_BUFFER_LEN_FOR_VERSION(8)], tmp[qrcodegen_BUFFER_LEN_FOR_VERSION(8)];
+  if (!qrcodegen_encodeText(text.c_str(), tmp, qr, qrcodegen_Ecc_LOW, 1, 8, qrcodegen_Mask_AUTO, true)) return false;
+  int n = qrcodegen_getSize(qr), m = box / (n + 4);
+  if (m < 1) return false;
+  int side = m * (n + 4), ox = x + (box - side) / 2, oy = y + (box - side) / 2;
+  tft.fillRect(ox, oy, side, side, C_TEXT);
+  for (int r = 0; r < n; r++)
+    for (int c = 0; c < n; c++)
+      if (qrcodegen_getModule(qr, c, r)) tft.fillRect(ox + (c + 2) * m, oy + (r + 2) * m, m, m, C_BG);
+  return true;
+}
+// ข้อความใน QR แบบ WIFI: ต้อง escape \ ; , : "
+String qrEsc(const String &s) {
+  String o;
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '\\' || c == ';' || c == ',' || c == ':' || c == '"') o += '\\';
+    o += c;
+  }
+  return o;
+}
+void screenWifiSetup() {
+  tft.fillScreen(C_BG);
+  tft.fillRect(0, 0, W, 26, C_AMBER);
+  center("Wi-Fi setup  -  scan with your phone", 5, 2, C_BG, C_AMBER);
+  const int box = 140, y = 30, xl = 12, xr = W - 12 - box;
+  drawQr("WIFI:T:WPA;S:" + qrEsc(apSsid) + ";P:" + qrEsc(apPass) + ";;", xl, y, box);
+  drawQr("http://" + WiFi.softAPIP().toString(), xr, y, box);
+  tft.setTextDatum(TC_DATUM);
+  tft.setTextColor(C_TEXT, C_BG);
+  tft.drawString("1. Join board Wi-Fi", xl + box / 2, y + box + 2, 2);
+  tft.drawString("2. Choose your Wi-Fi", xr + box / 2, y + box + 2, 2);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(C_MUTED, C_BG);
+  tft.drawString("Wi-Fi", 12, 192, 2);
+  tft.drawString("Password", 12, 209, 2);
+  tft.drawString("Setup page", 12, 226, 1);
+  tft.setTextColor(C_TEXT, C_BG);
+  tft.drawString(apSsid, 90, 192, 2);
+  tft.drawString(apPass, 90, 209, 2);
+  tft.drawString("http://" + WiFi.softAPIP().toString(), 90, 226, 1);
 }
 
 // ---------------- โหมด Tally ----------------
@@ -613,7 +663,7 @@ void onRelease(int x, int y, bool wasLong) {
       cli.stop();
       settingsOpen = false;
     } else if (i == 3) {
-      screenMessage("Wi-Fi setup", "Join Wi-Fi \"WebMix-CYD\" with your phone", "and choose your network");
+      screenMessage("Wi-Fi setup", "Restarting...", "Scan the QR code on the next screen");
       WiFiManager wm;
       wm.resetSettings();
       ESP.restart();
@@ -695,10 +745,10 @@ void setupWifi(bool forcePortal) {
     prefs.putString("host", hostOverride);
   });
   wm.setAPCallback([](WiFiManager *) {
-    screenMessage("Wi-Fi setup", "1. Join Wi-Fi \"WebMix-CYD\" with your phone", "2. Choose your network and enter its password", C_AMBER);
+    screenWifiSetup();
     led(false, false, true);
   });
-  bool ok = forcePortal ? wm.startConfigPortal("WebMix-CYD") : wm.autoConnect("WebMix-CYD");
+  bool ok = forcePortal ? wm.startConfigPortal(apSsid.c_str(), apPass.c_str()) : wm.autoConnect(apSsid.c_str(), apPass.c_str());
   if (!ok) ESP.restart();
   // หน้าตั้งค่าเก็บที่อยู่เครื่องไว้แล้ว (save params callback)
   led(false, false, false);
@@ -730,6 +780,15 @@ void setup() {
   devKey = prefs.getString("key", "");
   mode = prefs.getString("mode", "tally");
   hostOverride = prefs.getString("host", "");
+  // Wi-Fi ตั้งค่าของบอร์ด: ชื่อไม่ซ้ำกับบอร์ดอื่น · รหัสผ่านสุ่มครั้งแรกแล้วจำไว้ (ตัวอักษรที่อ่านไม่สับสน)
+  apSsid = String("WebMix-CYD-") + String(id + 6);
+  apPass = prefs.getString("appass", "");
+  if (apPass.length() < 8) {
+    const char *abc = "abcdefghjkmnpqrstuvwxyz23456789";
+    apPass = "";
+    for (int i = 0; i < 10; i++) apPass += abc[esp_random() % 31];
+    prefs.putString("appass", apPass);
+  }
   savedBright = prefs.getInt("bright", 80);
   setBright(savedBright);
 

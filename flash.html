@@ -228,7 +228,7 @@ kbd { font: 600 .85em var(--f-mono); padding: 1px 6px; border-radius: 5px; borde
         </div>
         <p class="warn" id="fw-missing" hidden>ยังไม่มีไฟล์โปรแกรมของบอร์ดบนเว็บนี้ (กำลังสร้าง) — ลองใหม่ภายหลัง หรือสร้างเองจากซอร์สโค้ดด้วย PlatformIO</p>
         <p>หาพอร์ตไม่เจอหรือค้างที่ “Connecting” — กดปุ่ม BOOT บนบอร์ดค้างไว้ แล้วกดติดตั้งใหม่</p></div></li>
-      <li><div><b>ต่อ Wi-Fi ให้บอร์ด</b><p>บอร์ดเปิด Wi-Fi ชื่อ <b>WebMix-CYD</b> ให้ต่อด้วยมือถือ หน้าตั้งค่าเด้งขึ้นมาเอง เลือก Wi-Fi ของคุณแล้วใส่รหัส (ต้องเป็นวงเดียวกับคอมที่เปิด WebMix) · รหัส Wi-Fi เก็บในบอร์ดเท่านั้น</p></div></li>
+      <li><div><b>ต่อ Wi-Fi ให้บอร์ดด้วยการสแกน QR</b><p>จอบอร์ดขึ้น QR โค้ด 2 อัน — สแกน<b>อันซ้าย</b>ด้วยกล้องมือถือเพื่อต่อ Wi-Fi ของบอร์ด (ชื่อ WebMix-CYD-xxxx รหัสผ่านสุ่มเฉพาะบอร์ดนั้น) แล้วสแกน<b>อันขวา</b>เพื่อเปิดหน้าตั้งค่า (ส่วนใหญ่หน้าเด้งขึ้นมาเอง) เลือก Wi-Fi ของคุณแล้วใส่รหัส — ต้องเป็นวงเดียวกับคอมที่เปิด WebMix · ชื่อและรหัสผ่านพิมพ์ไว้ใต้ QR เผื่อสแกนไม่ได้ · รหัส Wi-Fi ของคุณเก็บในบอร์ดเท่านั้น</p></div></li>
       <li><div><b>จับคู่กับแอป WebMix</b><p>เปิดแอป WebMix บนคอม → ตั้งค่า → ควบคุม MIDI → <b>อุปกรณ์จอสัมผัส (ESP32)</b> → จัดการอุปกรณ์ บอร์ดจะขึ้นในหัวข้อ “รอจับคู่” ตรวจว่ารหัส 4 หลักตรงกับบนจอบอร์ด แล้วกด “จับคู่” จากนั้นเลือกโหมดและกล้องของไฟ Tally ได้เลย</p></div></li>
     </ol>
     <p class="warn">ใช้ได้กับแอปเดสก์ท็อป WebMix (Windows / macOS / Linux) — เวอร์ชันบนเว็บเบราว์เซอร์เปิดพอร์ตรับอุปกรณ์ในวง LAN เองไม่ได้ · ถ้าบอร์ดหาคอมไม่เจอ (บางเราเตอร์บล็อกการค้นหา) ให้แตะจอค้างตอนเปิดบอร์ด แล้วใส่ที่อยู่ที่แอปแสดงไว้ในช่อง “WebMix computer address”</p>
@@ -244,10 +244,10 @@ kbd { font: 600 .85em var(--f-mono); padding: 1px 6px; border-radius: 5px; borde
         <tr><td>จอสถานะ</td><td>ON AIR และเวลา · เวลาบันทึก · LUFS short / integrated เทียบเป้าหมาย (เขียว = ตรง, เหลือง = ใกล้, แดง = ห่าง) · มิเตอร์ Master · ข้อความขึ้นจอ</td></tr>
         <tr><td>รีโมตเสียง</td><td>แถบบน MUTE / GROUP / PADS · แตะเพื่อปิด/เปิดเสียงช่อง, Mute group หรือเล่นเสียงเอฟเฟกต์ · ปุ่มล่าง <b>กดค้างเพื่อพูด</b> (ทอล์กแบ็ก)</td></tr>
         <tr><td>ตั้งค่าบอร์ด</td><td>แตะค้าง 3 วินาที (มุมขวาบนในโหมดแผงปุ่ม/รีโมตเสียง หรือที่ใดก็ได้ในโหมด Tally/จอสถานะ) → เปลี่ยนโหมด · ความสว่าง · ยกเลิกการจับคู่ · ตั้ง Wi-Fi ใหม่</td></tr>
-        <tr><td>เปลี่ยน Wi-Fi</td><td>แตะจอค้างไว้ตอนเปิดบอร์ด (ช่วง 1.5 วินาทีแรก) → บอร์ดเปิด Wi-Fi “WebMix-CYD” ให้ตั้งใหม่</td></tr>
+        <tr><td>เปลี่ยน Wi-Fi</td><td>แตะจอค้างไว้ตอนเปิดบอร์ด (ช่วง 1.5 วินาทีแรก) → จอขึ้น QR สำหรับตั้ง Wi-Fi ใหม่</td></tr>
       </tbody>
     </table>
-    <p style="margin-top:14px;color:var(--muted)">ซอร์สโค้ดเฟิร์มแวร์: <a href="https://github.com/jugkritso-png/webswither/tree/ccr-c05d4c05-ihk7zk/hardware/cyd-webmix" target="_blank" rel="noopener">hardware/cyd-webmix</a> (PlatformIO) · ตัวติดตั้งผ่านเบราว์เซอร์: ESP Web Tools (Apache-2.0)</p>
+    <p style="margin-top:14px;color:var(--muted)">ซอร์สโค้ดเฟิร์มแวร์: <a href="https://github.com/jugkritso-png/webswither/tree/ccr-c05d4c05-ihk7zk/hardware/cyd-webmix" target="_blank" rel="noopener">hardware/cyd-webmix</a> (PlatformIO) · ตัวติดตั้งผ่านเบราว์เซอร์: ESP Web Tools (Apache-2.0) · QR: Nayuki QR Code generator (MIT)</p>
   </section>
 </main>
 

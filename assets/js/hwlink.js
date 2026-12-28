@@ -231,7 +231,7 @@
         <div class="hw-st"></div>
         <div class="hw-list"></div>
         <div class="hw-msg"><label class="field"><span>ข้อความขึ้นจอ (โหมด Tally และจอสถานะ)</span><div class="hw-row"><input class="input" maxlength="80" placeholder="เช่น อีก 1 นาที · เข้าโฆษณา"><button type="button" class="btn btn-sm hw-send">ส่ง</button><button type="button" class="btn btn-sm hw-clear">ล้าง</button></div></label></div>
-        <p class="note">ยังไม่มีบอร์ด? ติดตั้งโปรแกรมลงบอร์ด ESP32-2432S028 ผ่านเบราว์เซอร์ Chrome / Edge ได้ที่ <a href="${esc(studio.flashUrl())}" target="_blank" rel="noopener">หน้าติดตั้งโปรแกรมลงบอร์ด</a> · ครั้งแรกบอร์ดเปิด Wi-Fi ชื่อ “WebMix-CYD” ให้ต่อแล้วเลือก Wi-Fi ของคุณ (ต้องอยู่วงเดียวกับเครื่องนี้)</p>
+        <p class="note">ยังไม่มีบอร์ด? ติดตั้งโปรแกรมลงบอร์ด ESP32-2432S028 ผ่านเบราว์เซอร์ Chrome / Edge ได้ที่ <a href="${esc(studio.flashUrl())}" target="_blank" rel="noopener">หน้าติดตั้งโปรแกรมลงบอร์ด</a> · ครั้งแรกจอบอร์ดขึ้น QR โค้ด ให้สแกนด้วยมือถือเพื่อต่อ Wi-Fi ของบอร์ด แล้วสแกนอีกอันเพื่อเลือก Wi-Fi ของคุณ (ต้องอยู่วงเดียวกับเครื่องนี้)</p>
       </div>`;
       studio.dialog({
         title: 'อุปกรณ์จอสัมผัส (ESP32)', wide: true, body, actions: [{ label: 'ปิด', primary: true }],
