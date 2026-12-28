@@ -276,12 +276,16 @@
         c.fn = (c.fn || 0) + 1;
         const small = c.fn % RET_SMALL_EVERY === 0;
         const src = small ? (c.view === 'pvw' ? pgm : pvw) : (c.view === 'pvw' ? pvw : pgm);
-        const d64 = jpeg(src, small ? 80 : 320, small ? 45 : 180, small ? 0.7 : (c.q || RET_Q));
-        if (!d64) return;
         c.busy = true; c.busyAt = now;
         // ภาพเล็กไม่นับเวลา: ภาพหลักถัดไปส่งต่อได้ทันที ไม่หยุดภาพหลัก
         if (!small) c.frameAt = now;
-        this.sendTo(c, { t: 'jpg', s: small ? 'sm' : 'big', d: d64 });
+        const gen = c.busyGen = (c.busyGen || 0) + 1;
+        // บีบอัดแยกงาน (Worker) ไม่ให้หน้าสลับภาพสะดุด · ถ้าเครื่องไม่รองรับ ใช้วิธีเดิม
+        jpegAsync(src, small ? 80 : 320, small ? 45 : 180, small ? 0.7 : (c.q || RET_Q)).then(d64 => {
+          if (c.busyGen !== gen || this.conns.get(c.conn) !== c) return;
+          if (!d64) { c.busy = false; return; }
+          this.sendTo(c, { t: 'jpg', s: small ? 'sm' : 'big', d: d64 });
+        });
       },
 
       // ---- อัปเดตเฟิร์มแวร์ผ่าน Wi-Fi ----
@@ -372,6 +376,42 @@
     }
 
     // ---- ภาพจาก canvas → JPEG base64 (ย่อพอดีกรอบ ขอบดำ) ----
+    // ตัวบีบอัด JPEG แยกงาน: ย่อภาพด้วย createImageBitmap แล้ว Worker วาดลง OffscreenCanvas + แปลงเป็น JPEG
+    let jw = null, jwOff = false, jwSeq = 0;
+    const jwWait = new Map();
+    const JW_SRC = `let cv=null,g=null;
+self.onmessage=async e=>{const m=e.data;try{
+if(!cv||cv.width!==m.w||cv.height!==m.h){cv=new OffscreenCanvas(m.w,m.h);g=cv.getContext('2d');}
+g.fillStyle='#000';g.fillRect(0,0,m.w,m.h);g.drawImage(m.bmp,m.x,m.y);m.bmp.close();
+const b=new Uint8Array(await (await cv.convertToBlob({type:'image/jpeg',quality:m.q})).arrayBuffer());
+let s='';for(let i=0;i<b.length;i+=32768)s+=String.fromCharCode.apply(null,b.subarray(i,i+32768));
+self.postMessage({id:m.id,d:btoa(s)});}catch(err){self.postMessage({id:m.id,d:''});}};`;
+    function jpegWorker() {
+      if (jw || jwOff) return jw;
+      try {
+        if (typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap !== 'function') throw new Error('no offscreen');
+        const url = URL.createObjectURL(new Blob([JW_SRC], { type: 'text/javascript' }));
+        jw = new Worker(url);
+        URL.revokeObjectURL(url);
+        jw.onmessage = e => { const r = jwWait.get(e.data.id); if (r) { jwWait.delete(e.data.id); r(e.data.d); } };
+        jw.onerror = () => { jwOff = true; jw = null; for (const r of jwWait.values()) r(''); jwWait.clear(); };
+      } catch (e) { jwOff = true; jw = null; }
+      return jw;
+    }
+    async function jpegAsync(src, w, h, q) {
+      if (!src || !src.width || !src.height) return '';
+      const wk = jpegWorker();
+      if (!wk) return jpeg(src, w, h, q);
+      const s = Math.min(w / src.width, h / src.height), dw = Math.max(1, Math.round(src.width * s)), dh = Math.max(1, Math.round(src.height * s));
+      let bmp;
+      try { bmp = await createImageBitmap(src, { resizeWidth: dw, resizeHeight: dh, resizeQuality: 'medium' }); } catch (e) { return jpeg(src, w, h, q); }
+      const id = ++jwSeq;
+      return new Promise(res => {
+        jwWait.set(id, res);
+        setTimeout(() => { if (jwWait.delete(id)) res(''); }, 2000);
+        wk.postMessage({ id, bmp, w, h, x: (w - dw) >> 1, y: (h - dh) >> 1, q }, [bmp]);
+      });
+    }
     let jc = null;
     function jpeg(src, w, h, q) {
       if (!src || !src.width || !src.height) return '';

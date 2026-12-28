@@ -413,7 +413,6 @@ void drawAudio() {
 // บรรทัดยาวสุด (ภาพ Return ~15-30 KB หลัง base64) · บัฟเฟอร์ถอดรหัสภาพจองครั้งเดียว ไม่จอง/คืนทุกภาพ
 #define RX_MAX 40960
 #define JPG_MAX 30720
-uint8_t *jpgBuf = nullptr;
 const char *retErr = "";  // เหตุที่ภาพล่าสุดขึ้นไม่ได้ (แสดงใต้ fps ช่วยหาสาเหตุ)
 uint32_t retErrAt = 0;
 void retFail(const char *why) { retErr = why; retErrAt = millis(); }
@@ -846,34 +845,35 @@ void readArr(JsonVariant a, int *out, int &count) {
 
 String str(JsonVariantConst v, const String &def) { return v.is<const char *>() ? String(v.as<const char *>()) : def; }
 
-// ภาพ Return: "big" 320×180 ที่มุมบน · "sm" 80×45 ภาพเล็กของอีกบัส
-// ตอบ ack ทันทีหลังถอดรหัส (ก่อนวาด) ให้แอปส่งภาพถัดไประหว่างที่จอกำลังวาด
-void handleJpg(const String &line) {
-  int a = line.indexOf("\"d\":\"");
-  int b = a >= 0 ? line.indexOf('"', a + 5) : -1;
-  bool small = line.indexOf("\"s\":\"sm\"") >= 0;
-  size_t olen = 0;
-  bool okDec = false;
-  if (a >= 0 && b > a + 5 && mode == "return" && phase == P_RUN && !settingsOpen) {
-    if (!jpgBuf) jpgBuf = (uint8_t *)malloc(JPG_MAX);
-    if (!jpgBuf) retFail("no memory");
-    else if ((size_t)(b - a - 5) * 3 / 4 > JPG_MAX) retFail("frame too big");
-    else okDec = mbedtls_base64_decode(jpgBuf, JPG_MAX, &olen, (const unsigned char *)line.c_str() + a + 5, b - a - 5) == 0 && olen > 4;
-    if (jpgBuf && !okDec && !retErrAt) retFail("bad data");
-  }
-  cli.print("{\"t\":\"ack\"}\n");
-  if (!okDec) return;
+// ---------------- ภาพ Return แบบ 2 คอร์ ----------------
+// คอร์ 1 (loop): รับข้อมูล Wi-Fi + ถอด base64 ลงบัฟเฟอร์ว่าง แล้วตอบ ack ทันที
+// คอร์ 0 (retTask): ถอดรหัส JPEG + วาดลงจอ — ระหว่างวาด คอร์ 1 รับภาพถัดไปได้เลย
+// บัฟเฟอร์ 2 ชุด: ภาพที่รอวาดถูกแทนด้วยภาพใหม่กว่าเสมอ (ไม่ค้างคิว ภาพไม่ล่าช้า)
+// จอใช้ร่วมกัน 2 คอร์ → ทุกการวาดต้องถือ tftLock
+SemaphoreHandle_t tftLock = nullptr;
+struct TftGuard {
+  TftGuard() { if (tftLock) xSemaphoreTake(tftLock, portMAX_DELAY); }
+  ~TftGuard() { if (tftLock) xSemaphoreGive(tftLock); }
+};
+static uint8_t *retBuf[2] = {nullptr, nullptr};
+static size_t retLen[2];
+static bool retSmall[2];
+static volatile int retPending = -1, retDrawing = -1;
+static portMUX_TYPE retMux = portMUX_INITIALIZER_UNLOCKED;
+static TaskHandle_t retTaskH = nullptr;
+
+void drawJpgFrame(const uint8_t *jb, size_t olen, bool small) {
   uint16_t jw = 0, jh = 0;
-  TJpgDec.getJpgSize(&jw, &jh, jpgBuf, olen);
+  TJpgDec.getJpgSize(&jw, &jh, jb, olen);
   tft.startWrite();  // ค้าง SPI ไว้ตลอดภาพ วาดเร็วขึ้น
   if (small && jw <= 80 && jh <= 45) {
-    TJpgDec.drawJpg(6, 187, jpgBuf, olen);
+    TJpgDec.drawJpg(6, 187, jb, olen);
     if (useDma) tft.dmaWait();
     tft.endWrite();
     tft.drawRect(5, 186, 82, 47, retPvw ? 0xC000 : C_GREEN_D);
   } else if (!small && jw <= W && jh <= 180) {
     sig[0] = 77;  // มีภาพแล้ว — ไม่ต้องขึ้น "Waiting"
-    TJpgDec.drawJpg(0, 0, jpgBuf, olen);
+    TJpgDec.drawJpg(0, 0, jb, olen);
     if (useDma) tft.dmaWait();
     tft.endWrite();
     retOverlay();
@@ -883,9 +883,66 @@ void handleJpg(const String &line) {
   }
 }
 
+void retTask(void *) {
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    for (;;) {
+      int idx;
+      portENTER_CRITICAL(&retMux);
+      idx = retPending;
+      if (idx >= 0) { retDrawing = idx; retPending = -1; }
+      portEXIT_CRITICAL(&retMux);
+      if (idx < 0) break;
+      {
+        TftGuard g;
+        if (mode == "return" && phase == P_RUN && !settingsOpen && !otaOn) drawJpgFrame(retBuf[idx], retLen[idx], retSmall[idx]);
+      }
+      portENTER_CRITICAL(&retMux);
+      retDrawing = -1;
+      portEXIT_CRITICAL(&retMux);
+    }
+  }
+}
+
+// ภาพ Return: "big" 320×180 ที่มุมบน · "sm" 80×45 ภาพเล็กของอีกบัส (ไม่แตะจอ — แค่เตรียมข้อมูล)
+void handleJpg(const String &line) {
+  int a = line.indexOf("\"d\":\"");
+  int b = a >= 0 ? line.indexOf('"', a + 5) : -1;
+  bool small = line.indexOf("\"s\":\"sm\"") >= 0;
+  size_t olen = 0;
+  if (a >= 0 && b > a + 5 && mode == "return" && phase == P_RUN && !settingsOpen) {
+    if (!retBuf[0] || !retBuf[1]) retFail("no memory");
+    else if ((size_t)(b - a - 5) * 3 / 4 > JPG_MAX) retFail("frame too big");
+    else {
+      // เลือกบัฟเฟอร์ที่ไม่ได้กำลังวาด · ถ้ามันคือภาพที่รอวาด ยกเลิกภาพนั้น (ภาพใหม่กว่ามาแทน)
+      int idx;
+      portENTER_CRITICAL(&retMux);
+      idx = retDrawing >= 0 ? 1 - retDrawing : (retPending >= 0 ? 1 - retPending : 0);
+      if (retPending == idx) retPending = -1;
+      portEXIT_CRITICAL(&retMux);
+      if (mbedtls_base64_decode(retBuf[idx], JPG_MAX, &olen, (const unsigned char *)line.c_str() + a + 5, b - a - 5) == 0 && olen > 4) {
+        retLen[idx] = olen;
+        retSmall[idx] = small;
+        portENTER_CRITICAL(&retMux);
+        retPending = idx;
+        portEXIT_CRITICAL(&retMux);
+        if (retTaskH) xTaskNotifyGive(retTaskH);
+      } else if (!retErrAt) {
+        retFail("bad data");
+      }
+    }
+  }
+  cli.print("{\"t\":\"ack\"}\n");  // ตอบทันที: แอปส่งภาพถัดไประหว่างที่คอร์ 0 กำลังวาด
+}
+
+void handleMsg(const String &line);
 void handle(const String &line) {
-  // ภาพ Return: ทางลัด ไม่ผ่าน ArduinoJson (ไม่ต้องคัดลอกข้อความ ~30 KB ทุกภาพ)
+  // ภาพ Return: ทางลัด ไม่ผ่าน ArduinoJson (ไม่ต้องคัดลอกข้อความ ~30 KB ทุกภาพ) และไม่รอจอ
   if (line.length() > 2000 && line.indexOf("\"t\":\"jpg\"") >= 0) { handleJpg(line); return; }
+  TftGuard g;
+  handleMsg(line);
+}
+void handleMsg(const String &line) {
   JsonDocument doc;
   if (deserializeJson(doc, line)) return;
   String t = str(doc["t"], "");
@@ -1269,6 +1326,11 @@ void setup() {
   TJpgDec.setSwapBytes(true);
   TJpgDec.setCallback(jpgOut);
   useDma = tft.initDMA();
+  // ภาพ Return: บัฟเฟอร์ 2 ชุด + งานวาดบนคอร์ 0 (loop อยู่คอร์ 1)
+  tftLock = xSemaphoreCreateMutex();
+  retBuf[0] = (uint8_t *)malloc(JPG_MAX);
+  retBuf[1] = (uint8_t *)malloc(JPG_MAX);
+  xTaskCreatePinnedToCore(retTask, "ret", 6144, nullptr, 1, &retTaskH, 0);
   ledcSetup(0, 5000, 8);
   ledcAttachPin(PIN_BL, 0);
 
@@ -1314,8 +1376,13 @@ void setup() {
   screenMessage("Wi-Fi connected", WiFi.SSID() + "  " + WiFi.localIP().toString(), "");
 }
 
+void loopBody();
 void loop() {
-  connectLoop();
+  loopBody();
+  delay(2);  // ปล่อยจอให้คอร์ 0 วาดภาพ Return
+}
+void loopBody() {
+  { TftGuard g; connectLoop(); }
   // อ่านทีละก้อน · บรรทัดยาวเกิน (ผิดรูปแบบ) ทิ้งทั้งบรรทัด
   // ต่อทีละช่วงจนเจอขึ้นบรรทัด (เดิมต่อทีละตัวอักษร ช้าเมื่อบรรทัดภาพยาว ~30 KB)
   static bool overflow = false;
@@ -1340,6 +1407,7 @@ void loop() {
       from = i + 1;
     }
   }
+  TftGuard g;  // ส่วนที่เหลือของรอบนี้ใช้จอ — กันไม่ให้วาดชนกับคอร์ 0
   if (cli.connected() && millis() - lastPing > 5000) {
     lastPing = millis();
     // ping + สถานะบอร์ดให้แอปแสดง: สัญญาณ Wi-Fi · IP · เวลาทำงาน · หน่วยความจำว่าง
@@ -1357,5 +1425,4 @@ void loop() {
     draw();
   }
   if (bright != savedBright) { savedBright = bright; prefs.putInt("bright", bright); }
-  delay(2);
 }

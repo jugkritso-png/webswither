@@ -168,11 +168,13 @@ function board(port) {
     ok('audio mode cannot switch video', await p.evaluate(id => window.webmix.state.programId === id, ids[2]));
 
     // โหมดภาพ Return: JPEG 320×180 ทีละภาพ รอ ack · กรอบแดงเมื่อกล้องของบอร์ดขึ้นจอ
+    await p.evaluate(() => { const o = HTMLCanvasElement.prototype.toDataURL; window.__mainJpeg = 0; HTMLCanvasElement.prototype.toDataURL = function (t, q) { if (t === 'image/jpeg') window.__mainJpeg++; return o.call(this, t, q); }; });
     await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-mode', 'return'); await sleep(300);
     await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-input', ids[2]); await sleep(400);
     const jpg1 = await dev.wait(m => m.t === 'jpg' && m.s === 'big');
     const jb = jpg1 ? Buffer.from(jpg1.d, 'base64') : Buffer.alloc(0);
     ok('return mode sends a JPEG frame', jb[0] === 0xFF && jb[1] === 0xD8 && jb.length < 40000, `${jb.length} bytes`);
+    ok('JPEG is encoded off the main thread (Worker)', await p.evaluate(() => window.__mainJpeg === 0), await p.evaluate(() => String(window.__mainJpeg)));
     // ack แล้วภาพถัดไปมาเลย (ไม่รอรอบ 100 ms) · ไม่มี ack = ไม่ส่งเพิ่ม (จนหมดเวลารอ)
     const nBefore = dev.got.filter(m => m.t === 'jpg').length;
     const t0 = Date.now(); dev.send({ t: 'ack' });
