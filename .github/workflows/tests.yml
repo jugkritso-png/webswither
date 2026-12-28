@@ -47,9 +47,14 @@ jobs:
           docker compose config -q
 
   e2e:
-    name: End-to-end tests (browser + gateway + ffmpeg)
+    name: End-to-end tests ${{ matrix.shard }}/4 (browser + gateway + ffmpeg)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    # ชุดทดสอบทั้งหมดใช้เวลาราว 65 นาที — แบ่ง 4 ส่วนรันขนานกัน
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -70,12 +75,14 @@ jobs:
           npx playwright install --with-deps chromium
       - name: Run tests
         working-directory: tests
+        env:
+          SHARD: ${{ matrix.shard }}/4
         run: npm test
       - name: Upload screenshots and recordings
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: test-output
+          name: test-output-${{ matrix.shard }}
           path: tests/.work/
           include-hidden-files: true
           retention-days: 7

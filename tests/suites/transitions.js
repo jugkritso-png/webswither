@@ -107,8 +107,9 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
     const fc = mp.waitForEvent('filechooser'); await mp.click('[data-st-pick]'); await (await fc).setFiles(file);
     await mp.click('.modal-foot .btn-primary');
     await mp.waitForFunction(() => window.webmix.stinger.ready, null, { timeout: 5000 }).catch(() => {});
-    await mp.waitForTimeout(1800);
-    const warned = await mp.evaluate(() => [...document.querySelectorAll('.toast')].some(t => /โปร่งใสของไฟล์ WebM/.test(t.textContent)));
+    // ตรวจความโปร่งใสใช้เวลาไม่แน่นอน (เครื่อง CI ช้ากว่า) — รอจนขึ้นเตือน แทนการรอเวลาตายตัว
+    const warned = await mp.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /โปร่งใสของไฟล์ WebM/.test(t.textContent)), null, { timeout: 8000, polling: 100 }).then(() => true, () => false);
+    await mp.waitForTimeout(300);
     const ready = await mp.evaluate(() => window.webmix.stinger.ready && window.webmix.stinger.el.currentTime === 0);
     await mp.close(); return { hint, warned, ready };
   };

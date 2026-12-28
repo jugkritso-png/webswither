@@ -105,10 +105,22 @@
     if (broadcast) queueSync();
     if (notice) tell('อัปเดต CG แล้ว');
   }
+  // การแก้ที่ WebMix ยังไม่ยืนยัน (ack): ถ้า WebMix ส่งเอกสารมาก่อน (เช่นค่าจากชีต) ให้แก้ซ้ำบนเอกสารนั้น
+  // ไม่ให้การแก้ล่าสุดหาย · เก็บ selection ตอนแก้ไว้ด้วย เพราะตัวแก้บางตัวอ่าน selectedId / multi ตอนทำงาน
+  let unsentEdits = [];
+  const inflightEdits = [];
+  function replayEdits(base, edits) {
+    const keep = [selectedId, multi];
+    const next = snapshot(base);
+    for (const e of edits) { selectedId = e.selectedId; multi = e.multi; try { e.mutator(next); } catch { /* ชิ้นที่แก้อาจถูกลบไปแล้ว */ } }
+    [selectedId, multi] = keep;
+    return api.sanitize(next);
+  }
   function mutate(mutator, { history = true, sync = true, localRender = true } = {}) {
     if (history) checkpoint();
     const next = snapshot(doc); mutator(next);
     doc = api.sanitize(next);
+    if (sync && channel) unsentEdits.push({ mutator, selectedId, multi: new Set(multi) });
     if (localRender) renderAll();
     persistDraft();
     if (sync) queueSync();
@@ -116,8 +128,9 @@
   function queueSync() {
     if (!channel) { setSaveState('บันทึกในเครื่อง'); return; }
     setSaveState('กำลังซิงก์…'); clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => send('document:update', { revision: ++revision, document: doc }), 100);
+    syncTimer = setTimeout(() => { syncTimer = 0; inflightEdits.push(unsentEdits); unsentEdits = []; send('document:update', { revision: ++revision, document: doc }); }, 100);
   }
+  function resetEdits() { unsentEdits = []; inflightEdits.length = 0; }
   function persistDraft() {
     setSaveState(connected ? 'บันทึกแล้ว' : 'บันทึกในเครื่อง'); clearTimeout(saveTimer);
     saveTimer = setTimeout(() => { try { localStorage.setItem(storageKey(), JSON.stringify(doc)); } catch { setSaveState('พื้นที่บันทึกเต็ม'); } }, 300);
@@ -1044,12 +1057,18 @@
   channel?.addEventListener('message', event => {
     const msg = event.data; if (!msg || msg.channel !== channelId) return;
     if (msg.type === 'snapshot' || msg.type === 'init') {
-      connected = true; doc = api.sanitize(msg.document || msg.design || doc); revision = Number(msg.revision) || revision;
+      connected = true; doc = api.sanitize(msg.document || msg.design || doc); revision = Number(msg.revision) || revision; resetEdits();
       currentSlot = Number.isInteger(msg.slot) ? Math.max(0, Math.min(7, msg.slot)) : currentSlot; isOnAir = !!msg.visible; isStaged = !!msg.staged;
       setSaveState('บันทึกแล้ว'); renderConnectionState(); renderAll(); persistDraft();
-    } else if (msg.type === 'document:ack') { revision = Math.max(revision, Number(msg.revision) || revision); setSaveState('บันทึกแล้ว'); }
-    else if (msg.type === 'document:update' && msg.document) { doc = api.sanitize(msg.document); revision = Number(msg.revision) || revision; renderAll(); }
-    else if (msg.type === 'document:rollback') { doc = api.sanitize(msg.document || doc); renderAll(); persistDraft(); tell(msg.message || 'WebMix ปฏิเสธการบันทึก CG'); }
+    } else if (msg.type === 'document:ack') { inflightEdits.shift(); revision = Math.max(revision, Number(msg.revision) || revision); setSaveState('บันทึกแล้ว'); }
+    else if (msg.type === 'document:update' && msg.document) {
+      // WebMix ยังไม่ได้รับการแก้บางส่วนของเรา → แก้ซ้ำบนเอกสารใหม่ แล้วส่งกลับให้ตรงกัน
+      const pending = [...inflightEdits.flat(), ...unsentEdits];
+      doc = pending.length ? replayEdits(api.sanitize(msg.document), pending) : api.sanitize(msg.document);
+      revision = Math.max(revision, Number(msg.revision) || revision); renderAll();
+      if (pending.length) { persistDraft(); queueSync(); }
+    }
+    else if (msg.type === 'document:rollback') { resetEdits(); doc = api.sanitize(msg.document || doc); renderAll(); persistDraft(); tell(msg.message || 'WebMix ปฏิเสธการบันทึก CG'); }
     else if (msg.type === 'onair:state' || msg.type === 'state') { isOnAir = !!msg.visible; isStaged = !!msg.staged; if (msg.outro) tell('กำลังเล่นแอนิเมชันขาออก — กด Clear อีกครั้งเพื่อเอาออกทันที'); if (Number.isInteger(msg.slot) && msg.slot >= 0) currentSlot = msg.slot; renderAll(); }
     else if (msg.type === 'disconnect') { connected = false; isOnAir = false; isStaged = false; renderConnectionState(); renderAll(); tell(msg.message || 'ตัดการเชื่อมต่อจาก WebMix'); }
     else if (msg.type === 'error') { tell(msg.message || 'WebMix ทำรายการไม่สำเร็จ'); }

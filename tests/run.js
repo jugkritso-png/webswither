@@ -12,7 +12,10 @@ const { ROOT, WORK } = require('./lib');
 
 const ALL = ['switcher', 'multistream', 'mobile', 'srt-output', 'srt-input', 'uhd-4k', 'reconnect', 'record-disk', 'audio-fx', 'show', 'gateway-admin', 'overlay', 'gpu', 'guest', 'multiview', 'dropfiles', 'cgkeyframes', 'cgelements', 'cgstudiopro', 'cgfile', 'cgcontrol', 'cgwave4', 'cgdata', 'cglayout', 'graphics', 'playlist', 'desktop', 'wcrec', 'onboarding', 'easy-ui', 'scenes', 'rec-backup', 'vertical', 'color',
   'transitions', 'replay', 'gate', 'midi', 'abr', 'slides', 'viz', 'update', 'recovery', 'macro', 'procam', 'layoutdrag', 'audiosrc', 'duck', 'chat', 'netvideo', 'livelan', 'rprobe', 'wrender', 'captions', 'remote', 'transport', 'lufs', 'talkback', 'layout', 'cardaudio', 'trouble', 'fxdialog', 'mixpro', 'mixbus', 'hwlink', 'titledlg', 'gfxdialog', 'chatdlg', 'pldialog', 'rpdialog', 'settingsui', 'orient', 'showlib', 'preflight', 'cgstudio', 'dryrun', 'disk', 'facebook', 'captr', 'encrestart', 'encstall', 'srctags', 'i18n', 'i18ncover', 'transparent', 'stills', 'moreinputs', 'vsetlottie', 'power', 'widgets', 'templates', 'failover', 'highlight', 'schedule', 'phoneperf', 'cgbroadcast', 'gateway-drain', 'outgate', 'gwbackup', 'webhw', 'admin-ui', 'modules', 'serversetup', 'perfgov', 'playoncut', 'meeting', 'canva', 'extout', 'manyclips', 'plseamless', 'plscrub', 'wave1bench', 'wave3', 'cardlive', 'gfxcache', 'hqscale', 'ntsc', 'perfbench', 'gpuout', 'zerocopy', 'benchmark'];
-const selected = process.argv.slice(2).length ? process.argv.slice(2) : ALL;
+// SHARD=2/4 → รันเฉพาะส่วนที่ 2 จาก 4 (สลับกันทีละชุด ให้แต่ละส่วนใช้เวลาใกล้กัน) — CI แบ่งรันขนานกัน
+const shard = /^(\d+)\/(\d+)$/.exec(process.env.SHARD || '');
+const pool = process.argv.slice(2).length ? process.argv.slice(2) : ALL;
+const selected = shard ? pool.filter((_, i) => i % +shard[2] === +shard[1] - 1) : pool;
 const SUITE_TIMEOUT = 6 * 60 * 1000;
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.txt': 'text/plain', '.wav': 'audio/wav' };
