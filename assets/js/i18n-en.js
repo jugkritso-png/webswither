@@ -3394,6 +3394,16 @@
     "ระบุตัว": "Identify",
     "ยังไม่มีอุปกรณ์ — เปิดบอร์ดที่ติดตั้งโปรแกรมแล้ว บอร์ดจะขึ้นมาในหัวข้อ “รอจับคู่” เอง": "No devices yet — power on a board with the firmware installed and it appears under “Waiting to pair”",
     "ส่งข้อความขึ้นจอแล้ว": "Message sent to screens",
-    "ล้างข้อความแล้ว": "Message cleared"
+    "ล้างข้อความแล้ว": "Message cleared",
+    "บอร์ดจอสัมผัส ESP32-2432S028: ไฟ Tally · แผงปุ่ม · จอสถานะ · รีโมตเสียง — ตั้งค่า → ควบคุม → อุปกรณ์จอสัมผัส (แอปเดสก์ท็อป)": "ESP32-2432S028 touchscreen board: tally light · button panel · status screen · audio remote — Settings → Control → Touchscreen devices (desktop app)",
+    "บอร์ดจอสัมผัส ESP32 (Wi-Fi)": "ESP32 touchscreen board (Wi-Fi)",
+    "บอร์ด ESP32-2432S028 (“Cheap Yellow Display” จอสัมผัส 2.8 นิ้ว) ต่อกับแอปเดสก์ท็อปผ่าน Wi-Fi วงเดียวกัน — ใช้หลายบอร์ดพร้อมกันได้สูงสุด 16 ตัว (เวอร์ชันบนเว็บเบราว์เซอร์ใช้ไม่ได้)": "An ESP32-2432S028 board (“Cheap Yellow Display”, 2.8\" touchscreen) connects to the desktop app over the same Wi-Fi — up to 16 boards at once (not available in the web browser version)",
+    "ติดตั้งโปรแกรมลงบอร์ดผ่าน Chrome / Edge ที่หน้า flash.html (บนเว็บ WebMix) เลือกรุ่นบอร์ด แล้วกด “ติดตั้งลงบอร์ด” · ครั้งแรกบอร์ดเปิด Wi-Fi “WebMix-CYD” ให้ต่อด้วยมือถือแล้วเลือก Wi-Fi ของคุณเอง": "Install the firmware from Chrome / Edge on the flash.html page (on the WebMix website): pick the board version and press “Install on board” · on first start the board opens a Wi-Fi network “WebMix-CYD”: join it with your phone and choose your own Wi-Fi",
+    "จับคู่: ตั้งค่า → ควบคุม → อุปกรณ์จอสัมผัส (ESP32) → จัดการอุปกรณ์ — บอร์ดใหม่ขึ้นใน “รอจับคู่” ตรวจรหัส 4 หลักให้ตรงกับบนจอบอร์ดแล้วกด “จับคู่” (ครั้งต่อไปบอร์ดเชื่อมเอง)": "Pairing: Settings → Control → Touchscreen devices (ESP32) → Manage devices — a new board appears under “Waiting to pair”; check the 4-digit code matches the board's screen and press “Pair” (next time it connects by itself)",
+    "ไฟ Tally: เลือกกล้องให้แต่ละบอร์ด — จอแดง = ออกอากาศ · เขียว = Preview พร้อมไฟ LED หลังบอร์ด · ช่อง “ข้อความขึ้นจอ” ส่งคิวถึงตากล้อง/พิธีกร": "Tally light: choose a camera for each board — red screen = on air · green = Preview, with the LED on the back · the “On-screen message” box sends cues to camera operators / presenters",
+    "แผงปุ่มสลับภาพ: แตะกล้อง 1–8 = Preview · กดค้าง = ตัดเข้า Program · CUT / AUTO / FTB · แท็บ Overlay และ Macro · REC ต้องกดค้าง 1 วินาที": "Switcher panel: tap camera 1–8 = Preview · hold = cut to Program · CUT / AUTO / FTB · Overlay and Macro tabs · REC needs a 1-second hold",
+    "จอสถานะ: ON AIR พร้อมเวลา · เวลาบันทึก · LUFS เทียบเป้าหมาย · มิเตอร์ Master · ข้อความขึ้นจอ": "Status screen: ON AIR with time · recording time · LUFS against the target · Master meter · on-screen message",
+    "รีโมตเสียง: ปิดเสียง 8 ช่องแรกพร้อมมิเตอร์ · Mute group · เสียงเอฟเฟกต์ · ปุ่มทอล์กแบ็กกดค้างพูด": "Audio remote: mute the first 8 channels with meters · mute groups · sound effects · hold-to-talk talkback button",
+    "ที่บอร์ด: แตะค้าง 3 วินาที = หน้าตั้งค่า (โหมด ความสว่าง ยกเลิกจับคู่ ตั้ง Wi-Fi ใหม่) · ปุ่ม “ระบุตัว” ในแอปทำให้จอบอร์ดกะพริบ · ลบอุปกรณ์ในแอป = บอร์ดลืมการจับคู่": "On the board: hold 3 seconds = settings (mode, brightness, unpair, reset Wi-Fi) · “Identify” in the app flashes the board's screen · removing a device in the app makes the board forget the pairing"
   });
 })(window.WebMix = window.WebMix || {});
