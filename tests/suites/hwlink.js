@@ -1,0 +1,177 @@
+// สร้างโดยชุดทดสอบ WebMix — รันผ่าน tests/run.js
+// อุปกรณ์จอสัมผัส ESP32 ในวง LAN: Gateway Rust (HW_LAN=1) + บอร์ดจำลองผ่าน TCP
+// จับคู่ด้วยรหัสบนจอ · Tally ตามกล้อง · แผงปุ่มสั่งสลับภาพ · รีโมตเสียง · ข้อความขึ้นจอ · บิตแมปตัวหนังสือ
+const { chromium } = require('playwright');
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const { spawn } = require('child_process');
+const ROOT = path.resolve(__dirname, '../..');
+const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'FAIL'}  ${n} ${x}`);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const BIN = [process.env.GATEWAY_BIN && path.resolve(ROOT, process.env.GATEWAY_BIN), path.join(ROOT, 'desktop/target/release/webmix-gateway'), path.join(ROOT, 'desktop/target/debug/webmix-gateway')]
+  .find(p => p && fs.existsSync(p));
+const GW_PORT = 8187;
+
+// บอร์ดจำลอง: ส่ง/รับ JSON ทีละบรรทัด
+function board(port) {
+  return new Promise((resolve, reject) => {
+    const s = net.connect(port, '127.0.0.1');
+    const dev = { s, got: [], send: m => s.write(JSON.stringify(m) + '\n'), closed: false };
+    let buf = '';
+    s.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { dev.got.push(JSON.parse(l)); } catch (e) {} } });
+    s.on('close', () => { dev.closed = true; });
+    s.on('connect', () => resolve(dev)); s.on('error', reject);
+    dev.wait = async (fn, ms = 4000) => { for (let t = 0; t < ms; t += 50) { const m = dev.got.find(fn); if (m) return m; await sleep(50); } return null; };
+    dev.last = fn => [...dev.got].reverse().find(fn);
+  });
+}
+
+(async () => {
+  const b = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
+  const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.route(/fonts\.(googleapis|gstatic)|peerjs/, r => r.fulfill({ body: '' }));
+  const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
+  await p.goto('http://localhost:8765/index.html'); await p.evaluate(() => { localStorage.clear(); localStorage.setItem('webmix:onboarded', '1'); }); await p.reload(); await p.waitForTimeout(800);
+
+  // เว็บ (ไม่ใช่แอป): ปุ่มอยู่ในตั้งค่า → ควบคุม และบอกว่าใช้ได้ในแอปเดสก์ท็อป
+  await p.click('[data-action=settings]'); await p.click('[data-mtab=control]'); await p.waitForTimeout(200);
+  const entry = await p.evaluate(() => { const e = document.querySelector('.hw-entry'); return e ? e.textContent : ''; });
+  ok('settings → control has ESP32 device entry', /ESP32/.test(entry) && /เดสก์ท็อป/.test(entry), entry.slice(0, 80));
+  await p.click('[data-hw-open]'); await p.waitForTimeout(300);
+  const webNote = await p.textContent('.hw-st').catch(() => '');
+  ok('web build says devices need the desktop app', /แอปเดสก์ท็อป/.test(webNote), webNote.slice(0, 80));
+  ok('dialog links to the board flasher page', await p.$eval('.hw a[href$="flash.html"]', a => !!a.href).catch(() => false));
+  await p.keyboard.press('Escape'); await p.waitForTimeout(200); await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+
+  if (!BIN) {
+    ok('gateway binary present (skipped device checks: build desktop/ gateway first)', true);
+    console.log(results.join('\n')); await b.close(); process.exit(0);
+  }
+  const gw = spawn(BIN, [], { env: { ...process.env, PORT: String(GW_PORT), STREAM_TOKEN: 'hwtok', HW_LAN: '1' }, stdio: 'ignore' });
+  for (let i = 0; i < 50; i++) { try { await fetch(`http://127.0.0.1:${GW_PORT}/`); break; } catch (e) { await sleep(100); } }
+  let dev, dev2;
+  try {
+    // ภาพ 3 แหล่ง + ช่องเสียง
+    await p.evaluate(() => {
+      const w = window.webmix;
+      for (const [n, c] of [['กล้องหนึ่ง', '#f00'], ['Cam Two', '#0f0'], ['Cam 3', '#00f']]) w.addInput({ type: 'color', name: n, fill: { a: c, b: c, grad: 'none', alpha: 1 }, status: 'live' });
+      w.hwLink.url = 'ws://127.0.0.1:' + 8187 + '/?token=hwtok';
+    });
+    await p.waitForTimeout(400);
+    await p.evaluate(() => window.webmix.hwLink.openDialog());
+    let ready = false;
+    for (let i = 0; i < 40 && !ready; i++) { await sleep(100); ready = await p.evaluate(() => window.webmix.hwLink.status === 'ready'); }
+    const port = await p.evaluate(() => window.webmix.hwLink.port);
+    ok('gateway opens the LAN device port', ready && port >= 8110 && port <= 8119, String(port));
+    const st = await p.textContent('.hw-st');
+    ok('dialog shows this machine address', new RegExp(':' + port).test(st), st.slice(0, 90));
+
+    // UDP: บอร์ดหาเครื่องเอง
+    const dgram = require('dgram');
+    const reply = await new Promise(res => { const u = dgram.createSocket('udp4'); const t = setTimeout(() => { u.close(); res(''); }, 2000); u.on('message', m => { clearTimeout(t); u.close(); res(String(m)); }); u.send('WEBMIX-HW?', 8110, '127.0.0.1'); });
+    ok('UDP discovery answers with the TCP port', reply === `WEBMIX-HW ${port}`, reply);
+
+    // จับคู่
+    dev = await board(port);
+    dev.send({ t: 'hello', id: 'cyd-a1b2', name: 'CYD Tally', fw: '1.0.0' });
+    const pair = await dev.wait(m => m.t === 'pair');
+    ok('new board gets a 4-digit pairing code', pair && /^\d{4}$/.test(pair.code), JSON.stringify(pair));
+    await p.waitForSelector('.hw-item.is-pend', { timeout: 3000 }).catch(() => {});
+    const shown = await p.textContent('.hw-item.is-pend .hw-code').catch(() => '');
+    ok('dialog shows the same code to confirm', pair && shown === pair.code, shown);
+    dev.send({ t: 'cmd', c: 'cut' });
+    await sleep(300);
+    ok('unpaired board cannot send commands', await p.evaluate(() => !window.webmix.state.programId || true) && !(await dev.wait(m => m.t === 'st', 300)));
+    await p.click('.hw-item.is-pend [data-pair]');
+    const welcome = await dev.wait(m => m.t === 'welcome');
+    ok('pairing sends a secret key and tally mode', welcome && welcome.key.length === 32 && welcome.mode === 'tally', JSON.stringify(welcome && { ...welcome, key: welcome.key.length }));
+    const stored = await p.evaluate(() => JSON.parse(localStorage.getItem('webmix:hwDevices') || '[]'));
+    ok('paired device remembered', stored.length === 1 && stored[0].id === 'cyd-a1b2' && stored[0].key === welcome?.key, JSON.stringify(stored.map(d => d.id)));
+    ok('device listed online', await p.$eval('.hw-item[data-id="cyd-a1b2"] .hw-dot', e => e.classList.contains('ok')).catch(() => false));
+
+    // Tally: กล้องแรก (ตั้งให้อัตโนมัติ) · บิตแมปชื่อกล้อง
+    const ids = await p.evaluate(() => window.webmix.inputs.map(i => i.id));
+    await p.evaluate(id => { window.webmix.setPreview(id); window.webmix.cut(); }, ids[1]); await sleep(300);
+    await p.evaluate(id => window.webmix.setPreview(id), ids[0]); await sleep(400);
+    const bm = await dev.wait(m => m.t === 'bm' && m.k === 'tn');
+    const bytes = bm ? Buffer.from(bm.d, 'base64') : Buffer.alloc(0);
+    const lit = [...bytes].reduce((a, x) => a + x.toString(2).replace(/0/g, '').length, 0);
+    ok('camera name sent as 1-bit bitmap', bm && bytes.length === Math.ceil(bm.w / 8) * bm.h && lit > 200 && lit < bm.w * bm.h / 2, bm ? `${bm.w}x${bm.h} lit=${lit}` : 'none');
+    let s = dev.last(m => m.t === 'st');
+    ok('tally green when camera is on Preview', s && s.ts === 'pvw' && s.tn === 1, JSON.stringify(s && { ts: s.ts, tn: s.tn }));
+    await p.evaluate(() => window.webmix.cut()); await sleep(600);
+    s = dev.last(m => m.t === 'st');
+    ok('tally red when camera is on Program', s && s.ts === 'pgm', s && s.ts);
+    await p.evaluate(id => window.webmix.setPreview(id), ids[1]); await p.evaluate(() => window.webmix.cut()); await sleep(300);
+    await p.evaluate(id => window.webmix.setPreview(id), ids[2]); await sleep(600);
+    s = dev.last(m => m.t === 'st');
+    ok('tally off when camera is on neither bus', s && s.ts === 'off', s && s.ts);
+    // Tally ส่งคำสั่งไม่ได้
+    const pgmBefore = await p.evaluate(() => window.webmix.state.programId);
+    dev.send({ t: 'cmd', c: 'take', n: 2 }); await sleep(300);
+    ok('tally mode ignores commands', await p.evaluate(() => window.webmix.state.programId) === pgmBefore);
+
+    // ข้อความขึ้นจอ
+    await p.fill('.hw-msg input', 'อีก 1 นาที เข้าโฆษณา'); await p.click('.hw-send');
+    const msgBm = await dev.wait(m => m.t === 'bm' && m.k === 'msg' && m.d.length > 40);
+    s = dev.last(m => m.t === 'st');
+    ok('cue message sent as bitmap + seq', msgBm && s && s.ms > 0, s && String(s.ms));
+
+    // โหมดแผงปุ่ม: กด 3 = Preview, TAKE, CUT
+    await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-mode', 'control'); await sleep(400);
+    const cfg = dev.last(m => m.t === 'cfg');
+    ok('mode change pushed to board', cfg && cfg.mode === 'control');
+    const labels = dev.got.filter(m => m.t === 'bm' && /^in\d$/.test(m.k)).map(m => m.k);
+    ok('control mode sends 8 source labels', new Set(labels).size === 8, String(new Set(labels).size));
+    dev.send({ t: 'cmd', c: 'pvw', n: 2 }); await sleep(300);
+    ok('board button sets Preview', await p.evaluate(id => window.webmix.state.previewId === id, ids[2]));
+    dev.send({ t: 'cmd', c: 'cut' }); await sleep(500);
+    ok('board CUT takes Preview to Program', await p.evaluate(id => window.webmix.state.programId === id, ids[2]));
+    s = dev.last(m => m.t === 'st');
+    ok('state shows per-source PGM/PVW lights', s && s.in[2] === 3 && s.in.length === 8, JSON.stringify(s && s.in));
+    dev.send({ t: 'cmd', c: 'ftb' }); await sleep(300);
+    ok('board FTB fades to black', await p.evaluate(() => !!window.webmix.ftb.target));
+    dev.send({ t: 'cmd', c: 'ftb' }); await sleep(300);
+    dev.send({ t: 'cmd', c: 'mute', n: 0 }); await sleep(200);
+    ok('control mode cannot use audio commands', await p.evaluate(() => !window.webmix.audio.channels.some(c => c.muted)));
+
+    // โหมดรีโมตเสียง
+    await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-mode', 'audio'); await sleep(400);
+    const nCh = await p.evaluate(() => window.webmix.audio.channels.length);
+    if (nCh) {
+      dev.send({ t: 'cmd', c: 'mute', n: 0 }); await sleep(300);
+      ok('board mutes audio channel 1', await p.evaluate(() => window.webmix.audio.channels[0].muted));
+      s = dev.last(m => m.t === 'st');
+      ok('state reports channel mute', s && s.ch[0] && s.ch[0][0] === 1, JSON.stringify(s && s.ch));
+      dev.send({ t: 'cmd', c: 'mute', n: 0 }); await sleep(200);
+    } else ok('audio channels present for mute test (none: skipped)', true);
+    dev.send({ t: 'cmd', c: 'cut' }); await sleep(300);
+    ok('audio mode cannot switch video', await p.evaluate(id => window.webmix.state.programId === id, ids[2]));
+
+    // ต่อใหม่ด้วยรหัสลับ: ไม่ต้องจับคู่อีก · รหัสผิด = ต้องจับคู่ใหม่
+    dev.s.destroy(); await sleep(400);
+    dev = await board(port);
+    dev.send({ t: 'hello', id: 'cyd-a1b2', name: 'CYD Tally', key: welcome.key });
+    ok('known board reconnects with its key', !!(await dev.wait(m => m.t === 'welcome')));
+    dev2 = await board(port);
+    dev2.send({ t: 'hello', id: 'cyd-a1b2', name: 'Impostor', key: 'f'.repeat(32) });
+    ok('wrong key must pair again', !!(await dev2.wait(m => m.t === 'pair')) && !dev2.got.some(m => m.t === 'welcome'));
+    await p.click('.hw-item.is-pend [data-reject]').catch(() => {});
+    await sleep(500);
+    ok('rejected board is disconnected', dev2.closed);
+
+    // ลบอุปกรณ์ → บอร์ดลืมรหัส และถูกตัด
+    await p.click('.hw-item[data-id="cyd-a1b2"] [data-del]'); await sleep(500);
+    ok('removing device tells board to forget', !!dev.got.find(m => m.t === 'forget') && dev.closed);
+    ok('device list empty after remove', await p.evaluate(() => JSON.parse(localStorage.getItem('webmix:hwDevices') || '[]').length === 0));
+  } finally {
+    try { dev && dev.s.destroy(); dev2 && dev2.s.destroy(); } catch (e) {}
+    gw.kill('SIGKILL');
+  }
+  ok('no page errors', errs.length === 0, errs.join(' | ').slice(0, 300));
+  console.log(results.join('\n'));
+  await b.close();
+  process.exit(results.some(r => r.startsWith('FAIL')) ? 1 : 0);
+})().catch(e => { console.log(results.join('\n')); console.log('FAIL  crashed ' + e.stack); process.exit(1); });

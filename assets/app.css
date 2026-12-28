@@ -3542,3 +3542,26 @@ html.is-card-drag, html.is-card-drag * { cursor: grabbing !important; }
 .gm-row input { width: 100%; accent-color: var(--accent); }
 .gm-m { height: 32px; border: 1px solid var(--line-2); border-radius: 3px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
 .gm-m[aria-pressed=true] { background: var(--pgm); border-color: var(--pgm); color: #fff; }
+
+/* ---- อุปกรณ์จอสัมผัส ESP32 (hwlink.js) ---- */
+.hw-entry { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2, var(--panel)); }
+.hw-entry > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.hw-entry small { color: var(--muted); }
+.hw { display: flex; flex-direction: column; gap: 12px; }
+.hw-st { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-radius: 6px; background: var(--panel-2, var(--panel)); }
+.hw-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.hw-dot.ok { background: #2ecc71; box-shadow: 0 0 0 3px rgba(46, 204, 113, .18); }
+.hw-dot.bad { background: #e74c3c; }
+.hw-h { margin: 4px 0 0; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.hw-list { display: flex; flex-direction: column; gap: 6px; }
+.hw-item { display: grid; grid-template-columns: auto minmax(110px, 1fr) minmax(130px, 170px) minmax(150px, 1.3fr) auto auto; gap: 8px; align-items: center; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.hw-item.is-pend { grid-template-columns: auto 1fr auto auto; border-color: var(--accent, #f5a623); }
+.hw-item.is-pend > div { display: flex; flex-direction: column; }
+.hw-item small, .hw-desc { color: var(--muted); font-size: .78rem; }
+.hw-code { font-size: 1.4rem; font-weight: 700; letter-spacing: .12em; padding: 2px 10px; border-radius: 4px; background: var(--panel-2, var(--panel)); }
+.hw-row { display: flex; gap: 6px; }
+.hw-row .input { flex: 1; }
+@media (max-width: 720px) {
+  .hw-item { grid-template-columns: auto 1fr auto; }
+  .hw-item .hw-mode, .hw-item .hw-input, .hw-item .hw-desc { grid-column: 2 / -1; }
+}

@@ -6035,6 +6035,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
   };
   function midiPaneHtml() {
     return `
+          <div class="hw-entry"><div><b>อุปกรณ์จอสัมผัส (ESP32)</b><small>ไฟ Tally · แผงปุ่มสลับภาพ · จอสถานะ · รีโมตเสียง ผ่าน Wi-Fi${desktop ? '' : ' — ใช้ได้ในแอปเดสก์ท็อป'}</small></div><button type="button" class="btn btn-sm" data-hw-open>จัดการอุปกรณ์</button></div>
           <label class="check"><input type="checkbox" class="midi-on" ${settings.midi.on ? 'checked' : ''}> ใช้คอนโทรลเลอร์ MIDI (เสียบ USB แล้วเปิดตัวเลือกนี้)</label>
           <p class="note midi-dev"></p>
           <div class="midi-list">${MIDI_ACTIONS().map(([k, label, , cont]) => `
@@ -6048,6 +6049,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
   function bindMidiPane(modal) {
     const pane = $('[data-mpane=control]', modal);
     if (!pane) return;
+    $('[data-hw-open]', pane)?.addEventListener('click', () => hwLink.openDialog());
     const devs = () => {
       const el = $('.midi-dev', pane);
       if (!settings.midi.on) { el.textContent = 'ปิดอยู่'; return; }
@@ -7604,6 +7606,15 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     get playlist() { return playlist; }, get pvwCanvas() { return pvwOut(); }, get rec() { return rec; }, get settings() { return settings; },
     get state() { return state; }, get stinger() { return stinger; }, get streamer() { return streamer; }, get thumbs() { return thumbs; },
     get timerControl() { return timerControl; }, get wireless() { return wireless; }
+  });
+  /* ---- อุปกรณ์จอสัมผัสในวง LAN (ESP32) → assets/js/hwlink.js ---- */
+  const { hwLink } = window.WebMix.createHwLink({
+    dialog, renderMixer, padChannel, gatewayUrl: () => usingLocalGateway() ? gatewayUrl() : '',
+    flashUrl: () => new URL('flash.html', pageBase()).href,
+    get audio() { return audio; }, get byId() { return byId; }, get chanKey() { return chanKey; }, get ftb() { return ftb; }, get inputs() { return inputs; },
+    get isOnAir() { return isOnAir; }, get lufs() { return lufs; }, get macroRun() { return macroRun; }, get macros() { return macros; },
+    get mixPro() { return mixPro; }, get onAirSince() { return onAirSince; }, get ovl() { return ovl; }, get rec() { return rec; },
+    get remoteCtl() { return remoteCtl; }, get state() { return state; }
   });
   /* ------------------------------------------------------ SRT input */
   // รับสัญญาณ SRT (จาก OBS / vMix / encoder / กล้อง) ผ่าน Stream Gateway แล้วเล่นด้วย mpegts.js
@@ -12467,7 +12478,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
     $$('#seg-cardsize button').forEach(b => { b.classList.toggle('is-active', b.dataset.size === cardSize()); b.addEventListener('click', () => setCardSize(b.dataset.size)); });
 
     // สำหรับดีบัก/ทดสอบอัตโนมัติ
-    window.webmix = { mixPro, remoteCtl, cgCtl, cgTake, cgClear, cgStep, cgHotkey, cgTimerAction, cgSetField, gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), lowMem: LOW_MEM, renderCard, zcState: () => ({ capable: !!zc.pgm, on: zc.on, pvw: !!zc.pvwOn }), pgmOut, pvwOut, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gpuOut, gfxPop,
+    window.webmix = { mixPro, hwLink, remoteCtl, cgCtl, cgTake, cgClear, cgStep, cgHotkey, cgTimerAction, cgSetField, gwState: () => ({ backup: gwOnBackup, url: streamGatewayUrl() }), yt, openScheduleDialog, hl, failover, chatViewers: (p, n) => chatViewers(p, n), viewersNow: () => viewersNow(), perf: () => ({ fps, renderMs, frameNo, thumbs: thumbs.size, inputs: inputs.length, level: load.level, ...pstat.snap() }), pstat, load, loadAdvice, heaviestSource, chatFeed, chatAdd, chatShow, chatHide, playlist, dataSources, timerControl, multiview, renderer, get gpu() { return gpu; }, localGpu, workerRender, setRenderer: v => { settings.renderer = v; renderer.resolve(); updateStatus(); }, show, addInput, ovl, setChannel, toggleInputOverlay, useRecFolder: dir => { recFolder = dir; }, inputs, state, settings, overlays, audio, rec, iso, stinger, replayCapture, slideGo, midi, checkAppUpdate, checkWebUpdate, appUpdate, macros, runMacro, openCamControl, previewNeeded: () => previewNeeded(performance.now()), lowMem: LOW_MEM, renderCard, zcState: () => ({ capable: !!zc.pgm, on: zc.on, pvw: !!zc.pvwOn }), pgmOut, pvwOut, abr: { state: abr, decide: abrDecide, apply: abrApply, tick: abrTick }, openDeskSummary, openDeskPreflight, liveStats, openDryRun, openFacebookDialog, fb, setDryRunSeconds: n => { DRY_RUN_SEC = n; }, disk, diskTick, setDiskFree: b => { disk.fake = b; return diskTick(); }, streamer, wireless, cut, autoTransition, setPreview, tr, ftb, padFire, chanKey, remote: remoteCtl, lufs, layoutSize, renderInputs, renderAlerts, openOutputWindow, destUrl, openMeetingDialog, vcam, canvaUrl, addCanvaInput, setOrient, addVideoFiles, convertInput, pfeed, pfeedStart, extout, gpuOut, gfxPop,
       // ชุดทดสอบ longrun (เพิ่ม/ลบแหล่งภาพซ้ำ): ขนาดแคชที่ต้องไม่โตตามจำนวนแหล่งภาพที่เคยลบ
       addImageFiles, leakStats: () => ({ inputs: inputs.length, genCanvases: genCanvases.size, jsonStamps: jsonStamps.size, thumbs: thumbs.size, textures: localGpu && localGpu.textureCount, vsBg: vsBgCache.size }) };
     window.webmix.openBenchmark = openBenchmark;

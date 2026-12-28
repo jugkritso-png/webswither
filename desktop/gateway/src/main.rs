@@ -25,6 +25,8 @@ async fn main() {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(6),
+        // อุปกรณ์ในวง LAN (ESP32) — ปิดไว้บนเซิร์ฟเวอร์ เปิดด้วย HW_LAN=1 (ชุดทดสอบ)
+        hw_lan: env::var("HW_LAN").is_ok_and(|v| v == "1"),
     };
     // ชุดทดสอบ: จำลองหน้าเว็บที่ส่งภาพ Program ตรงเข้ามา (ปลายทาง NDI / OMT ทุกตัวใช้เส้นทางส่งตรง)
     if env::var_os("WEBMIX_FEED_TEST").is_some() {

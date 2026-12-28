@@ -278,6 +278,7 @@ async fn desktop_info(app: AppHandle, state: State<'_, AppState>) -> Result<Desk
                 token: random_token(),
                 ffmpeg: ffmpeg_path,
                 video_encoder,
+                hw_lan: true,
                 ..Default::default()
             };
             webmix_gateway::start(cfg).await.map_err(|e| e.to_string())

@@ -20,6 +20,7 @@
 //! ใช้ในแอปเดสก์ท็อป (ทำงานในเครื่องเดียวกับหน้า WebMix — ไม่ต้องมีเซิร์ฟเวอร์) และรันแยกเป็นโปรแกรม `webmix-gateway` ได้
 
 pub mod feed;
+mod hwlink;
 mod ingest;
 pub mod lanview;
 pub mod netvideo;
@@ -352,6 +353,8 @@ pub struct Config {
     /// libx264 | h264_nvenc | h264_qsv | h264_videotoolbox | h264_amf | h264_mediacodec (Android)
     pub video_encoder: String,
     pub x264_preset: String,
+    /// เปิดช่องรับอุปกรณ์ฮาร์ดแวร์ในวง LAN (ESP32 ฯลฯ) ที่ /hw — แอปเดสก์ท็อปเท่านั้น ดู hwlink.rs
+    pub hw_lan: bool,
 }
 
 impl Default for Config {
@@ -364,6 +367,7 @@ impl Default for Config {
             max_destinations: 6,
             video_encoder: "libx264".into(),
             x264_preset: String::new(),
+            hw_lan: false,
         }
     }
 }
@@ -753,6 +757,21 @@ async fn handle_conn(
             format!("[{peer}]"),
         )
         .await;
+        return Ok(());
+    }
+    // อุปกรณ์ฮาร์ดแวร์ในวง LAN (ไฟ Tally / แผงปุ่ม ESP32) — ดู hwlink.rs
+    if path == "/hw" {
+        if cfg.hw_lan {
+            hwlink::control(sink, source).await;
+        } else {
+            let _ = sink
+                .send(Message::Text(
+                    json!({ "type": "hw-error", "message": "ใช้อุปกรณ์ในวง LAN ได้เฉพาะ Gateway ในแอปเดสก์ท็อป" })
+                        .to_string()
+                        .into(),
+                ))
+                .await;
+        }
         return Ok(());
     }
     if path == "/srt-in/data" {
