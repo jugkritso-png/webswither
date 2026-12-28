@@ -20,6 +20,7 @@
 #include <Update.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
+#include "portal.h"
 #include <WiFiUdp.h>
 #include <XPT2046_Touchscreen.h>
 #include <esp_random.h>
@@ -1070,6 +1071,14 @@ WiFiManagerParameter *hostParam;
 void setupWifi(bool forcePortal) {
   WiFiManager wm;
   wm.setTitle("WebMix CYD");
+  // หน้าตั้งค่าบนมือถือ: ธีม WebMix + ภาษาไทย · เมนูเหลือเท่าที่ใช้ (ไม่มีอัปเดต/ลบข้อมูลผ่านหน้านี้)
+  wm.setCustomHeadElement(PORTAL_HEAD);
+  std::vector<const char *> menu = {"wifi", "info", "restart"};
+  wm.setMenu(menu);
+  wm.setShowInfoUpdate(false);
+  wm.setShowInfoErase(false);
+  wm.setMinimumSignalQuality(8);
+  wm.setRemoveDuplicateAPs(true);
   wm.setConnectTimeout(20);
   hostParam = new WiFiManagerParameter("host", "WebMix computer address (optional, e.g. 192.168.1.20:8110)", hostOverride.c_str(), 40);
   wm.addParameter(hostParam);
