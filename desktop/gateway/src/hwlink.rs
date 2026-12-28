@@ -6,6 +6,8 @@
 //!   gateway → { "type": "hw", "conn", "msg": {…} }                       ข้อความจากอุปกรณ์
 //!   client  → { "type": "hw-send", "conn": n | "all", "msg": {…} }        ส่งให้อุปกรณ์
 //!   client  → { "type": "hw-kick", "conn": n }                            ตัดการเชื่อมต่อ
+//!   client  → ข้อความไบนารี [conn u32 big-endian][flags u8: bit0 = ภาพเล็ก][ไฟล์ JPEG]  ภาพ Return แบบไม่ต้อง base64
+//!             (hw-ready บอก "bin": true ว่ารองรับ) → ส่งให้อุปกรณ์เป็นบรรทัด {"t":"jpb","n":ความยาว,"s":0|1} ตามด้วยไบต์ JPEG ดิบ n ไบต์
 //!
 //! อุปกรณ์ ↔ Gateway: TCP พอร์ต 8110–8119 ข้อความ JSON ทีละบรรทัด (ขึ้นบรรทัดใหม่ = จบข้อความ)
 //! หาเครื่อง: อุปกรณ์ broadcast UDP "WEBMIX-HW?" ไปพอร์ต 8110 → ตอบ "WEBMIX-HW <พอร์ต TCP>"
@@ -42,7 +44,7 @@ const MAX_OUT: usize = 64 * 1024;
 const IDLE: Duration = Duration::from_secs(20);
 
 struct Dev {
-    tx: mpsc::UnboundedSender<String>,
+    tx: mpsc::UnboundedSender<Vec<u8>>,
     ip: String,
     kill: Arc<Notify>,
 }
@@ -121,7 +123,7 @@ pub async fn ensure_server() -> Result<u16, String> {
 async fn device(stream: TcpStream, peer: SocketAddr) {
     let _ = stream.set_nodelay(true);
     let (rd, mut wr) = stream.into_split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let kill = Arc::new(Notify::new());
     let ip = peer.ip().to_string();
     let conn = {
@@ -143,8 +145,8 @@ async fn device(stream: TcpStream, peer: SocketAddr) {
     };
     to_studio(json!({ "type": "hw-open", "conn": conn, "ip": ip }));
     let writer = tokio::spawn(async move {
-        while let Some(line) = rx.recv().await {
-            if wr.write_all(line.as_bytes()).await.is_err() || wr.write_all(b"\n").await.is_err() {
+        while let Some(bytes) = rx.recv().await {
+            if wr.write_all(&bytes).await.is_err() {
                 break;
             }
         }
@@ -186,10 +188,11 @@ async fn device(stream: TcpStream, peer: SocketAddr) {
 }
 
 fn send_to(conn: &Value, msg: &Value) {
-    let line = msg.to_string();
+    let mut line = msg.to_string().into_bytes();
     if line.len() > MAX_OUT {
         return;
     }
+    line.push(b'\n');
     let h = hub().lock().unwrap();
     if conn.as_str() == Some("all") {
         for d in h.devices.values() {
@@ -197,6 +200,25 @@ fn send_to(conn: &Value, msg: &Value) {
         }
     } else if let Some(d) = conn.as_u64().and_then(|c| h.devices.get(&(c as u32))) {
         let _ = d.tx.send(line);
+    }
+}
+
+/// ภาพ Return แบบไบนารีจากหน้า WebMix: [conn u32 BE][flags][JPEG] → บรรทัดหัว + ไบต์ดิบ
+fn send_jpeg(data: &[u8]) {
+    if data.len() < 6 || data.len() - 5 > MAX_OUT {
+        return;
+    }
+    let conn = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+    let jpg = &data[5..];
+    let mut out = format!(
+        "{{\"t\":\"jpb\",\"n\":{},\"s\":{}}}\n",
+        jpg.len(),
+        data[4] & 1
+    )
+    .into_bytes();
+    out.extend_from_slice(jpg);
+    if let Some(d) = hub().lock().unwrap().devices.get(&conn) {
+        let _ = d.tx.send(out);
     }
 }
 
@@ -221,7 +243,7 @@ pub async fn control(mut sink: Sink, mut source: Source) {
         h.studio_seq += 1;
         let me = h.studio_seq;
         let _ = tx.send(
-            json!({ "type": "hw-ready", "port": port, "ip": crate::lanview::lan_ip().to_string() })
+            json!({ "type": "hw-ready", "port": port, "ip": crate::lanview::lan_ip().to_string(), "bin": true })
                 .to_string(),
         );
         for (c, d) in &h.devices {
@@ -260,6 +282,7 @@ pub async fn control(mut sink: Sink, mut source: Source) {
                     _ => {}
                 }
             }
+            Ok(Message::Binary(data)) => send_jpeg(&data),
             Ok(Message::Close(_)) | Err(_) => break,
             _ => {}
         }
@@ -349,6 +372,29 @@ mod tests {
             .unwrap();
         let v: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(v["s"], "pgm");
+        assert_eq!(ready["bin"], true);
+
+        // studio → device: ภาพไบนารี → บรรทัดหัว jpb + ไบต์ดิบ (มี \n ในภาพได้)
+        let jpg: Vec<u8> = vec![0xFF, 0xD8, b'\n', 0x00, 0xFF, 0xD9];
+        let mut pkt = (conn as u32).to_be_bytes().to_vec();
+        pkt.push(1);
+        pkt.extend_from_slice(&jpg);
+        ws_tx.send(Message::Binary(pkt.into())).await.unwrap();
+        let head = tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let hv: Value = serde_json::from_str(&head).unwrap();
+        assert_eq!(hv["t"], "jpb");
+        assert_eq!(hv["n"], 6);
+        assert_eq!(hv["s"], 1);
+        let mut raw = vec![0u8; 6];
+        tokio::time::timeout(Duration::from_secs(5), lines.get_mut().read_exact(&mut raw))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(raw, jpg);
 
         // kick → close event
         ws_tx

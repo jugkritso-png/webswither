@@ -19,8 +19,17 @@ function board(port) {
   return new Promise((resolve, reject) => {
     const s = net.connect(port, '127.0.0.1');
     const dev = { s, got: [], send: m => s.write(JSON.stringify(m) + '\n'), closed: false };
-    let buf = '';
-    s.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { { const m = JSON.parse(l); m._at = Date.now(); dev.got.push(m); } } catch (e) {} } });
+    // บรรทัดหัว {"t":"jpb","n"} ตามด้วยไบต์ JPEG ดิบ n ไบต์ (ภาพ Return แบบไบนารี) → m.bytes
+    let buf = Buffer.alloc(0), need = null;
+    s.on('data', d => {
+      buf = Buffer.concat([buf, d]);
+      for (;;) {
+        if (need) { if (buf.length < need.n) break; need.bytes = buf.subarray(0, need.n); buf = buf.subarray(need.n); dev.got.push(need); need = null; continue; }
+        const i = buf.indexOf(10); if (i < 0) break;
+        const l = buf.subarray(0, i).toString(); buf = buf.subarray(i + 1);
+        try { const m = JSON.parse(l); m._at = Date.now(); if (m.t === 'jpb') need = m; else dev.got.push(m); } catch (e) {}
+      }
+    });
     s.on('close', () => { dev.closed = true; });
     s.on('connect', () => resolve(dev)); s.on('error', reject);
     dev.wait = async (fn, ms = 4000) => { for (let t = 0; t < ms; t += 50) { const m = dev.got.find(fn); if (m) return m; await sleep(50); } return null; };
@@ -194,6 +203,28 @@ function board(port) {
     ok('return mode labels: on-air name', !!dev.got.find(m => m.t === 'bm' && m.k === 'rn'));
     dev.send({ t: 'view', s: 'pvw' }); dev.send({ t: 'ack' }); await sleep(400);
     ok('tap on board switches big picture to Preview', await p.evaluate(() => [...window.webmix.hwLink.conns.values()].some(c => c.view === 'pvw')));
+
+    // เฟิร์มแวร์ 1.3.8+: บอกว่ารับไบนารีได้ → ภาพมาเป็น JPEG ดิบ (ไม่มี base64)
+    ok('gateway says it relays binary frames', await p.evaluate(() => window.webmix.hwLink.bin === true));
+    dev.send({ t: 'hello', id: 'cyd-a1b2', name: 'CYD Tally', fw: '1.3.8', bin: 1, key: welcome.key });
+    await dev.wait(m => m.t === 'welcome' && m._at > Date.now() - 2000);
+    dev.send({ t: 'ack' });
+    const jb2 = await dev.wait(m => m.t === 'jpb' && m.s === 0);
+    ok('binary board gets raw JPEG bytes', jb2 && jb2.bytes.length === jb2.n && jb2.bytes[0] === 0xFF && jb2.bytes[1] === 0xD8 && jb2.bytes[jb2.n - 1] === 0xD9, jb2 ? `${jb2.n} bytes` : 'none');
+    // ระดับคุณภาพ: "ลื่น" = 15 fps คงที่ แม้บอร์ดตอบทันที
+    ok('return mode shows a quality picker', (await p.$$eval('.hw-item[data-id="cyd-a1b2"] .hw-retq option', o => o.map(x => x.value))).join() === 'smooth,balanced,sharp');
+    await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-retq', 'smooth'); await sleep(300);
+    ok('quality choice remembered per board', await p.evaluate(() => JSON.parse(localStorage.getItem('webmix:hwDevices'))[0].retq === 'smooth'));
+    const acker = setInterval(() => dev.send({ t: 'ack' }), 10);
+    const tb0 = Date.now(), nb0 = dev.got.filter(m => m.t === 'jpb' && m.s === 0).length;
+    await sleep(2000); clearInterval(acker);
+    const bigs = dev.got.filter(m => m.t === 'jpb' && m.s === 0).slice(nb0), fps = bigs.length * 1000 / (Date.now() - tb0);
+    const gaps = bigs.slice(1).map((m, k) => m._at - bigs[k]._at).sort((a, b) => a - b);
+    ok('smooth preset paces frames at ~15 fps', fps >= 11 && fps <= 17, fps.toFixed(1) + ' fps');
+    ok('frame spacing is steady', gaps.length > 5 && gaps[Math.floor(gaps.length / 2)] >= 55 && gaps[Math.floor(gaps.length / 2)] <= 80, gaps.length ? `median ${gaps[Math.floor(gaps.length / 2)]} ms` : '');
+    // สัญญาณ Wi-Fi อ่อน: ตารางบอกว่าภาพอาจกระตุก
+    dev.send({ t: 'info', rssi: -78, ip: '127.0.0.1', up: 10, heap: 100000 }); await sleep(300);
+    ok('weak Wi-Fi warns that Return may stutter', /กระตุก/.test(await p.textContent('.hw-table').catch(() => '')));
 
     // นาฬิกาพิธีกร
     await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-mode', 'clock'); await sleep(300);

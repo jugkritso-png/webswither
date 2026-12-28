@@ -10,9 +10,11 @@
   // คำสั่งที่แต่ละโหมดสั่งได้ — Tally / จอสถานะ ดูอย่างเดียว · ไม่มีคำสั่งเริ่ม/หยุดไลฟ์ (กันกดพลาด)
   const ALLOW = { tally: ['callme'], status: [], return: [], clock: [], multi: ['call'], control: ['pvw', 'take', 'cut', 'auto', 'ftb', 'ovl', 'macro', 'rec'], audio: ['mute', 'mg', 'pad', 'talk'] };
   const N = 8;
-  // ภาพ Return: JPEG 320×180 (ภาพเล็ก 80×45 ทุก 5 ภาพ) ส่งทีละภาพ รอบอร์ดตอบ ack ก่อนส่งภาพถัดไป
-  // ภาพ Return: ส่งภาพถัดไปทันทีที่บอร์ดตอบ ack (ไม่เร็วกว่า ~12 ภาพ/วินาที) · ภาพเล็กของอีกบัสแทรกทุก 12 ภาพ
-  const RET_MIN_MS = 80, RET_WAIT_MS = 700, RET_Q = 0.5, RET_SMALL_EVERY = 12;
+  // ภาพ Return: JPEG 320×180 ส่งเป็นจังหวะคงที่ตามระดับคุณภาพ และรอบอร์ดตอบ ack ก่อนส่งภาพถัดไป
+  // ภาพเล็ก 80×45 ของอีกบัสแทรกทุก 12 ภาพ (ไม่นับเวลา) · Wi-Fi อ่อน → ลดคุณภาพเอง
+  const RET_WAIT_MS = 700, RET_SMALL_EVERY = 12, RSSI_WEAK = -70;
+  const RET_PRESETS = { smooth: { fps: 15, q: 0.4, label: 'ลื่น · 15 fps' }, balanced: { fps: 20, q: 0.5, label: 'สมดุล · 20 fps' }, sharp: { fps: 12, q: 0.7, label: 'คม · 12 fps' } };
+  const retPreset = d => RET_PRESETS[d && d.retq] || RET_PRESETS.balanced;
   // อัปเดตเฟิร์มแวร์: ไฟล์ app.bin จากหน้าเว็บของโปรเจกต์ (สร้างโดย CI) · ส่งทีละ 3 KB ผ่านทางเดิม
   const FW_BASE = 'https://jugkritso-png.github.io/webswither/firmware/', OTA_CHUNK = 3072;
   const verNum = v => String(v || '0').split('.').map(x => +x || 0).reduce((a, x) => a * 1000 + x, 0);
@@ -53,6 +55,7 @@
         url.pathname = '/hw';
         this.status = 'connecting';
         const ws = this.ws = new WebSocket(url.href);
+        ws.binaryType = 'arraybuffer';
         ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch (x) { return; } this.onGateway(m); };
         ws.onclose = () => {
           if (this.ws !== ws) return;
@@ -68,7 +71,7 @@
       sendTo(c, msg) { this.gw({ type: 'hw-send', conn: c.conn, msg }); },
       onGateway(m) {
         if (m.type === 'hw-error') { this.status = 'error'; this.error = String(m.message || ''); this.changed(); return; }
-        if (m.type === 'hw-ready') { this.status = 'ready'; this.port = m.port | 0; this.ip = String(m.ip || ''); this.error = ''; this.tick(); this.changed(); return; }
+        if (m.type === 'hw-ready') { this.status = 'ready'; this.port = m.port | 0; this.ip = String(m.ip || ''); this.error = ''; this.bin = m.bin === true; this.tick(); this.changed(); return; }
         if (m.type === 'hw-open') { this.conns.set(m.conn, { conn: m.conn, ip: String(m.ip || ''), sent: new Map(), last: '' }); return; }
         if (m.type === 'hw-close') { const c = this.conns.get(m.conn); this.conns.delete(m.conn); if (c && c.ok) this.changed(); else if (c && c.code) this.changed(); return; }
         if (m.type !== 'hw' || !m.msg) return;
@@ -82,6 +85,7 @@
           c.variant = /^[a-z0-9]{2,16}$/.test(msg.var) ? msg.var : 'cyd';
           this.checkFw(c.variant);
           c.hw = hwInfo(msg.hw);
+          c.bin = msg.bin === 1;  // เฟิร์มแวร์ 1.3.8+ รับภาพ JPEG ดิบได้ (ไม่ต้อง base64)
           if (!c.id) return;
           const d = devices().find(x => x.id === c.id);
           if (d && typeof msg.key === 'string' && msg.key.length >= 16 && msg.key === d.key) { this.welcome(c, d); return; }
@@ -99,6 +103,9 @@
           // แบตอ่อน: เตือนครั้งเดียวต่อรอบ (≤15%) · ชาร์จกลับขึ้นเกิน 25% แล้วเตือนใหม่ได้
           if (c.info.bat != null && c.info.bat <= 15 && !c.batWarned) { c.batWarned = true; const d = this.dev(c); toast(`🔋 แบตบอร์ด ${d?.name || c.name} เหลือ ${c.info.bat}%`, 'warn', 6000); }
           if (c.info.bat == null || c.info.bat > 25) c.batWarned = false;
+          // สัญญาณ Wi-Fi อ่อน (ภาพ Return จะกระตุก): เตือนครั้งเดียว · กลับมาดีกว่า −65 dBm แล้วเตือนใหม่ได้
+          if (c.info.rssi <= RSSI_WEAK && c.info.rssi > -120 && !c.rssiWarned && this.dev(c)?.mode === 'return') { c.rssiWarned = true; toast(`📶 สัญญาณ Wi-Fi บอร์ด ${this.dev(c)?.name || c.name} อ่อน (${c.info.rssi} dBm) — ย้ายบอร์ดเข้าใกล้เราเตอร์ หรือเปลี่ยนช่อง Wi-Fi ภาพจะลื่นขึ้น`, 'warn', 8000); }
+          if (c.info.rssi > -65) c.rssiWarned = false;
           this.seen[c.id] = { hw: c.hw, fw: c.fw, variant: c.variant, info: c.info, at: Date.now() };
           if (this.render) this.render();
           return;
@@ -268,23 +275,38 @@
         const d = this.dev(c), now = performance.now();
         if (!d || d.mode !== 'return' || c.ota) return;
         if (c.busy && now - c.busyAt < RET_WAIT_MS) return;
+        const pr = retPreset(d), gap = 1000 / pr.fps;
         // บอร์ดไม่ตอบทันเวลา (ภาพใหญ่เกิน / Wi-Fi อ่อน) → ลดคุณภาพลงทีละขั้น · ตอบปกติแล้วค่อยเพิ่มกลับ
-        if (c.busy) c.q = Math.max(0.25, (c.q || RET_Q) - 0.1);
-        else if (c.q && c.q < RET_Q) c.q = Math.min(RET_Q, c.q + 0.01);
-        if (now - (c.frameAt || 0) < RET_MIN_MS) return;
+        if (c.busy) c.q = Math.max(0.25, (c.q || pr.q) - 0.1);
+        else if (!c.q || c.q > pr.q) c.q = pr.q;
+        else if (c.q < pr.q) c.q = Math.min(pr.q, c.q + 0.01);
+        c.fn = (c.fn || 0);
+        const small = (c.fn + 1) % RET_SMALL_EVERY === 0;
+        // จังหวะคงที่: ภาพหลักห่างกันเท่ากัน (ไม่วูบเร็วสลับช้า) · ถึงเวลาเมื่อไรค่อยส่ง
+        const wait = small ? 0 : gap - (now - (c.frameAt || 0));
+        if (wait > 1) {
+          if (!c.retT) c.retT = setTimeout(() => { c.retT = null; if (this.conns.get(c.conn) === c) this.frame(c); }, wait);
+          return;
+        }
+        c.fn++;
         const pgm = studio.pgmCanvas, pvw = studio.pvwCanvas;
-        c.fn = (c.fn || 0) + 1;
-        const small = c.fn % RET_SMALL_EVERY === 0;
         const src = small ? (c.view === 'pvw' ? pgm : pvw) : (c.view === 'pvw' ? pvw : pgm);
         c.busy = true; c.busyAt = now;
-        // ภาพเล็กไม่นับเวลา: ภาพหลักถัดไปส่งต่อได้ทันที ไม่หยุดภาพหลัก
-        if (!small) c.frameAt = now;
+        // ภาพเล็กไม่นับเวลา · ภาพหลักนับจากจังหวะเดิม (ไม่สะสมความคลาดเคลื่อน)
+        if (!small) c.frameAt = now - (c.frameAt || 0) < gap * 2 ? c.frameAt + gap : now;
         const gen = c.busyGen = (c.busyGen || 0) + 1;
+        const bin = !!(this.bin && c.bin);
         // บีบอัดแยกงาน (Worker) ไม่ให้หน้าสลับภาพสะดุด · ถ้าเครื่องไม่รองรับ ใช้วิธีเดิม
-        jpegAsync(src, small ? 80 : 320, small ? 45 : 180, small ? 0.7 : (c.q || RET_Q)).then(d64 => {
+        jpegAsync(src, small ? 80 : 320, small ? 45 : 180, small ? 0.7 : c.q, bin).then(out => {
           if (c.busyGen !== gen || this.conns.get(c.conn) !== c) return;
-          if (!d64) { c.busy = false; return; }
-          this.sendTo(c, { t: 'jpg', s: small ? 'sm' : 'big', d: d64 });
+          if (!out || !out.length) { c.busy = false; return; }
+          if (bin) {
+            // ไบนารี: [conn 4 ไบต์][ภาพเล็ก?][JPEG] → Gateway ส่งไบต์ดิบให้บอร์ด (เล็กกว่า base64 ~25%)
+            const pkt = new Uint8Array(5 + out.length);
+            new DataView(pkt.buffer).setUint32(0, c.conn >>> 0);
+            pkt[4] = small ? 1 : 0; pkt.set(out, 5);
+            if (this.ws && this.ws.readyState === 1) this.ws.send(pkt.buffer);
+          } else this.sendTo(c, { t: 'jpg', s: small ? 'sm' : 'big', d: out });
         });
       },
 
@@ -384,6 +406,7 @@ self.onmessage=async e=>{const m=e.data;try{
 if(!cv||cv.width!==m.w||cv.height!==m.h){cv=new OffscreenCanvas(m.w,m.h);g=cv.getContext('2d');}
 g.fillStyle='#000';g.fillRect(0,0,m.w,m.h);g.drawImage(m.bmp,m.x,m.y);m.bmp.close();
 const b=new Uint8Array(await (await cv.convertToBlob({type:'image/jpeg',quality:m.q})).arrayBuffer());
+if(m.bin){self.postMessage({id:m.id,d:b},[b.buffer]);return;}
 let s='';for(let i=0;i<b.length;i+=32768)s+=String.fromCharCode.apply(null,b.subarray(i,i+32768));
 self.postMessage({id:m.id,d:btoa(s)});}catch(err){self.postMessage({id:m.id,d:''});}};`;
     function jpegWorker() {
@@ -398,18 +421,21 @@ self.postMessage({id:m.id,d:btoa(s)});}catch(err){self.postMessage({id:m.id,d:''
       } catch (e) { jwOff = true; jw = null; }
       return jw;
     }
-    async function jpegAsync(src, w, h, q) {
+    const b64bytes = s => { const t = atob(s), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; };
+    // bin = คืนไบต์ JPEG (Uint8Array) แทนข้อความ base64
+    async function jpegAsync(src, w, h, q, bin) {
       if (!src || !src.width || !src.height) return '';
+      const sync = () => { const d = jpeg(src, w, h, q); return bin && d ? b64bytes(d) : d; };
       const wk = jpegWorker();
-      if (!wk) return jpeg(src, w, h, q);
+      if (!wk) return sync();
       const s = Math.min(w / src.width, h / src.height), dw = Math.max(1, Math.round(src.width * s)), dh = Math.max(1, Math.round(src.height * s));
       let bmp;
-      try { bmp = await createImageBitmap(src, { resizeWidth: dw, resizeHeight: dh, resizeQuality: 'medium' }); } catch (e) { return jpeg(src, w, h, q); }
+      try { bmp = await createImageBitmap(src, { resizeWidth: dw, resizeHeight: dh, resizeQuality: 'medium' }); } catch (e) { return sync(); }
       const id = ++jwSeq;
       return new Promise(res => {
         jwWait.set(id, res);
         setTimeout(() => { if (jwWait.delete(id)) res(''); }, 2000);
-        wk.postMessage({ id, bmp, w, h, x: (w - dw) >> 1, y: (h - dh) >> 1, q }, [bmp]);
+        wk.postMessage({ id, bmp, w, h, x: (w - dw) >> 1, y: (h - dh) >> 1, q, bin: !!bin }, [bmp]);
       });
     }
     let jc = null;
@@ -461,7 +487,7 @@ self.postMessage({id:m.id,d:btoa(s)});}catch(err){self.postMessage({id:m.id,d:''
             $('.hw-table', modal).innerHTML = live.length ? `<h4 class="hw-h">สถานะบอร์ด</h4><table class="hw-tbl"><thead><tr><th>บอร์ด</th><th>โหมด</th><th>สัญญาณ Wi-Fi</th><th>IP</th><th>แบต</th><th>เฟิร์มแวร์</th><th>ทำงานมา</th></tr></thead><tbody>${live.map(c => {
               const d = hw.dev(c), i = c.info, b = i ? bars(i.rssi) : 0, calling = c.callAt && Date.now() - c.callAt < 15000;
               return `<tr${calling ? ' class="is-call"' : ''}><td>${esc(d?.name || c.name)}${calling ? ' <b class="hw-call">เรียก!</b>' : ''}</td><td>${esc(MODES[d?.mode] || '')}</td>`
-                + `<td>${i ? `<span class="hw-bars b${b}" aria-hidden="true"><i></i><i></i><i></i><i></i></span> <span class="mono">${i.rssi} dBm</span>${b <= 1 ? ' <span class="note">อ่อน</span>' : ''}` : '<span class="note">—</span>'}</td>`
+                + `<td>${i ? `<span class="hw-bars b${b}" aria-hidden="true"><i></i><i></i><i></i><i></i></span> <span class="mono">${i.rssi} dBm</span>${i.rssi <= RSSI_WEAK ? ' <span class="note hw-low" title="ย้ายบอร์ดเข้าใกล้เราเตอร์ หรือเปลี่ยนช่อง Wi-Fi">อ่อน — ภาพ Return อาจกระตุก</span>' : ''}` : '<span class="note">—</span>'}</td>`
                 + `<td class="mono">${esc(i?.ip || c.ip)}</td><td>${i && i.bat != null ? `<span class="mono${i.bat <= 15 ? ' hw-low' : ''}" title="${(i.bv / 1000).toFixed(2)} V">${i.bat}%</span>` : '<span class="note" title="ไม่ได้ต่อแบต หรือยังไม่เปิด BATTERY ในหน้าตั้งค่าบอร์ด">—</span>'}</td><td class="mono">${esc(c.fw ? 'v' + c.fw : '—')}${hw.fwUpdatable(c) ? ' <span class="note">มีรุ่นใหม่</span>' : ''}</td><td>${i ? upTxt(i.up) : '—'}</td></tr>`;
             }).join('')}</tbody></table>` : '';
             const pend = [...hw.conns.values()].filter(c => !c.ok && c.code);
@@ -515,6 +541,7 @@ self.postMessage({id:m.id,d:btoa(s)});}catch(err){self.postMessage({id:m.id,d:''
                   <span class="hw-dot ${hw.online(d.id) ? 'ok' : ''}" title="${hw.online(d.id) ? 'ออนไลน์' : 'ออฟไลน์'}"></span>
                   <input class="input hw-name" maxlength="24" value="${esc(d.name)}" aria-label="ชื่ออุปกรณ์">
                   <select class="select hw-mode" aria-label="โหมด">${Object.entries(MODES).map(([k, n]) => `<option value="${k}" ${k === d.mode ? 'selected' : ''}>${n}</option>`).join('')}</select>
+                  ${d.mode === 'return' ? `<select class="select hw-retq" aria-label="คุณภาพภาพ Return" title="ลื่น = ภาพต่อเนื่อง · คม = ภาพชัดแต่น้อยภาพ">${Object.entries(RET_PRESETS).map(([k, x]) => `<option value="${k}" ${retPreset(d) === x ? 'selected' : ''}>${x.label}</option>`).join('')}</select>` : ''}
                   ${d.mode === 'tally' || d.mode === 'return' ? `<select class="select hw-input" aria-label="กล้องของบอร์ดนี้">${inOpts(d)}</select>` : '<span class="note hw-desc">' + ({ control: 'กล้อง 1–8 · CUT · AUTO · FTB · Overlay · Macro · REC', status: 'ON AIR · เวลา · ความดัง LUFS · ข้อความ', audio: 'ปิดเสียง 8 ช่อง · Mute group · เสียงเอฟเฟกต์ · ทอล์กแบ็ก', clock: 'นับถอยหลังช่วงรายการ · ตั้งเวลาด้านล่าง', multi: 'สถานะ 8 กล้อง · แตะเพื่อเรียกตากล้อง' }[d.mode] || '') + '</span>'}
                   ${fwCell(d)}
                   <button type="button" class="btn btn-sm" data-info aria-expanded="${hw.detail.has(d.id)}" title="ข้อมูลอุปกรณ์และเฟิร์มแวร์">รายละเอียด</button>
@@ -553,6 +580,7 @@ self.postMessage({id:m.id,d:btoa(s)});}catch(err){self.postMessage({id:m.id,d:''
             if (!it) return;
             if (e.target.matches('.hw-mode')) hw.update(it.dataset.id, { mode: e.target.value });
             else if (e.target.matches('.hw-input')) hw.update(it.dataset.id, { input: e.target.value });
+            else if (e.target.matches('.hw-retq')) hw.update(it.dataset.id, { retq: RET_PRESETS[e.target.value] ? e.target.value : 'balanced' });
             else if (e.target.matches('.hw-name')) hw.update(it.dataset.id, { name: e.target.value.trim().slice(0, 24) || it.dataset.id });
           });
           const mi = $('.hw-msg input', modal);

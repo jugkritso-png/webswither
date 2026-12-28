@@ -3477,5 +3477,13 @@
     "อุปกรณ์": "Device",
     "ข้อมูลอุปกรณ์และเฟิร์มแวร์": "Device and firmware details",
     "รายละเอียด": "Details",
+    "คม · 12 fps": "Sharp · 12 fps",
+    "สมดุล · 20 fps": "Balanced · 20 fps",
+    "ลื่น · 15 fps": "Smooth · 15 fps",
+    "📶 สัญญาณ Wi-Fi บอร์ด {} อ่อน ({} dBm) — ย้ายบอร์ดเข้าใกล้เราเตอร์ หรือเปลี่ยนช่อง Wi-Fi ภาพจะลื่นขึ้น": "📶 Board {1} has weak Wi-Fi ({2} dBm) — move it closer to the router or change the Wi-Fi channel for smoother video",
+    "ย้ายบอร์ดเข้าใกล้เราเตอร์ หรือเปลี่ยนช่อง Wi-Fi": "Move the board closer to the router or change the Wi-Fi channel",
+    "อ่อน — ภาพ Return อาจกระตุก": "Weak — Return video may stutter",
+    "คุณภาพภาพ Return": "Return video quality",
+    "ลื่น = ภาพต่อเนื่อง · คม = ภาพชัดแต่น้อยภาพ": "Smooth = fluid motion · Sharp = clearer picture, fewer frames",
   });
 })(window.WebMix = window.WebMix || {});

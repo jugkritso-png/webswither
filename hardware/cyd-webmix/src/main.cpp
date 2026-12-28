@@ -24,6 +24,7 @@
 #include <WiFiUdp.h>
 #include <XPT2046_Touchscreen.h>
 #include <esp_random.h>
+#include <esp_wifi.h>
 #include <esp_system.h>
 #include <mbedtls/base64.h>
 
@@ -93,6 +94,7 @@ uint32_t callSentAt = 0;  // โหมด Tally: แตะ = เรียกผ�
 bool retPvw = false;  // โหมด Return: ภาพใหญ่เป็น Preview แทน Program
 uint32_t retFrames = 0, retFpsAt = 0;
 int retFps = 0;
+int retRssi = 0;  // สัญญาณ Wi-Fi ล่าสุด แสดงในโหมด Return
 // อัปเดตเฟิร์มแวร์ผ่าน Wi-Fi
 bool otaOn = false;
 size_t otaSize = 0, otaGot = 0;
@@ -463,16 +465,23 @@ void drawReturn() {
     drawBm("rx", 92, 212, 180, 22, C_MUTED);
   }
   bool err = retErrAt && millis() - retErrAt < 3000;
-  if (changed(2, mix(mix(retFps, retPvw), err ? (uint32_t)(uintptr_t)retErr : 0))) {
+  // มุมขวาล่าง: fps · บัส · สัญญาณ Wi-Fi (อ่อนกว่า −70 dBm = สีเหลือง ภาพจะกระตุก) · เหตุที่ภาพขึ้นไม่ได้
+  // วาดใหม่เฉพาะตอนค่าเปลี่ยน (ค่า RSSI อัปเดตทุก 2 วินาทีพร้อม fps)
+  if (changed(2, mix(mix(mix(retFps, retPvw), (uint32_t)(retRssi + 200)), err ? (uint32_t)(uintptr_t)retErr : 0))) {
     tft.fillRect(274, 186, 46, 54, C_BG);
     tft.setTextDatum(MR_DATUM);
     tft.setTextColor(C_MUTED, C_BG);
-    tft.drawString(String(retFps) + " fps", W - 4, 200, 1);
-    tft.drawString(retPvw ? "PVW" : "PGM", W - 4, 214, 1);
-    if (err) { tft.setTextColor(C_AMBER, C_BG); tft.drawString(retErr, W - 4, 228, 1); }
+    tft.drawString(String(retFps) + " fps", W - 4, 194, 1);
+    tft.drawString(retPvw ? "PVW" : "PGM", W - 4, 206, 1);
+    if (retRssi) {
+      tft.setTextColor(retRssi <= -70 ? C_AMBER : C_MUTED, C_BG);
+      tft.drawString(String(retRssi) + "dBm", W - 4, 218, 1);
+    }
+    if (err) { tft.setTextColor(C_AMBER, C_BG); tft.drawString(retErr, W - 4, 230, 1); }
   }
   if (retErrAt && millis() - retErrAt >= 3000) retErrAt = 0;
   if (millis() - retFpsAt >= 2000) {
+    retRssi = WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0;
     retFps = (retFrames * 1000 + 500) / max<uint32_t>(1, millis() - retFpsAt);
     retFrames = 0;
     retFpsAt = millis();
@@ -816,6 +825,7 @@ void sendHello() {
   d["fw"] = FW_VERSION;
   d["var"] = FW_VARIANT;
   d["board"] = "ESP32-2432S028";
+  d["bin"] = 1;  // รับภาพ Return แบบไบนารีได้
   // รายละเอียดฮาร์ดแวร์ ให้แอปแสดงในหน้ารายละเอียดอุปกรณ์
   JsonObject h = d["hw"].to<JsonObject>();
   h["chip"] = ESP.getChipModel();
@@ -904,29 +914,63 @@ void retTask(void *) {
   }
 }
 
+// เลือกบัฟเฟอร์ที่ไม่ได้กำลังวาด · ถ้ามันคือภาพที่รอวาด ยกเลิกภาพนั้น (ภาพใหม่กว่ามาแทน)
+int retPick() {
+  int idx;
+  portENTER_CRITICAL(&retMux);
+  idx = retDrawing >= 0 ? 1 - retDrawing : (retPending >= 0 ? 1 - retPending : 0);
+  if (retPending == idx) retPending = -1;
+  portEXIT_CRITICAL(&retMux);
+  return idx;
+}
+// ภาพพร้อมแล้ว → ปลุกคอร์ 0 ให้วาด
+void retCommit(int idx, size_t len, bool small) {
+  retLen[idx] = len;
+  retSmall[idx] = small;
+  portENTER_CRITICAL(&retMux);
+  retPending = idx;
+  portEXIT_CRITICAL(&retMux);
+  if (retTaskH) xTaskNotifyGive(retTaskH);
+}
+bool retAccept() { return mode == "return" && phase == P_RUN && !settingsOpen; }
+
+// ภาพ Return แบบไบนารี (แอป 1.1.66+): บรรทัดหัว {"t":"jpb","n":ความยาว,"s":0|1} ตามด้วยไบต์ JPEG ดิบ
+// ไม่ต้องถอด base64 และข้อมูลเล็กลง ~25% · รับตรงลงบัฟเฟอร์ภาพเลย ไม่ผ่าน String
+static size_t binLeft = 0, binGot = 0;
+static int binIdx = -1;
+static bool binSmall = false;
+void jpbStart(const String &line) {
+  int a = line.indexOf("\"n\":");
+  long n = a >= 0 ? line.substring(a + 4).toInt() : 0;
+  if (n <= 0 || n > 65536) { cli.print("{\"t\":\"ack\"}\n"); return; }
+  binLeft = n;
+  binGot = 0;
+  binSmall = line.indexOf("\"s\":1") >= 0;
+  binIdx = -1;  // -1 = อ่านทิ้ง
+  if (!retAccept()) return;
+  if (!retBuf[0] || !retBuf[1]) retFail("no memory");
+  else if ((size_t)n > JPG_MAX) retFail("frame too big");
+  else binIdx = retPick();
+}
+void jpbDone() {
+  if (binIdx >= 0 && binGot > 4) retCommit(binIdx, binGot, binSmall);
+  binIdx = -1;
+  cli.print("{\"t\":\"ack\"}\n");
+}
+
 // ภาพ Return: "big" 320×180 ที่มุมบน · "sm" 80×45 ภาพเล็กของอีกบัส (ไม่แตะจอ — แค่เตรียมข้อมูล)
 void handleJpg(const String &line) {
   int a = line.indexOf("\"d\":\"");
   int b = a >= 0 ? line.indexOf('"', a + 5) : -1;
   bool small = line.indexOf("\"s\":\"sm\"") >= 0;
   size_t olen = 0;
-  if (a >= 0 && b > a + 5 && mode == "return" && phase == P_RUN && !settingsOpen) {
+  if (a >= 0 && b > a + 5 && retAccept()) {
     if (!retBuf[0] || !retBuf[1]) retFail("no memory");
     else if ((size_t)(b - a - 5) * 3 / 4 > JPG_MAX) retFail("frame too big");
     else {
-      // เลือกบัฟเฟอร์ที่ไม่ได้กำลังวาด · ถ้ามันคือภาพที่รอวาด ยกเลิกภาพนั้น (ภาพใหม่กว่ามาแทน)
-      int idx;
-      portENTER_CRITICAL(&retMux);
-      idx = retDrawing >= 0 ? 1 - retDrawing : (retPending >= 0 ? 1 - retPending : 0);
-      if (retPending == idx) retPending = -1;
-      portEXIT_CRITICAL(&retMux);
+      int idx = retPick();
       if (mbedtls_base64_decode(retBuf[idx], JPG_MAX, &olen, (const unsigned char *)line.c_str() + a + 5, b - a - 5) == 0 && olen > 4) {
-        retLen[idx] = olen;
-        retSmall[idx] = small;
-        portENTER_CRITICAL(&retMux);
-        retPending = idx;
-        portEXIT_CRITICAL(&retMux);
-        if (retTaskH) xTaskNotifyGive(retTaskH);
+        retCommit(idx, olen, small);
       } else if (!retErrAt) {
         retFail("bad data");
       }
@@ -939,6 +983,7 @@ void handleMsg(const String &line);
 void handle(const String &line) {
   // ภาพ Return: ทางลัด ไม่ผ่าน ArduinoJson (ไม่ต้องคัดลอกข้อความ ~30 KB ทุกภาพ) และไม่รอจอ
   if (line.length() > 2000 && line.indexOf("\"t\":\"jpg\"") >= 0) { handleJpg(line); return; }
+  if (line.startsWith("{\"t\":\"jpb\"")) { jpbStart(line); return; }
   TftGuard g;
   handleMsg(line);
 }
@@ -1125,6 +1170,9 @@ void connectLoop() {
   if (!discover()) return;
   if (!cli.connect(hostIp, hostPort, 3000)) return;
   cli.setNoDelay(true);
+  esp_wifi_set_ps(WIFI_PS_NONE);  // ย้ำปิดโหมดประหยัดพลังงาน Wi-Fi ทุกครั้งที่ต่อใหม่ (ไม่หน่วงเป็นพักๆ)
+  binLeft = 0;
+  binIdx = -1;
   rx = "";
   rx.reserve(RX_MAX);
   phase = P_SEARCH;
@@ -1372,6 +1420,7 @@ void setup() {
   }
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);  // ตอบเร็ว ไม่หน่วงตอนกดปุ่ม
+  esp_wifi_set_ps(WIFI_PS_NONE);
   setupWifi(portal);
   screenMessage("Wi-Fi connected", WiFi.SSID() + "  " + WiFi.localIP().toString(), "");
 }
@@ -1386,25 +1435,34 @@ void loopBody() {
   // อ่านทีละก้อน · บรรทัดยาวเกิน (ผิดรูปแบบ) ทิ้งทั้งบรรทัด
   // ต่อทีละช่วงจนเจอขึ้นบรรทัด (เดิมต่อทีละตัวอักษร ช้าเมื่อบรรทัดภาพยาว ~30 KB)
   static bool overflow = false;
-  static uint8_t buf[1460];
+  static uint8_t buf[4096];  // อ่านทีละก้อนใหญ่ขึ้น: เรียก read น้อยครั้งลง
   while (cli.connected() && cli.available()) {
     int n = cli.read(buf, sizeof buf);
     if (n <= 0) break;
     int from = 0;
-    for (int i = 0; i <= n; i++) {
-      if (i < n && buf[i] != '\n') continue;
-      int len = i - from;
+    while (from < n) {
+      if (binLeft) {  // กำลังรับไบต์ภาพดิบ
+        size_t take = min((size_t)(n - from), binLeft);
+        if (binIdx >= 0) memcpy(retBuf[binIdx] + binGot, buf + from, take);
+        binGot += take;
+        binLeft -= take;
+        from += take;
+        if (!binLeft) jpbDone();
+        continue;
+      }
+      const uint8_t *nl = (const uint8_t *)memchr(buf + from, '\n', n - from);
+      int end = nl ? (int)(nl - buf) : n, len = end - from;
       if (len > 0 && !overflow) {
         if (rx.length() + len < RX_MAX) rx.concat((const char *)buf + from, len);
         else overflow = true;
       }
-      if (i < n) {
+      if (nl) {
         if (!overflow) handle(rx);
         else { cli.print("{\"t\":\"ack\"}\n"); retFail("frame too big"); }  // บรรทัดยาวเกิน (ภาพใหญ่เกิน) — ตอบให้แอปส่งต่อ
         rx = "";  // เก็บพื้นที่ที่จองไว้ ไม่คืนหน่วยความจำ
         overflow = false;
       }
-      from = i + 1;
+      from = end + 1;
     }
   }
   TftGuard g;  // ส่วนที่เหลือของรอบนี้ใช้จอ — กันไม่ให้วาดชนกับคอร์ 0
@@ -1417,7 +1475,9 @@ void loopBody() {
     cli.print(b);
   }
   if (otaOn && !cli.connected()) { Update.abort(); otaOn = false; forceRedraw(); }
-  if (!otaOn) touchLoop();
+  // โหมด Return: อ่านทัชไม่เกิน ~30 ครั้ง/วินาที เหลือเวลาให้รับภาพ
+  static uint32_t lastTouch = 0;
+  if (!otaOn && (mode != "return" || millis() - lastTouch >= 33)) { lastTouch = millis(); touchLoop(); }
   batLoop();
   static uint32_t lastDraw = 0;
   if (millis() - lastDraw > 60) {
