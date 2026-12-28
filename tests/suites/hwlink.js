@@ -117,6 +117,12 @@ function board(port) {
     const pgmBefore = await p.evaluate(() => window.webmix.state.programId);
     dev.send({ t: 'cmd', c: 'take', n: 2 }); await sleep(300);
     ok('tally mode ignores commands', await p.evaluate(() => window.webmix.state.programId) === pgmBefore);
+    // แตะจอ Tally = เรียกผู้กำกับ · ข้อมูลบอร์ดขึ้นตารางสถานะ
+    dev.send({ t: 'cmd', c: 'callme' }); await sleep(300);
+    ok('tally tap calls the director (toast + row flag)', await p.evaluate(() => [...document.querySelectorAll('.toast')].some(t => /เรียกผู้กำกับ/.test(t.textContent))) && !!(await p.$('.hw-tbl tr.is-call')));
+    dev.send({ t: 'info', rssi: -58, ip: '192.168.1.41', up: 3725, heap: 120000 }); await sleep(300);
+    const row = await p.textContent('.hw-tbl tbody').catch(() => '');
+    ok('status table shows signal, IP and uptime', /-58 dBm/.test(row) && /192\.168\.1\.41/.test(row) && /1 ชม\. 2 น\./.test(row), row.replace(/\s+/g, ' ').slice(0, 120));
 
     // ข้อความขึ้นจอ
     await p.fill('.hw-msg input', 'อีก 1 นาที เข้าโฆษณา'); await p.click('.hw-send');

@@ -3431,6 +3431,17 @@
     "ดูภาพ Return: ภาพ Program ย้อนกลับมาที่จอบอร์ด (JPEG 320×180 ราว 4 ภาพ/วินาทีผ่าน Wi-Fi) พร้อมภาพ Preview เล็ก · กรอบแดงเมื่อกล้องของบอร์ดออกอากาศ · แตะจอสลับภาพใหญ่ Program ↔ Preview": "Program return: the Program picture comes back to the board (320×180 JPEG, about 4 frames/s over Wi-Fi) with a small Preview inset · red frame when the board's camera is on air · tap to swap the big picture between Program and Preview",
     "นาฬิกาพิธีกร: ตั้งชื่อช่วง ความยาว และช่วงถัดไปในหน้าจัดการอุปกรณ์ แล้วกดเริ่ม — บอร์ดนับถอยหลังตัวเลขใหญ่ ไฟเหลืองเมื่อเหลือ 1 นาที แดงกะพริบเมื่อเกินเวลา": "Presenter clock: set the segment name, length and next segment in the device manager, then press Start — the board counts down in big digits, the light turns yellow at 1 minute left and flashes red when over time",
     "ภาพรวมกล้อง: สถานะ PGM / PVW ของ 8 กล้องในจอเดียว · แตะกล้องเพื่อเรียกตากล้อง (บอร์ด Tally ของกล้องนั้นกะพริบ)": "Camera overview: PGM / PVW state of all 8 cameras on one screen · tap a camera to call its operator (that camera's Tally board flashes)",
-    "อัปเดตเฟิร์มแวร์ผ่าน Wi-Fi: เมื่อมีรุ่นใหม่ ปุ่ม “อัปเดตเป็น v…” ขึ้นที่แถวของบอร์ดในหน้าจัดการอุปกรณ์ — กดแล้วรอจนบอร์ดเริ่มใหม่ ไม่ต้องเสียบสาย USB (รับเฉพาะจาก WebMix ที่จับคู่ไว้)": "Firmware update over Wi-Fi: when a new version is out, an “Update to v…” button appears on the board's row in the device manager — press it and wait for the board to restart, no USB cable needed (only a paired WebMix can update it)"
+    "อัปเดตเฟิร์มแวร์ผ่าน Wi-Fi: เมื่อมีรุ่นใหม่ ปุ่ม “อัปเดตเป็น v…” ขึ้นที่แถวของบอร์ดในหน้าจัดการอุปกรณ์ — กดแล้วรอจนบอร์ดเริ่มใหม่ ไม่ต้องเสียบสาย USB (รับเฉพาะจาก WebMix ที่จับคู่ไว้)": "Firmware update over Wi-Fi: when a new version is out, an “Update to v…” button appears on the board's row in the device manager — press it and wait for the board to restart, no USB cable needed (only a paired WebMix can update it)",
+    "📣 {}{} เรียกผู้กำกับ": "📣 {1}{2} is calling the director",
+    "{} ชม. {} น.": "{1} h {2} min",
+    "{} น.": "{1} min",
+    "อ่อน": "weak",
+    "มีรุ่นใหม่": "update available",
+    "สถานะบอร์ด": "Board status",
+    "บอร์ด": "Board",
+    "สัญญาณ Wi-Fi": "Wi-Fi signal",
+    "เฟิร์มแวร์": "Firmware",
+    "ทำงานมา": "Uptime",
+    "ไฟ Tally: แตะจอ = เรียกผู้กำกับ (แอปขึ้นแจ้งเตือนพร้อมชื่อกล้อง) · ตารางสถานะบอร์ดในหน้าจัดการอุปกรณ์บอกสัญญาณ Wi-Fi, IP, เวอร์ชันเฟิร์มแวร์ และเวลาทำงานของทุกบอร์ด": "Tally: tap the screen to call the director (the app shows an alert with the camera name) · the board status table in the device manager shows each board's Wi-Fi signal, IP, firmware version and uptime"
   });
 })(window.WebMix = window.WebMix || {});

@@ -87,6 +87,7 @@ struct St {
   bool ckOn = false, ckRun = false;  // นาฬิกาพิธีกร: มีการตั้งเวลา · กำลังเดิน
   long ck = 0, cd = 0;               // วินาทีที่เหลือ (ติดลบ = เกินเวลา) · ความยาวช่วง
 } st;
+uint32_t callSentAt = 0;  // โหมด Tally: แตะ = เรียกผู้กำกับ (ขึ้น "CALL SENT" ชั่วครู่)
 bool retPvw = false;  // โหมด Return: ภาพใหญ่เป็น Preview แทน Program
 uint32_t retFrames = 0, retFpsAt = 0;
 int retFps = 0;
@@ -233,10 +234,13 @@ void drawTally() {
     tft.drawString(s, W - 6, 4, 2);
   }
   bool hasMsg = st.ms > 0 && bmVer("msg");
-  if (changed(2, mix(mix(st.ms, bmVer("msg")), hasMsg))) {
-    tft.fillRect(0, 190, W, 50, hasMsg ? C_YELLOW : bg);
-    if (hasMsg) drawBm("msg", 10, 191, 300, 48, C_BG);
+  bool calling = callSentAt && millis() - callSentAt < 2500;
+  if (changed(2, mix(mix(mix(st.ms, bmVer("msg")), hasMsg), calling))) {
+    tft.fillRect(0, 190, W, 50, calling ? C_BLUE : hasMsg ? C_YELLOW : bg);
+    if (calling) center("CALL SENT", 205, 4, C_TEXT, C_BLUE);
+    else if (hasMsg) drawBm("msg", 10, 191, 300, 48, C_BG);
   }
+  if (!calling) callSentAt = 0;
   if (st.tally == "pgm") led(true, false, false);
   else if (st.tally == "pvw") led(false, true, false);
   else led(false, false, false);
@@ -927,6 +931,12 @@ void onRelease(int x, int y, bool wasLong) {
   if (phase != P_RUN) return;
   if (mode == "audio" && y >= 178) { sendCmd("talk", -1, 0); return; }
   if (wasLong) return;
+  if (mode == "tally") {
+    // แตะจอ = เรียกผู้กำกับ (กันแตะซ้ำรัว ๆ: เว้น 3 วินาที)
+    static uint32_t lastCall = 0;
+    if (millis() - lastCall > 3000) { lastCall = millis(); callSentAt = millis(); sendCmd("callme"); }
+    return;
+  }
   if (mode == "return") {
     // แตะ = สลับภาพใหญ่ Program ↔ Preview
     retPvw = !retPvw;
@@ -1101,7 +1111,11 @@ void loop() {
   }
   if (cli.connected() && millis() - lastPing > 5000) {
     lastPing = millis();
-    cli.print("{\"t\":\"ping\"}\n");
+    // ping + สถานะบอร์ดให้แอปแสดง: สัญญาณ Wi-Fi · IP · เวลาทำงาน · หน่วยความจำว่าง
+    char b[160];
+    snprintf(b, sizeof b, "{\"t\":\"info\",\"rssi\":%d,\"ip\":\"%s\",\"up\":%lu,\"heap\":%u,\"ch\":%d}\n", WiFi.RSSI(), WiFi.localIP().toString().c_str(),
+             (unsigned long)(millis() / 1000), (unsigned)ESP.getFreeHeap(), WiFi.channel());
+    cli.print(b);
   }
   if (otaOn && !cli.connected()) { Update.abort(); otaOn = false; forceRedraw(); }
   if (!otaOn) touchLoop();

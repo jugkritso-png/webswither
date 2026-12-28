@@ -3565,3 +3565,14 @@ html.is-card-drag, html.is-card-drag * { cursor: grabbing !important; }
   .hw-item { grid-template-columns: auto 1fr auto; }
   .hw-item .hw-mode, .hw-item .hw-input, .hw-item .hw-desc { grid-column: 2 / -1; }
 }
+/* ESP32: ตารางสถานะบอร์ด */
+.hw-tbl { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 10px; }
+.hw-tbl th { text-align: left; font-weight: 600; color: var(--muted); font-size: 11px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.hw-tbl td { padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.hw-tbl tr.is-call td { background: rgba(232, 163, 61, .12); }
+.hw-call { color: var(--accent, #e8a33d); }
+.hw-bars { display: inline-flex; align-items: flex-end; gap: 1px; height: 11px; vertical-align: -1px; }
+.hw-bars i { width: 3px; background: var(--line); border-radius: 1px; }
+.hw-bars i:nth-child(1) { height: 3px; } .hw-bars i:nth-child(2) { height: 5px; } .hw-bars i:nth-child(3) { height: 8px; } .hw-bars i:nth-child(4) { height: 11px; }
+.hw-bars.b1 i:nth-child(-n+1), .hw-bars.b2 i:nth-child(-n+2), .hw-bars.b3 i:nth-child(-n+3), .hw-bars.b4 i { background: #2ecc71; }
+.hw-bars.b1 i:nth-child(1) { background: #e74c3c; }

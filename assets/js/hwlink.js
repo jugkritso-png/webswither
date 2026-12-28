@@ -8,7 +8,7 @@
 
   const MODES = { tally: 'ไฟ Tally', control: 'แผงปุ่มสลับภาพ', status: 'จอสถานะ', audio: 'รีโมตเสียง', return: 'ดูภาพ Return', clock: 'นาฬิกาพิธีกร', multi: 'ภาพรวมกล้อง' };
   // คำสั่งที่แต่ละโหมดสั่งได้ — Tally / จอสถานะ ดูอย่างเดียว · ไม่มีคำสั่งเริ่ม/หยุดไลฟ์ (กันกดพลาด)
-  const ALLOW = { tally: [], status: [], return: [], clock: [], multi: ['call'], control: ['pvw', 'take', 'cut', 'auto', 'ftb', 'ovl', 'macro', 'rec'], audio: ['mute', 'mg', 'pad', 'talk'] };
+  const ALLOW = { tally: ['callme'], status: [], return: [], clock: [], multi: ['call'], control: ['pvw', 'take', 'cut', 'auto', 'ftb', 'ovl', 'macro', 'rec'], audio: ['mute', 'mg', 'pad', 'talk'] };
   const N = 8;
   // ภาพ Return: JPEG 320×180 (ภาพเล็ก 80×45 ทุก 5 ภาพ) ส่งทีละภาพ รอบอร์ดตอบ ack ก่อนส่งภาพถัดไป
   const RET_MIN_MS = 200, RET_WAIT_MS = 1500, RET_Q = 0.6;
@@ -80,6 +80,11 @@
         }
         if (!c.ok) return;
         if (msg.t === 'ack') { c.busy = false; return; }
+        if (msg.t === 'info') {
+          c.info = { rssi: Math.max(-120, Math.min(0, msg.rssi | 0)), ip: /^[0-9.]{7,15}$/.test(msg.ip) ? msg.ip : '', up: Math.max(0, msg.up | 0), heap: Math.max(0, msg.heap | 0), at: Date.now() };
+          if (this.render) this.render();
+          return;
+        }
         if (msg.t === 'view') { c.view = msg.s === 'pvw' ? 'pvw' : 'pgm'; c.sent.delete('rn'); c.sent.delete('rx'); this.push(c, false); return; }
         if (msg.t === 'otn' || msg.t === 'ota') { this.otaStep(c, msg); return; }
         if (msg.t === 'cmd') this.command(c, msg);
@@ -154,6 +159,14 @@
           case 'mg': { const g = studio.mixPro.mgs[n]; if (g) { g.on = !g.on; studio.mixPro.saveGroups(); studio.mixPro.reapplyAll(); studio.renderMixer(); } break; }
           case 'talk': studio.mixPro.talk(!!m.v); break;
           case 'call': { const inp = studio.inputs[n]; if (inp) this.call(inp.id); break; }
+          case 'callme': {
+            // ตากล้องแตะจอ Tally = เรียกผู้กำกับ
+            const inp = studio.byId(d.input);
+            c.callAt = Date.now();
+            toast(`📣 ${d.name}${inp ? ` (${inp.name})` : ''} เรียกผู้กำกับ`, 'warn', 6000);
+            this.changed();
+            break;
+          }
         }
         this.tick();
       },
@@ -352,6 +365,7 @@
       hw.start();
       const body = `<div class="hw">
         <div class="hw-st"></div>
+        <div class="hw-table"></div>
         <div class="hw-list"></div>
         <div class="hw-clock"><h4 class="hw-h">นาฬิกาพิธีกร</h4>
           <div class="hw-row"><input class="input hw-ck-name" maxlength="40" placeholder="ช่วงนี้ เช่น สัมภาษณ์แขก" aria-label="ชื่อช่วง"><input class="input hw-ck-min" type="number" min="0" max="600" step="0.5" placeholder="นาที" aria-label="ความยาว (นาที)" style="width:80px"><input class="input hw-ck-next" maxlength="40" placeholder="ช่วงถัดไป" aria-label="ช่วงถัดไป"><button type="button" class="btn btn-sm hw-ck-set">ตั้ง</button></div>
@@ -369,6 +383,16 @@
             st.innerHTML = !hw.available() ? '<span class="hw-dot bad"></span>ใช้ได้ในแอปเดสก์ท็อป (Windows / macOS / Linux) — เบราว์เซอร์เปิดพอร์ตรับอุปกรณ์ในวง LAN เองไม่ได้'
               : hw.status === 'ready' ? `<span class="hw-dot ok"></span>พร้อมรับอุปกรณ์ · เครื่องนี้ <b class="mono">${esc(hw.ip)}:${hw.port}</b> <span class="note">(บอร์ดหาเครื่องนี้เอง — ถ้าหาไม่เจอให้ใส่ที่อยู่นี้ในหน้าตั้งค่าของบอร์ด)</span>`
                 : hw.status === 'error' ? `<span class="hw-dot bad"></span>${esc(hw.error)}` : '<span class="hw-dot"></span>กำลังเปิดช่องรับอุปกรณ์…';
+            // ตารางสถานะบอร์ดที่ออนไลน์: สัญญาณ Wi-Fi · IP · เฟิร์มแวร์ · เวลาทำงาน
+            const live = [...hw.conns.values()].filter(c => c.ok);
+            const bars = r => r >= -55 ? 4 : r >= -65 ? 3 : r >= -75 ? 2 : r > -120 ? 1 : 0;
+            const upTxt = u => u >= 3600 ? `${Math.floor(u / 3600)} ชม. ${Math.floor(u / 60) % 60} น.` : `${Math.floor(u / 60)} น.`;
+            $('.hw-table', modal).innerHTML = live.length ? `<h4 class="hw-h">สถานะบอร์ด</h4><table class="hw-tbl"><thead><tr><th>บอร์ด</th><th>โหมด</th><th>สัญญาณ Wi-Fi</th><th>IP</th><th>เฟิร์มแวร์</th><th>ทำงานมา</th></tr></thead><tbody>${live.map(c => {
+              const d = hw.dev(c), i = c.info, b = i ? bars(i.rssi) : 0, calling = c.callAt && Date.now() - c.callAt < 15000;
+              return `<tr${calling ? ' class="is-call"' : ''}><td>${esc(d?.name || c.name)}${calling ? ' <b class="hw-call">เรียก!</b>' : ''}</td><td>${esc(MODES[d?.mode] || '')}</td>`
+                + `<td>${i ? `<span class="hw-bars b${b}" aria-hidden="true"><i></i><i></i><i></i><i></i></span> <span class="mono">${i.rssi} dBm</span>${b <= 1 ? ' <span class="note">อ่อน</span>' : ''}` : '<span class="note">—</span>'}</td>`
+                + `<td class="mono">${esc(i?.ip || c.ip)}</td><td class="mono">${esc(c.fw ? 'v' + c.fw : '—')}${hw.fwUpdatable(c) ? ' <span class="note">มีรุ่นใหม่</span>' : ''}</td><td>${i ? upTxt(i.up) : '—'}</td></tr>`;
+            }).join('')}</tbody></table>` : '';
             const pend = [...hw.conns.values()].filter(c => !c.ok && c.code);
             const list = devices();
             const fwCell = d => {
