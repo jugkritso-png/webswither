@@ -105,6 +105,7 @@ uint32_t sig[SLOTS];
 bool needFull = true;
 int tab = 0;
 bool settingsOpen = false;
+bool modeMenu = false;  // หน้าเลือกโหมดแบบไอคอนเต็มจอ (เปิดจากแถว MODE)
 
 void forceRedraw() { needFull = true; }
 uint32_t mix(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
@@ -628,8 +629,111 @@ int modeIndex() {
     if (mode == MODES[i]) return i;
   return 0;
 }
+// ---------------- เมนูเลือกโหมดแบบไอคอน (Tile) ----------------
+// 4×2 ช่อง: 7 โหมด + ปุ่มกลับ · ช่องของโหมดปัจจุบันขอบส้ม
+static const char *const MODE_SHORT[] = {"Tally", "Switcher", "Status", "Audio", "Return", "Clock", "Cameras"};
+static const int TILE_W = 76, TILE_H = 100, TILE_Y = 32, TILE_GAP = 4;
+int tileAt(int x, int y) {
+  if (y < TILE_Y) return -1;
+  int c = (x - 2) / (TILE_W + TILE_GAP), r = (y - TILE_Y) / (TILE_H + TILE_GAP);
+  if (c < 0 || c > 3 || r < 0 || r > 1) return -1;
+  return r * 4 + c;
+}
+void modeIcon(int i, int cx, int cy) {
+  switch (i) {
+    case 0:  // ไฟ Tally: วงกลมแดง
+      tft.fillCircle(cx, cy, 18, C_RED);
+      tft.drawCircle(cx, cy, 22, C_RED_D);
+      tft.setTextDatum(MC_DATUM);
+      tft.setTextColor(C_TEXT, C_RED);
+      tft.drawString("1", cx, cy + 1, 4);
+      break;
+    case 1:  // แผงปุ่ม: ปุ่ม 3×2 + แถบ CUT
+      for (int k = 0; k < 6; k++) tft.fillRoundRect(cx - 24 + (k % 3) * 17, cy - 20 + (k / 3) * 15, 14, 12, 2, k == 1 ? C_RED : k == 4 ? C_GREEN : C_MUTED);
+      tft.fillRoundRect(cx - 24, cy + 11, 48, 10, 2, C_AMBER);
+      break;
+    case 2:  // จอสถานะ: ป้าย ON AIR + มิเตอร์
+      tft.fillRoundRect(cx - 26, cy - 20, 52, 16, 3, C_RED);
+      tft.setTextDatum(MC_DATUM);
+      tft.setTextColor(C_TEXT, C_RED);
+      tft.drawString("ON AIR", cx, cy - 12, 1);
+      for (int k = 0; k < 5; k++) tft.fillRect(cx - 24 + k * 10, cy + 2 + (4 - k) * 3, 7, 18 - (4 - k) * 3, k < 3 ? C_GREEN : k == 3 ? C_AMBER : C_RED);
+      break;
+    case 3:  // รีโมตเสียง: เฟดเดอร์ 3 ตัว
+      for (int k = 0; k < 3; k++) {
+        int x = cx - 16 + k * 16, ky = cy - 12 + k * 9;
+        tft.drawFastVLine(x, cy - 20, 40, C_MUTED);
+        tft.fillRoundRect(x - 6, ky, 12, 8, 2, k == 1 ? C_AMBER : C_TEXT);
+      }
+      break;
+    case 4:  // ดูภาพ Return: จอ + ปุ่มเล่น
+      tft.drawRoundRect(cx - 26, cy - 18, 52, 32, 3, C_TEXT);
+      tft.fillTriangle(cx - 6, cy - 10, cx - 6, cy + 6, cx + 8, cy - 2, C_RED);
+      tft.fillRect(cx - 10, cy + 16, 20, 3, C_MUTED);
+      break;
+    case 5:  // นาฬิกาพิธีกร: หน้าปัด
+      tft.drawCircle(cx, cy, 20, C_TEXT);
+      tft.drawCircle(cx, cy, 19, C_TEXT);
+      tft.drawLine(cx, cy, cx, cy - 14, C_TEXT);
+      tft.drawLine(cx, cy, cx + 10, cy + 4, C_AMBER);
+      tft.fillCircle(cx, cy, 2, C_AMBER);
+      break;
+    default:  // ภาพรวมกล้อง: ตาราง 4×2
+      for (int k = 0; k < 8; k++) {
+        uint16_t c = k == 1 ? C_RED : k == 2 ? C_GREEN : C_MUTED;
+        tft.drawRect(cx - 26 + (k % 4) * 13, cy - 12 + (k / 4) * 13, 12, 12, c);
+        if (k == 1 || k == 2) tft.fillRect(cx - 24 + (k % 4) * 13, cy - 10 + (k / 4) * 13, 8, 8, c);
+      }
+      break;
+  }
+}
+void drawModeMenu() {
+  tft.fillScreen(C_BG);
+  tft.fillRect(0, 0, W, 28, C_PANEL);
+  tft.setTextDatum(ML_DATUM);
+  tft.setTextColor(C_TEXT, C_PANEL);
+  tft.drawString("Choose mode", 10, 14, 2);
+  tft.setTextDatum(MR_DATUM);
+  tft.setTextColor(C_MUTED, C_PANEL);
+  tft.drawString("tap to select", W - 10, 14, 1);
+  int cur = modeIndex();
+  for (int i = 0; i < 8; i++) {
+    int x = 2 + (i % 4) * (TILE_W + TILE_GAP), y = TILE_Y + (i / 4) * (TILE_H + TILE_GAP);
+    bool on = i == cur;
+    uint16_t bg = i == 7 ? C_BG : C_PANEL;
+    tft.fillRoundRect(x, y, TILE_W, TILE_H, 8, bg);
+    if (on) { tft.drawRoundRect(x, y, TILE_W, TILE_H, 8, C_AMBER); tft.drawRoundRect(x + 1, y + 1, TILE_W - 2, TILE_H - 2, 7, C_AMBER); }
+    else if (i == 7) tft.drawRoundRect(x, y, TILE_W, TILE_H, 8, C_MUTED);
+    int cx = x + TILE_W / 2;
+    if (i < 7) {
+      modeIcon(i, cx, y + 40);
+      tft.setTextDatum(MC_DATUM);
+      tft.setTextColor(on ? C_AMBER : C_TEXT, bg);
+      tft.drawString(MODE_SHORT[i], cx, y + TILE_H - 16, 2);
+    } else {
+      tft.fillTriangle(cx - 12, y + 40, cx + 2, y + 30, cx + 2, y + 50, C_TEXT);
+      tft.fillRect(cx + 2, y + 37, 12, 6, C_TEXT);
+      tft.setTextDatum(MC_DATUM);
+      tft.setTextColor(C_MUTED, bg);
+      tft.drawString("Back", cx, y + TILE_H - 16, 2);
+    }
+  }
+}
+void setMode(const String &m) {
+  if (phase == P_RUN && cli.connected()) {
+    JsonDocument d;
+    d["t"] = "mode";
+    d["m"] = m;
+    send(d);
+  }
+  mode = m;
+  tab = 0;
+  prefs.putString("mode", mode);
+}
+
 void drawSettings() {
-  if (!changed(0, mix(mix(mix(mixs(mixs(1234, mode), WiFi.localIP().toString()), bright), batOn), batPct))) return;
+  if (!changed(0, mix(mix(mix(mix(mixs(mixs(1234, mode), WiFi.localIP().toString()), bright), batOn), batPct), modeMenu))) return;
+  if (modeMenu) { drawModeMenu(); return; }
   tft.fillScreen(C_BG);
   tft.fillRect(0, 0, W, 30, C_PANEL);
   tft.setTextDatum(ML_DATUM);
@@ -978,6 +1082,7 @@ int gridIndex(int x, int y) {
 }
 void openSettings(bool on) {
   settingsOpen = on;
+  modeMenu = false;
   forceRedraw();
   if (!on && phase == P_PAIR) screenPair();
   if (!on && phase != P_RUN && phase != P_PAIR) lastTry = 0;  // ขึ้นหน้าหาเครื่องอีกครั้ง
@@ -988,20 +1093,20 @@ void onPress(int x, int y) {
   if (mode == "audio" && y >= 178) sendCmd("talk", -1, 1);
 }
 void onRelease(int x, int y, bool wasLong) {
+  if (settingsOpen && modeMenu) {
+    // แตะไอคอน = เปลี่ยนโหมดแล้วกลับหน้าใช้งานทันที · ช่องสุดท้าย = กลับหน้าตั้งค่า
+    int t = tileAt(x, y);
+    if (t < 0) return;
+    modeMenu = false;
+    if (t < NMODES) { setMode(MODES[t]); openSettings(false); return; }
+    sig[0] = 0;
+    return;
+  }
   if (settingsOpen) {
     if (y < 72) return;
     int i = (y - 72) / 28;
     if (i == 0) {
-      String m = MODES[(modeIndex() + 1) % NMODES];
-      if (phase == P_RUN && cli.connected()) {
-        JsonDocument d;
-        d["t"] = "mode";
-        d["m"] = m;
-        send(d);
-      }
-      mode = m;
-      tab = 0;
-      prefs.putString("mode", mode);
+      modeMenu = true;
     } else if (i == 1) {
       setBright(bright >= 100 ? 30 : bright + 35);
     } else if (i == 2) {

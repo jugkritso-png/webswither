@@ -3404,7 +3404,7 @@
     "แผงปุ่มสลับภาพ: แตะกล้อง 1–8 = Preview · กดค้าง = ตัดเข้า Program · CUT / AUTO / FTB · แท็บ Overlay และ Macro · REC ต้องกดค้าง 1 วินาที": "Switcher panel: tap camera 1–8 = Preview · hold = cut to Program · CUT / AUTO / FTB · Overlay and Macro tabs · REC needs a 1-second hold",
     "จอสถานะ: ON AIR พร้อมเวลา · เวลาบันทึก · LUFS เทียบเป้าหมาย · มิเตอร์ Master · ข้อความขึ้นจอ": "Status screen: ON AIR with time · recording time · LUFS against the target · Master meter · on-screen message",
     "รีโมตเสียง: ปิดเสียง 8 ช่องแรกพร้อมมิเตอร์ · Mute group · เสียงเอฟเฟกต์ · ปุ่มทอล์กแบ็กกดค้างพูด": "Audio remote: mute the first 8 channels with meters · mute groups · sound effects · hold-to-talk talkback button",
-    "ที่บอร์ด: แตะค้าง 3 วินาที = หน้าตั้งค่า (โหมด ความสว่าง ยกเลิกจับคู่ ตั้ง Wi-Fi ใหม่) · ปุ่ม “ระบุตัว” ในแอปทำให้จอบอร์ดกะพริบ · ลบอุปกรณ์ในแอป = บอร์ดลืมการจับคู่": "On the board: hold 3 seconds = settings (mode, brightness, unpair, reset Wi-Fi) · “Identify” in the app flashes the board's screen · removing a device in the app makes the board forget the pairing",
+    "ที่บอร์ด: แตะค้าง 3 วินาที = หน้าตั้งค่า (โหมด ความสว่าง แบต ยกเลิกจับคู่ ตั้ง Wi-Fi ใหม่) · แตะ MODE = เลือกโหมดจากไอคอนเต็มจอ แตะไอคอนเดียวเปลี่ยนโหมดทันที · ปุ่ม “ระบุตัว” ในแอปทำให้จอบอร์ดกะพริบ · ลบอุปกรณ์ในแอป = บอร์ดลืมการจับคู่": "On the board: hold 3 seconds = settings (mode, brightness, battery, unpair, reset Wi-Fi) · tap MODE = choose a mode from full-screen icons; one tap switches mode · “Identify” in the app flashes the board's screen · removing a device in the app makes the board forget the pairing",
     "ดูภาพ Return": "Program return",
     "นาฬิกาพิธีกร": "Presenter clock",
     "ภาพรวมกล้อง": "Camera overview",
