@@ -24,6 +24,7 @@
 #include <WiFiUdp.h>
 #include <XPT2046_Touchscreen.h>
 #include <esp_random.h>
+#include <esp_system.h>
 #include <mbedtls/base64.h>
 
 #include "qrcodegen.h"
@@ -692,6 +693,20 @@ void sendHello() {
   d["fw"] = FW_VERSION;
   d["var"] = FW_VARIANT;
   d["board"] = "ESP32-2432S028";
+  // รายละเอียดฮาร์ดแวร์ ให้แอปแสดงในหน้ารายละเอียดอุปกรณ์
+  JsonObject h = d["hw"].to<JsonObject>();
+  h["chip"] = ESP.getChipModel();
+  h["rev"] = ESP.getChipRevision();
+  h["cores"] = ESP.getChipCores();
+  h["mhz"] = ESP.getCpuFreqMHz();
+  h["flash"] = ESP.getFlashChipSize();
+  h["app"] = ESP.getSketchSize();
+  h["slot"] = ESP.getFreeSketchSpace();
+  h["mac"] = WiFi.macAddress();
+  h["sdk"] = ESP.getSdkVersion();
+  h["built"] = __DATE__ " " __TIME__;
+  h["reset"] = (int)esp_reset_reason();
+  h["ssid"] = WiFi.SSID();
   if (devKey.length()) d["key"] = devKey;
   send(d);
 }

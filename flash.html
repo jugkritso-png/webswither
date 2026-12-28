@@ -150,6 +150,12 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 26px; margin: 26px 0; }
 .panel h2 { font-size: 1.5rem; margin-bottom: 6px; }
 .panel > p { color: var(--body); }
+.fw-log { list-style: none; margin: 14px 0 0; padding: 0; }
+.fw-log > li { padding: 12px 0; border-top: 1px solid var(--line); }
+.fw-log > li > b { font-family: var(--f-mono, ui-monospace, monospace); }
+.fw-log > li > small { color: var(--muted); margin-left: 8px; }
+.fw-log ul { margin: 6px 0 0; padding-left: 20px; color: var(--body); }
+.fw-log .latest { margin-left: 8px; font-size: .75rem; padding: 2px 8px; border-radius: 99px; background: var(--accent, #e8a33d); color: #111; }
 .fsteps { counter-reset: s; list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 14px; }
 .fsteps > li { counter-increment: s; display: grid; grid-template-columns: 38px 1fr; gap: 14px; align-items: start; }
 .fsteps > li::before { content: counter(s); display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--line-2); font: 600 .95rem var(--f-mono); color: var(--amber); }
@@ -243,11 +249,19 @@ kbd { font: 600 .85em var(--f-mono); padding: 1px 6px; border-radius: 5px; borde
         <tr><td>แผงปุ่มสลับภาพ</td><td>แถบบน CAM / OVERLAY / MACRO · แตะกล้อง = ขึ้น Preview · <b>กดค้าง</b> = ตัดเข้า Program ทันที · ปุ่ม CUT / AUTO / FTB · ปุ่ม REC ต้องกดค้าง 1 วินาที (กันกดพลาด)</td></tr>
         <tr><td>จอสถานะ</td><td>ON AIR และเวลา · เวลาบันทึก · LUFS short / integrated เทียบเป้าหมาย (เขียว = ตรง, เหลือง = ใกล้, แดง = ห่าง) · มิเตอร์ Master · ข้อความขึ้นจอ</td></tr>
         <tr><td>รีโมตเสียง</td><td>แถบบน MUTE / GROUP / PADS · แตะเพื่อปิด/เปิดเสียงช่อง, Mute group หรือเล่นเสียงเอฟเฟกต์ · ปุ่มล่าง <b>กดค้างเพื่อพูด</b> (ทอล์กแบ็ก)</td></tr>
+        <tr><td>ดูภาพ Return</td><td>ภาพ Program สดบนจอบอร์ด พร้อมภาพเล็ก Preview · แตะเพื่อสลับดู PGM / PVW · ขอบจอเปลี่ยนสีตาม Tally</td></tr>
+        <tr><td>นาฬิกาพิธีกร</td><td>นับถอยหลังช่วงรายการ · เหลือไม่ถึง 1 นาที = ส้ม · เกินเวลา = แดงกะพริบ · ตั้งเวลา / เริ่ม / หยุด จากแอป</td></tr>
+        <tr><td>ภาพรวม 8 กล้อง</td><td>ชื่อและสถานะ PROGRAM / PREVIEW ของทุกกล้อง · แตะกล้องเพื่อเรียกตากล้อง (จอบอร์ดของกล้องนั้นกะพริบ)</td></tr>
         <tr><td>ตั้งค่าบอร์ด</td><td>แตะค้าง 3 วินาที (มุมขวาบนในโหมดแผงปุ่ม/รีโมตเสียง หรือที่ใดก็ได้ในโหมด Tally/จอสถานะ) → เปลี่ยนโหมด · ความสว่าง · ยกเลิกการจับคู่ · ตั้ง Wi-Fi ใหม่</td></tr>
         <tr><td>เปลี่ยน Wi-Fi</td><td>แตะจอค้างไว้ตอนเปิดบอร์ด (ช่วง 1.5 วินาทีแรก) → จอขึ้น QR สำหรับตั้ง Wi-Fi ใหม่</td></tr>
       </tbody>
     </table>
     <p style="margin-top:14px;color:var(--muted)">ซอร์สโค้ดเฟิร์มแวร์: <a href="https://github.com/jugkritso-png/webswither/tree/ccr-c05d4c05-ihk7zk/hardware/cyd-webmix" target="_blank" rel="noopener">hardware/cyd-webmix</a> (PlatformIO) · ตัวติดตั้งผ่านเบราว์เซอร์: ESP Web Tools (Apache-2.0) · QR: Nayuki QR Code generator (MIT)</p>
+  </section>
+  <section class="panel" aria-labelledby="h-log">
+    <h2 id="h-log">มีอะไรใหม่ในเฟิร์มแวร์</h2>
+    <p>บอร์ดที่ลงเฟิร์มแวร์ 1.2.0 ขึ้นไปแล้ว อัปเดตผ่าน Wi-Fi ได้จากแอป: ตั้งค่า → ควบคุม → อุปกรณ์จอสัมผัส → จัดการอุปกรณ์ → รายละเอียด</p>
+    <ol class="fw-log" id="fw-log"><li class="muted">กำลังโหลด…</li></ol>
   </section>
 </main>
 
@@ -270,6 +284,19 @@ kbd { font: 600 .85em var(--f-mono); padding: 1px 6px; border-radius: 5px; borde
   }
   document.querySelectorAll('input[name=variant]').forEach(function (r) { r.addEventListener('change', function () { if (r.checked) pick(r.value); }); });
   pick((document.querySelector('input[name=variant]:checked') || { value: 'cyd' }).value);
+  // มีอะไรใหม่: firmware/changelog.json (สร้างตอน deploy จาก hardware/cyd-webmix/CHANGELOG.json)
+  var log = document.getElementById('fw-log');
+  fetch('firmware/changelog.json', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw 0; return r.json(); }).then(function (j) {
+    log.textContent = '';
+    (j.versions || []).slice(0, 10).forEach(function (x, k) {
+      var li = document.createElement('li'), b = document.createElement('b'), sm = document.createElement('small'), ul = document.createElement('ul');
+      b.textContent = 'v' + x.v; sm.textContent = x.date || ''; li.appendChild(b);
+      if (k === 0) { var t = document.createElement('span'); t.className = 'latest'; t.textContent = 'ล่าสุด'; li.appendChild(t); }
+      li.appendChild(sm);
+      (x.items || []).forEach(function (it) { var i = document.createElement('li'); i.textContent = it; ul.appendChild(i); });
+      li.appendChild(ul); log.appendChild(li);
+    });
+  }).catch(function () { log.innerHTML = '<li class="muted">ยังโหลดรายการไม่ได้</li>'; });
 })();
 </script>
 </body>

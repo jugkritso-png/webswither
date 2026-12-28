@@ -51,6 +51,8 @@ jobs:
             printf '{"name":"WebMix CYD (%s)","version":"%s","new_install_prompt_erase":true,"builds":[{"chipFamily":"ESP32","parts":[{"path":"webmix-%s.bin","offset":0}]}]}\n' "$e" "$ver" "$e" > $out/manifest.json
             cat $out/manifest.json; ls -la $out
           done
+          # มีอะไรใหม่ในแต่ละรุ่น: แอปและหน้า flash.html อ่านไปแสดง
+          cp CHANGELOG.json $GITHUB_WORKSPACE/_fw/changelog.json
       - name: Prepare site
         # ต่อท้าย ?v=<commit> ให้ไฟล์ CSS/JS ของเรา — เบราว์เซอร์โหลดไฟล์ใหม่ทุกครั้งที่อัปเดต ไม่ใช้ไฟล์เก่าที่แคชไว้
         run: |

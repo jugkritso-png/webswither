@@ -15,6 +15,18 @@
   // อัปเดตเฟิร์มแวร์: ไฟล์ app.bin จากหน้าเว็บของโปรเจกต์ (สร้างโดย CI) · ส่งทีละ 3 KB ผ่านทางเดิม
   const FW_BASE = 'https://jugkritso-png.github.io/webswither/firmware/', OTA_CHUNK = 3072;
   const verNum = v => String(v || '0').split('.').map(x => +x || 0).reduce((a, x) => a * 1000 + x, 0);
+  // รายละเอียดฮาร์ดแวร์จาก hello — ตัดให้สั้นและเป็นชนิดที่คาดไว้ (ข้อมูลมาจากอุปกรณ์ในวง LAN)
+  const hwInfo = h => {
+    if (!h || typeof h !== 'object') return null;
+    const str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
+    const num = v => Number.isFinite(+v) ? Math.max(0, Math.floor(+v)) : 0;
+    return { chip: str(h.chip, 24), rev: num(h.rev), cores: num(h.cores), mhz: num(h.mhz), flash: num(h.flash), app: num(h.app), slot: num(h.slot),
+      mac: /^[0-9A-F:]{17}$/i.test(h.mac) ? h.mac.toUpperCase() : '', sdk: str(h.sdk, 32), built: str(h.built, 24), reset: num(h.reset), ssid: str(h.ssid, 32) };
+  };
+  // esp_reset_reason_t → ข้อความ
+  const RESET = ['ไม่ทราบ', 'เปิดเครื่อง', 'ขาภายนอก', 'สั่งรีสตาร์ต / อัปเดต', 'โปรแกรมผิดพลาด (panic)', 'watchdog (interrupt)', 'watchdog (task)', 'watchdog อื่น', 'ตื่นจาก deep sleep', 'ไฟตก (brownout)', 'SDIO'];
+  const VARIANT = { cyd: 'ESP32-2432S028R · จอ ILI9341 · USB 1 พอร์ต', cyd2usb: 'ESP32-2432S028 · จอ ST7789 · USB 2 พอร์ต (micro + USB-C)' };
+  const mb = b => b >= 1048576 ? (b / 1048576).toFixed(b % 1048576 ? 1 : 0) + ' MB' : Math.round(b / 1024) + ' KB';
 
   WM.createHwLink = function (studio) {
     const devices = () => { const d = store.get('hwDevices', []); return Array.isArray(d) ? d.slice(0, 16) : []; };
@@ -28,7 +40,7 @@
       msg: '', msgSeq: 0, lastSt: '', timer: null, render: null,
       // นาฬิกาพิธีกร: name ช่วงปัจจุบัน · next ช่วงถัดไป · dur วินาที · left วินาทีที่เหลือตอนหยุด · endAt เวลาสิ้นสุดตอนเดิน
       clock: { name: '', next: '', dur: 0, left: 0, endAt: 0 },
-      fwBase: FW_BASE, fwLatest: {},  // var → { version, at }
+      fwBase: FW_BASE, fwLatest: {}, fwLog: null, seen: {}, detail: new Set(),  // var → { version, at }
 
       url: '',  // ชุดทดสอบตั้งที่อยู่ Gateway เองได้
       gwUrl() { return this.url || studio.gatewayUrl(); },
@@ -68,6 +80,7 @@
           c.id = safeId(msg.id); c.name = String(msg.name || c.id).slice(0, 32); c.fw = String(msg.fw || '').slice(0, 16);
           c.variant = /^[a-z0-9]{2,16}$/.test(msg.var) ? msg.var : 'cyd';
           this.checkFw(c.variant);
+          c.hw = hwInfo(msg.hw);
           if (!c.id) return;
           const d = devices().find(x => x.id === c.id);
           if (d && typeof msg.key === 'string' && msg.key.length >= 16 && msg.key === d.key) { this.welcome(c, d); return; }
@@ -85,6 +98,7 @@
           // แบตอ่อน: เตือนครั้งเดียวต่อรอบ (≤15%) · ชาร์จกลับขึ้นเกิน 25% แล้วเตือนใหม่ได้
           if (c.info.bat != null && c.info.bat <= 15 && !c.batWarned) { c.batWarned = true; const d = this.dev(c); toast(`🔋 แบตบอร์ด ${d?.name || c.name} เหลือ ${c.info.bat}%`, 'warn', 6000); }
           if (c.info.bat == null || c.info.bat > 25) c.batWarned = false;
+          this.seen[c.id] = { hw: c.hw, fw: c.fw, variant: c.variant, info: c.info, at: Date.now() };
           if (this.render) this.render();
           return;
         }
@@ -273,6 +287,14 @@
           const r = await fetch(`${this.fwBase}${variant}/manifest.json`, { cache: 'no-store' });
           const m = r.ok ? await r.json() : null;
           if (m && /^[0-9.]{1,16}$/.test(m.version)) { this.fwLatest[variant].version = m.version; this.changed(); }
+          if (!this.fwLog || force) {
+            const r2 = await fetch(`${this.fwBase}changelog.json`, { cache: 'no-store' });
+            const j = r2.ok ? await r2.json() : null;
+            if (j && Array.isArray(j.versions)) {
+              this.fwLog = j.versions.slice(0, 20).filter(x => x && /^[0-9.]{1,16}$/.test(x.v)).map(x => ({ v: x.v, date: String(x.date || '').slice(0, 10), items: (Array.isArray(x.items) ? x.items : []).slice(0, 12).map(t => String(t).slice(0, 200)) }));
+              if (this.render) this.render();
+            }
+          }
         } catch (e) { /* ออฟไลน์ — ไม่ขึ้นปุ่มอัปเดต */ }
         return this.fwLatest[variant].version;
       },
@@ -404,6 +426,42 @@
               if (c.ota) return `<span class="note hw-fw">${c.ota.state === 'download' ? 'กำลังดาวน์โหลดเฟิร์มแวร์…' : `กำลังอัปเดต ${c.ota.pct}%`}</span>`;
               return hw.fwUpdatable(c) ? `<button type="button" class="btn btn-sm" data-ota title="อัปเดตผ่าน Wi-Fi ไม่ต้องเสียบสาย">อัปเดตเป็น v${esc(hw.fwLatest[c.variant].version)}</button>` : `<span class="note hw-fw mono">v${esc(c.fw)}</span>`;
             };
+            // หน้ารายละเอียดอุปกรณ์ + เฟิร์มแวร์ (ออฟไลน์ = ข้อมูลล่าสุดที่เห็น)
+            const detail = d => {
+              const c = [...hw.conns.values()].find(x => x.ok && x.id === d.id), last = hw.seen[d.id];
+              const h = c?.hw || last?.hw, i = c?.info || last?.info, fw = c?.fw || last?.fw || '', variant = c?.variant || last?.variant || '';
+              const latest = hw.fwLatest[variant]?.version || '', newer = fw && latest && verNum(latest) > verNum(fw);
+              const row = (k, v) => v === '' || v == null ? '' : `<dt>${k}</dt><dd>${v}</dd>`;
+              const input = studio.inputs.find(x => x.id === d.input);
+              const dev = [
+                row('สถานะ', c ? '<span class="hw-dot ok"></span> ออนไลน์' : `<span class="hw-dot"></span> ออฟไลน์${last ? ` · เห็นล่าสุด ${new Date(last.at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}` : ''}`),
+                row('ID', `<span class="mono">${esc(d.id)}</span>`),
+                row('รุ่นบอร์ด', esc(VARIANT[variant] || variant || '—')),
+                row('ชิป', h?.chip ? esc(`${h.chip} rev ${h.rev} · ${h.cores} คอร์ · ${h.mhz} MHz`) : ''),
+                row('หน่วยความจำแฟลช', h?.flash ? mb(h.flash) : ''),
+                row('MAC', h?.mac ? `<span class="mono">${esc(h.mac)}</span>` : ''),
+                row('IP', i?.ip || c?.ip ? `<span class="mono">${esc(i?.ip || c.ip)}</span>` : ''),
+                row('Wi-Fi', i ? `${h?.ssid ? esc(h.ssid) + ' · ' : ''}<span class="mono">${i.rssi} dBm</span>` : ''),
+                row('หน่วยความจำว่าง', i?.heap ? mb(i.heap) : ''),
+                row('ทำงานมา', i ? upTxt(i.up) : ''),
+                row('รีสตาร์ตล่าสุดเพราะ', h ? esc(RESET[h.reset] || 'ไม่ทราบ') : ''),
+                row('แบต', i && i.bat != null ? `${i.bat}% · ${(i.bv / 1000).toFixed(2)} V` : 'ไม่ได้ต่อ / ปิดอยู่'),
+                row('โหมด', esc(MODES[d.mode] || d.mode)),
+                row('แหล่งภาพ', d.mode === 'tally' || d.mode === 'return' ? (input ? esc(input.name) : 'ยังไม่เลือก') : ''),
+              ].join('');
+              const fwRows = [
+                row('ติดตั้งอยู่', fw ? `<span class="mono">v${esc(fw)}</span>` : '—'),
+                row('สร้างเมื่อ', h?.built ? `<span class="mono">${esc(h.built)}</span>` : ''),
+                row('ESP-IDF', h?.sdk ? `<span class="mono">${esc(h.sdk)}</span>` : ''),
+                row('ขนาดโปรแกรม', h?.app ? `${mb(h.app)} จากที่ว่าง ${mb(h.app + h.slot)}` : ''),
+                row('รุ่นล่าสุดบนเว็บ', latest ? `<span class="mono">v${esc(latest)}</span> ${newer ? '<span class="note">มีรุ่นใหม่</span>' : fw ? '<span class="note">ล่าสุดแล้ว</span>' : ''}` : '<span class="note">ตรวจไม่ได้ (ออฟไลน์?)</span>'),
+              ].join('');
+              const log = (hw.fwLog || []).slice(0, 6).map(x => `<li class="${fw && verNum(x.v) > verNum(fw) ? 'is-new' : ''}${x.v === fw ? ' is-cur' : ''}"><b class="mono">v${esc(x.v)}</b>${x.v === fw ? ' <span class="note">ติดตั้งอยู่</span>' : fw && verNum(x.v) > verNum(fw) ? ' <span class="note">ใหม่</span>' : ''} <small>${esc(x.date)}</small><ul>${x.items.map(t => `<li>${esc(t)}</li>`).join('')}</ul></li>`).join('');
+              const act = c && hw.fwUpdatable(c) && !c.ota ? `<button type="button" class="btn btn-sm btn-primary" data-ota-id="${esc(d.id)}">อัปเดตเป็น v${esc(latest)} ผ่าน Wi-Fi</button>`
+                : c?.ota ? `<span class="note">${c.ota.state === 'download' ? 'กำลังดาวน์โหลดเฟิร์มแวร์…' : `กำลังอัปเดต ${c.ota.pct}%`}</span>` : '';
+              return `<div class="hw-detail" data-for="${esc(d.id)}"><section><h5>อุปกรณ์</h5><dl>${dev}</dl></section>
+                <section><h5>เฟิร์มแวร์</h5><dl>${fwRows}</dl>${act}${log ? `<h5>มีอะไรใหม่</h5><ol class="hw-log">${log}</ol>` : ''}</section></div>`;
+            };
             const inOpts = d => `<option value="">— เลือกแหล่งภาพ —</option>${studio.inputs.map((i, k) => `<option value="${esc(i.id)}" ${i.id === d.input ? 'selected' : ''}>${k + 1}. ${esc(i.name)}</option>`).join('')}`;
             $('.hw-list', modal).innerHTML = (pend.length ? `<h4 class="hw-h">รอจับคู่</h4>${pend.map(c => `<div class="hw-item is-pend" data-conn="${c.conn}"><span class="hw-code mono" title="รหัสต้องตรงกับบนจอบอร์ด">${c.code}</span><div><b>${esc(c.name)}</b><small>${esc(c.ip)} · ตรวจว่ารหัสตรงกับบนจอบอร์ด</small></div><button type="button" class="btn btn-sm btn-primary" data-pair>จับคู่</button><button type="button" class="btn btn-sm" data-reject>ปฏิเสธ</button></div>`).join('')}` : '')
               + `<h4 class="hw-h">อุปกรณ์ที่จับคู่แล้ว</h4>`
@@ -413,8 +471,9 @@
                   <select class="select hw-mode" aria-label="โหมด">${Object.entries(MODES).map(([k, n]) => `<option value="${k}" ${k === d.mode ? 'selected' : ''}>${n}</option>`).join('')}</select>
                   ${d.mode === 'tally' || d.mode === 'return' ? `<select class="select hw-input" aria-label="กล้องของบอร์ดนี้">${inOpts(d)}</select>` : '<span class="note hw-desc">' + ({ control: 'กล้อง 1–8 · CUT · AUTO · FTB · Overlay · Macro · REC', status: 'ON AIR · เวลา · ความดัง LUFS · ข้อความ', audio: 'ปิดเสียง 8 ช่อง · Mute group · เสียงเอฟเฟกต์ · ทอล์กแบ็ก', clock: 'นับถอยหลังช่วงรายการ · ตั้งเวลาด้านล่าง', multi: 'สถานะ 8 กล้อง · แตะเพื่อเรียกตากล้อง' }[d.mode] || '') + '</span>'}
                   ${fwCell(d)}
+                  <button type="button" class="btn btn-sm" data-info aria-expanded="${hw.detail.has(d.id)}" title="ข้อมูลอุปกรณ์และเฟิร์มแวร์">รายละเอียด</button>
                   <button type="button" class="btn btn-sm" data-blink title="ให้จอบอร์ดกะพริบ เพื่อดูว่าเป็นตัวไหน">ระบุตัว</button>
-                  <button type="button" class="btn btn-sm btn-ghost" data-del aria-label="ลบ ${esc(d.name)}">ลบ</button></div>`).join('')
+                  <button type="button" class="btn btn-sm btn-ghost" data-del aria-label="ลบ ${esc(d.name)}">ลบ</button></div>${hw.detail.has(d.id) ? detail(d) : ''}`).join('')
                 : '<p class="note">ยังไม่มีอุปกรณ์ — เปิดบอร์ดที่ติดตั้งโปรแกรมแล้ว บอร์ดจะขึ้นมาในหัวข้อ “รอจับคู่” เอง</p>');
           };
           const ck = () => {
@@ -432,6 +491,8 @@
           hw.render = () => { paint(); ck(); }; paint(); ck();
           const box = $('.hw-list', modal);
           box.addEventListener('click', e => {
+            const up = e.target.closest('[data-ota-id]');
+            if (up) { hw.otaStart(up.dataset.otaId); return; }
             const it = e.target.closest('.hw-item');
             if (!it) return;
             if (e.target.closest('[data-pair]')) hw.pair(+it.dataset.conn);
@@ -439,6 +500,7 @@
             else if (e.target.closest('[data-blink]')) hw.identify(it.dataset.id);
             else if (e.target.closest('[data-del]')) hw.remove(it.dataset.id);
             else if (e.target.closest('[data-ota]')) hw.otaStart(it.dataset.id);
+            else if (e.target.closest('[data-info]')) { const id = it.dataset.id; if (hw.detail.has(id)) hw.detail.delete(id); else { hw.detail.add(id); const c = [...hw.conns.values()].find(x => x.ok && x.id === id); if (c) hw.checkFw(c.variant, true); } paint(); }
           });
           box.addEventListener('change', e => {
             const it = e.target.closest('.hw-item[data-id]');

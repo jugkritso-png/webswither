@@ -35,7 +35,10 @@ function board(port) {
   // เฟิร์มแวร์จำลองสำหรับทดสอบอัปเดตผ่าน Wi-Fi (ไบต์แรก 0xE9 แบบไฟล์โปรแกรม ESP32)
   const fwBin = Buffer.alloc(130000, 7); fwBin[0] = 0xE9;
   const cors = { 'access-control-allow-origin': '*' };
-  await ctx.route('https://fw.test/**', r => /manifest\.json$/.test(r.request().url()) ? r.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ version: '9.9.9' }) }) : r.fulfill({ headers: cors, contentType: 'application/octet-stream', body: fwBin }));
+  const fwLog = { versions: [{ v: '9.9.9', date: '2026-12-30', items: ['ฟีเจอร์ทดสอบ <b>x</b>'] }, { v: '1.0.0', date: '2026-12-01', items: ['รุ่นแรก'] }] };
+  await ctx.route('https://fw.test/**', r => /manifest\.json$/.test(r.request().url()) ? r.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ version: '9.9.9' }) })
+    : /changelog\.json$/.test(r.request().url()) ? r.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify(fwLog) })
+    : r.fulfill({ headers: cors, contentType: 'application/octet-stream', body: fwBin }));
   const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto('http://localhost:8765/index.html'); await p.evaluate(() => { localStorage.clear(); localStorage.setItem('webmix:onboarded', '1'); }); await p.reload(); await p.waitForTimeout(800);
 
@@ -204,8 +207,21 @@ function board(port) {
     // ต่อใหม่ด้วยรหัสลับ: ไม่ต้องจับคู่อีก · รหัสผิด = ต้องจับคู่ใหม่
     dev.s.destroy(); await sleep(400);
     dev = await board(port);
-    dev.send({ t: 'hello', id: 'cyd-a1b2', name: 'CYD Tally', key: welcome.key, fw: '1.0.0', var: 'cyd' });
+    dev.send({ t: 'hello', id: 'cyd-a1b2', name: 'CYD Tally', key: welcome.key, fw: '1.0.0', var: 'cyd',
+      hw: { chip: 'ESP32-D0WD-V3', rev: 3, cores: 2, mhz: 240, flash: 4194304, app: 1048576, slot: 917504, mac: 'aa:bb:cc:dd:ee:ff', sdk: 'v4.4.7', built: 'Dec 28 2026 12:00:00', reset: 1, ssid: 'Studio<i>' } });
     ok('known board reconnects with its key', !!(await dev.wait(m => m.t === 'welcome')));
+    dev.send({ t: 'info', rssi: -61, ip: '192.168.1.41', up: 125, heap: 150000, bat: 80, bv: 3990 }); await sleep(300);
+
+    // หน้ารายละเอียดอุปกรณ์ + เฟิร์มแวร์
+    await p.click('.hw-item[data-id="cyd-a1b2"] [data-info]');
+    let det = null;
+    for (let i = 0; i < 30; i++) { await sleep(100); det = await p.textContent('.hw-detail[data-for="cyd-a1b2"]').catch(() => null); if (det && /9\.9\.9/.test(det) && /ฟีเจอร์ทดสอบ/.test(det)) break; }
+    det = det || '';
+    ok('detail shows device hardware', /ESP32-D0WD-V3/.test(det) && /AA:BB:CC:DD:EE:FF/.test(det) && /4 MB/.test(det) && /เปิดเครื่อง/.test(det) && /80% · 3\.99 V/.test(det), det.replace(/\s+/g, ' ').slice(0, 200));
+    ok('detail shows firmware + changelog', /v1\.0\.0/.test(det) && /v9\.9\.9/.test(det) && /มีรุ่นใหม่/.test(det) && /ฟีเจอร์ทดสอบ <b>x<\/b>/.test(det) && /Dec 28 2026/.test(det) && !!(await p.$('.hw-detail [data-ota-id="cyd-a1b2"]')));
+    ok('device text is escaped', !(await p.$('.hw-detail i')) && !(await p.$('.hw-log b:not(.mono)')));
+    await p.click('.hw-item[data-id="cyd-a1b2"] [data-info]'); await sleep(200);
+    ok('detail closes', !(await p.$('.hw-detail')));
 
     // อัปเดตเฟิร์มแวร์ผ่าน Wi-Fi: ปุ่มขึ้นเมื่อมีรุ่นใหม่ → ส่ง ota + ชิ้นละ 3 KB ตามที่บอร์ดขอ
     let otaBtn = null;
