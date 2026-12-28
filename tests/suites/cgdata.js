@@ -81,7 +81,7 @@ const until = async (fn, ms = 6000) => { const end = Date.now() + ms; while (Dat
   ok('feed settings are saved on the ticker', await until(async () => { const t = await tick(); return t?.content.feed?.url === 'https://news.example/rss' && t.content.feed.every === 5; }));
   ok('WebMix pulls the RSS headlines into the ticker', await until(async () => (await tick()).content.value === 'หัวข้อแรก   •   Second & more   •   หัวข้อสาม'), (await tick())?.content.value);
   ok('the typed-text box is disabled while a feed drives the ticker', await s.isDisabled('#text-content'));
-  const tid = (await tick()).id;
+  await tick();
   await c.click('.card:last-child'); await c.waitForTimeout(200);
   ok('control panel shows the feed status', await until(() => c.evaluate(() => /3 หัวข้อ/.test(document.querySelector('#data')?.textContent || ''))), await c.evaluate(() => document.querySelector('#data')?.textContent));
   // JSON feed

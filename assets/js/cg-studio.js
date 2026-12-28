@@ -378,7 +378,6 @@
     if (file.size > 12 * 1024 * 1024) return tell('ไฟล์ CG ต้องมีขนาดไม่เกิน 12 MB');
     try {
       const data = JSON.parse(await file.text()), incoming = api.sanitize(data.document || data.design || data);
-      const embedded = incoming.scenes.flatMap(scene => scene.elements).reduce((sum, element) => sum + (element.type === 'image' ? element.content.src.length : 0), 0);
       if (embeddedChars(incoming) > MAX_EMBEDDED_IMAGE_CHARS) return tell('ไฟล์มีภาพและฟอนต์รวมเกิน 1.5 MB หลังเข้ารหัส');
       replaceDocument(incoming, { history: true }); tell(`นำเข้า “${doc.name}” แล้ว`);
     } catch { tell('ไฟล์ไม่ถูกต้อง หรือข้อมูล CG ไม่รองรับ'); }
@@ -473,7 +472,7 @@
   }
   function snapAxis(pos, len, targets, tol) {
     let best = null;
-    for (const [off, kind] of [[0, 's'], [len / 2, 'c'], [len, 'e']]) for (const t of targets) {
+    for (const [off] of [[0, 's'], [len / 2, 'c'], [len, 'e']]) for (const t of targets) {
       const d = t - (pos + off);
       if (Math.abs(d) <= tol && (!best || Math.abs(d) < Math.abs(best.d))) best = { d, at: t };
     }
@@ -1066,7 +1065,7 @@
   addEventListener('webmix-cg-image-ready', drawPreview);
   addEventListener('resize', positionSelection);
   // ปรับขนาดเลย์เอาต์: ลากขอบแผงซ้าย / ขวา / ไทม์ไลน์ · ลูกศรเมื่อโฟกัส · ดับเบิลคลิก = ค่าเริ่มต้น · จำไว้ในเครื่อง
-  const layout = (() => {
+  (() => {
     const KEY = 'webmix:cg-layout', root = document.documentElement.style;
     const LIM = { left: [200, 480, '--left-w'], right: [240, 520, '--right-w'], dock: [120, 560, '--dock-h'] };
     let v = {}; try { v = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch {}

@@ -7,7 +7,8 @@
   WM.createMixPro = function (studio) {
     const SCENES_KEY = 'audioScenes';
     const HIST = 60;
-    let root = null, ui = new Map(), sel = null, tab = store.get('mxpTab', 'hist'), lastSig = '', returnFocus = null;
+    const ui = new Map();
+    let root = null, sel = null, tab = store.get('mxpTab', 'hist'), lastSig = '', returnFocus = null;
     let fade = store.get('mxpFade', 1), at = 0, eqAt = 0, histAt = 0;
     const hist = [];
     const osc = { on: false, type: 'sine', hz: 1000, db: -18, node: null, gain: null };
@@ -842,7 +843,8 @@
       ['เกมสตรีม', 'ออนไลน์', 'เสียงเกมไม่กลบเสียงพูด', { mid: -2, midHz: 2000, comp: false, gate: false, duck: true, duckDb: -8, duckThr: -40, duckBy: 'voice' }]
     ];
     const userPresets = () => { const s = store.get('mxpPresets', []); return Array.isArray(s) ? s.slice(0, 40) : []; };
-    let pcat = 'ทั้งหมด', pq = '', psel = 0, pscope = store.get('mxpPScope', { eq: true, dyn: true, duck: true, trim: false });
+    const pscope = store.get('mxpPScope', { eq: true, dyn: true, duck: true, trim: false });
+    let pcat = 'ทั้งหมด', pq = '', psel = 0;
     const allPresets = () => [...BUILTIN.map(p => ({ name: p[0], cat: p[1], desc: p[2], fx: p[3], builtin: true })), ...userPresets().map(p => ({ ...p, cat: 'ของฉัน' }))];
     const EQ_KEYS = Object.keys(EQZ), DYN_KEYS = ['comp', 'threshold', 'ratio', 'attack', 'release', 'gate', 'gateDb'], DUCK_KEYS = ['duck', 'duckDb', 'duckThr', 'duckBy'];
     function applyPreset(ch, p) {

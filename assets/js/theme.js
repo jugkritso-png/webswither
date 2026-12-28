@@ -1,11 +1,11 @@
 /* ธีมของแอป (มืด / สว่าง) — ใส่ก่อนวาดหน้า กันหน้าจอกะพริบ · หน้าต่าง CG ตามหน้าหลักทันทีผ่าน storage event */
 (function () {
-  var KEY = 'webmix:theme';
+  const KEY = 'webmix:theme';
   function read() { try { return JSON.parse(localStorage.getItem(KEY)) === 'light' ? 'light' : 'dark'; } catch (e) { return 'dark'; } }
   function apply(t) {
-    var root = document.documentElement;
+    const root = document.documentElement;
     if (t === 'light') root.dataset.theme = 'light'; else delete root.dataset.theme;
-    var meta = document.querySelector('meta[name="theme-color"]');
+    const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.content = t === 'light' ? '#efeff2' : '#121213';
   }
   apply(read());

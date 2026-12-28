@@ -22,7 +22,6 @@ const FONT = path.join(__dirname, '../../assets/fonts/ibm-plex-mono-latin-600-no
   await s.evaluate(() => { document.querySelectorAll('.element-row').length; });
   const box = await s.locator('#canvas-stage').boundingBox();
   const at = (x, y) => ({ x: box.x + x / 1920 * box.width, y: box.y + y / 1080 * box.height });
-  const els = () => s.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k => k.startsWith('webmix:cg-draft')) || 'null') || 'null'));
   // ใช้แม่แบบ Score (หลายชิ้น) เป็นฉากทดสอบ
   await s.click('[data-left-tab=templates]'); await s.click('[data-template=score-card]'); await s.click('[data-left-tab=layers]'); await s.waitForTimeout(300);
   const rows = await s.locator('.element-row').count();

@@ -37,7 +37,7 @@ const until = async (fn, ms = 6000) => { const end = Date.now() + ms; while (Dat
   ok('add-source menu has “Open CG file”', await item.count() === 1);
   const chooser = p.waitForEvent('filechooser'); await item.click(); await (await chooser).setFiles(path);
   ok('opening the exported file adds a CG source', await until(async () => (await cgs()).length === before + 1));
-  let list = await cgs(), added = list.at(-1);
+  const list = await cgs(), added = list.at(-1);
   ok('…with the project name, both scenes and all elements', added && added.name === 'ข่าวเช้า' && added.scenes === 2 && added.els >= 6, JSON.stringify(added));
   ok('…and it is connected so CG Studio can edit it', added.bus);
 

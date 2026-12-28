@@ -20,7 +20,7 @@ const until = async (fn, ms = 6000) => { const end = Date.now() + ms; while (Dat
   const count = () => cg.locator('#element-tree .element-row').count();
 
   // ลูกศร / จัดชิด
-  await cg.click('[data-add="shape"]'); let s0 = await sel();
+  await cg.click('[data-add="shape"]'); const s0 = await sel();
   await cg.locator('#preview').click({ position: { x: 5, y: 5 } }); await cg.click('#element-tree .element-row >> nth=0');
   await cg.keyboard.press('ArrowRight'); await cg.keyboard.press('Shift+ArrowDown');
   let s1 = await sel(); ok('arrow keys nudge 1 px, Shift+arrow 10 px', s1.x === s0.x + 1 && s1.y === s0.y + 10, JSON.stringify([s0, s1]));

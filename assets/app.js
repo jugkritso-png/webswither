@@ -2252,10 +2252,10 @@
     async fetchText(url) {
       const d = desktop;
       if (d && !d.mobile && d.fetchText) {
-        try { return await d.fetchText(url); } catch (e) { throw new Error(/^HTTP \d+$/.test(String(e)) ? String(e) : 'ดึงข้อมูลไม่ได้ (ตรวจลิงก์และอินเทอร์เน็ต)'); }
+        try { return await d.fetchText(url); } catch (e) { throw new Error(/^HTTP \d+$/.test(String(e)) ? String(e) : 'ดึงข้อมูลไม่ได้ (ตรวจลิงก์และอินเทอร์เน็ต)', { cause: e }); }
       }
       let res;
-      try { res = await fetch(url, { cache: 'no-store' }); } catch (e) { throw new Error('ดึงไม่ได้ — เว็บนี้อาจไม่อนุญาตให้ดึงข้ามโดเมน (CORS) หรือเน็ตหลุด · แอปเดสก์ท็อปดึงได้ทุกเว็บ'); }
+      try { res = await fetch(url, { cache: 'no-store' }); } catch (e) { throw new Error('ดึงไม่ได้ — เว็บนี้อาจไม่อนุญาตให้ดึงข้ามโดเมน (CORS) หรือเน็ตหลุด · แอปเดสก์ท็อปดึงได้ทุกเว็บ', { cause: e }); }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.text();
     },
@@ -2339,6 +2339,7 @@
   };
   setInterval(() => cgData.tick(), 1000);
   // แผงควบคุม CG (หน้าต่างแยก cg-control.html) ↔ WebMix ผ่าน BroadcastChannel
+  // eslint-disable-next-line no-var -- ต้อง hoist: renderInputs / updateOverlayUI อาจเรียกก่อนบรรทัดนี้
   var cgCtl = { // var: renderInputs / updateOverlayUI อาจถูกเรียกก่อนบรรทัดนี้ตอนเริ่มโปรแกรม
     bus: null, token: '', cursor: null, sent: new Map(), last: '', timer: 0,
     url() {

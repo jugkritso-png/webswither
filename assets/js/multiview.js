@@ -12,7 +12,6 @@
   ];
   const GAP = 6;
   // สี่เหลี่ยม 16:9 ที่ใหญ่ที่สุดในพื้นที่ (กึ่งกลาง)
-  const fit169 = (x, y, w, h) => { const ww = Math.min(w, h * 16 / 9), hh = ww * 9 / 16; return { x: x + (w - ww) / 2, y: y + (h - hh) / 2, w: ww, h: hh }; };
   // จัด n ช่อง 16:9 ให้ใหญ่ที่สุดในพื้นที่ (เลือกจำนวนคอลัมน์ที่ได้ช่องใหญ่สุด) · align: 'top' | 'center'
   const gridFit = (n, x, y, w, h, align = 'center') => {
     if (n <= 0 || w <= 0 || h <= 0) return [];

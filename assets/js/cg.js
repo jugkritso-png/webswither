@@ -407,7 +407,7 @@
       return { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }[k];
     });
     if (/^[[{]/.test(src)) {
-      let data = null; try { data = JSON.parse(src); } catch (e) { throw new Error('json'); }
+      let data = null; try { data = JSON.parse(src); } catch (e) { throw new Error('json', { cause: e }); }
       const list = Array.isArray(data) ? data : ['items', 'articles', 'data', 'entries', 'results', 'news'].map(k => data && data[k]).find(Array.isArray) || [];
       for (const item of list) out.push(pick(item));
     } else if (/<(rss|feed|rdf:RDF|channel)[\s>]/i.test(src)) {

@@ -107,7 +107,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
 
   // หูฟังแขก (mix-minus ส่วนตัว)
   const gm = await A(() => {
-    const a = window.webmix.audio, m = window.webmix.mixPro, c = a.channels[0], k = window.webmix.chanKey ? window.webmix.chanKey(c) : null;
+    const a = window.webmix.audio, m = window.webmix.mixPro, c = a.channels[0];
     a.mixMinus('gtest');
     const key = Object.keys(window.webmix.show.serialize().audio.inputs)[0];
     m.guestMsg({ id: 'gtest' }, { type: 'mix-set', k: key, db: -12, mute: false });
