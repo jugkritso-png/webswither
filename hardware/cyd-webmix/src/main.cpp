@@ -413,6 +413,9 @@ void drawAudio() {
 #define RX_MAX 40960
 #define JPG_MAX 30720
 uint8_t *jpgBuf = nullptr;
+const char *retErr = "";  // เหตุที่ภาพล่าสุดขึ้นไม่ได้ (แสดงใต้ fps ช่วยหาสาเหตุ)
+uint32_t retErrAt = 0;
+void retFail(const char *why) { retErr = why; retErrAt = millis(); }
 bool jpgOut(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
   if (y >= H) return false;
   tft.pushImage(x, y, w, h, bmp);
@@ -449,13 +452,16 @@ void drawReturn() {
     drawBm("rn", 92, 184, 180, 26, C_TEXT);
     drawBm("rx", 92, 212, 180, 22, C_MUTED);
   }
-  if (changed(2, retFps)) {
-    tft.fillRect(274, 190, 46, 40, C_BG);
+  bool err = retErrAt && millis() - retErrAt < 3000;
+  if (changed(2, mix(mix(retFps, retPvw), err ? (uint32_t)(uintptr_t)retErr : 0))) {
+    tft.fillRect(274, 186, 46, 54, C_BG);
     tft.setTextDatum(MR_DATUM);
     tft.setTextColor(C_MUTED, C_BG);
-    tft.drawString(String(retFps) + " fps", W - 4, 204, 1);
-    tft.drawString(retPvw ? "PVW" : "PGM", W - 4, 218, 1);
+    tft.drawString(String(retFps) + " fps", W - 4, 200, 1);
+    tft.drawString(retPvw ? "PVW" : "PGM", W - 4, 214, 1);
+    if (err) { tft.setTextColor(C_AMBER, C_BG); tft.drawString(retErr, W - 4, 228, 1); }
   }
+  if (retErrAt && millis() - retErrAt >= 3000) retErrAt = 0;
   if (millis() - retFpsAt >= 2000) {
     retFps = (retFrames * 1000 + 500) / max<uint32_t>(1, millis() - retFpsAt);
     retFrames = 0;
@@ -736,7 +742,10 @@ void handleJpg(const String &line) {
   bool okDec = false;
   if (a >= 0 && b > a + 5 && mode == "return" && phase == P_RUN && !settingsOpen) {
     if (!jpgBuf) jpgBuf = (uint8_t *)malloc(JPG_MAX);
-    okDec = jpgBuf && mbedtls_base64_decode(jpgBuf, JPG_MAX, &olen, (const unsigned char *)line.c_str() + a + 5, b - a - 5) == 0 && olen > 4;
+    if (!jpgBuf) retFail("no memory");
+    else if ((size_t)(b - a - 5) * 3 / 4 > JPG_MAX) retFail("frame too big");
+    else okDec = mbedtls_base64_decode(jpgBuf, JPG_MAX, &olen, (const unsigned char *)line.c_str() + a + 5, b - a - 5) == 0 && olen > 4;
+    if (jpgBuf && !okDec && !retErrAt) retFail("bad data");
   }
   cli.print("{\"t\":\"ack\"}\n");
   if (!okDec) return;
@@ -1206,6 +1215,7 @@ void loop() {
       }
       if (i < n) {
         if (!overflow) handle(rx);
+        else { cli.print("{\"t\":\"ack\"}\n"); retFail("frame too big"); }  // บรรทัดยาวเกิน (ภาพใหญ่เกิน) — ตอบให้แอปส่งต่อ
         rx = "";  // เก็บพื้นที่ที่จองไว้ ไม่คืนหน่วยความจำ
         overflow = false;
       }

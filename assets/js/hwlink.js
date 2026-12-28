@@ -268,12 +268,15 @@
         const d = this.dev(c), now = performance.now();
         if (!d || d.mode !== 'return' || c.ota) return;
         if (c.busy && now - c.busyAt < RET_WAIT_MS) return;
+        // บอร์ดไม่ตอบทันเวลา (ภาพใหญ่เกิน / Wi-Fi อ่อน) → ลดคุณภาพลงทีละขั้น · ตอบปกติแล้วค่อยเพิ่มกลับ
+        if (c.busy) c.q = Math.max(0.25, (c.q || RET_Q) - 0.1);
+        else if (c.q && c.q < RET_Q) c.q = Math.min(RET_Q, c.q + 0.01);
         if (now - (c.frameAt || 0) < RET_MIN_MS) return;
         const pgm = studio.pgmCanvas, pvw = studio.pvwCanvas;
         c.fn = (c.fn || 0) + 1;
         const small = c.fn % RET_SMALL_EVERY === 0;
         const src = small ? (c.view === 'pvw' ? pgm : pvw) : (c.view === 'pvw' ? pvw : pgm);
-        const d64 = jpeg(src, small ? 80 : 320, small ? 45 : 180, small ? 0.7 : RET_Q);
+        const d64 = jpeg(src, small ? 80 : 320, small ? 45 : 180, small ? 0.7 : (c.q || RET_Q));
         if (!d64) return;
         c.busy = true; c.busyAt = now;
         // ภาพเล็กไม่นับเวลา: ภาพหลักถัดไปส่งต่อได้ทันที ไม่หยุดภาพหลัก
