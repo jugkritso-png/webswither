@@ -81,7 +81,10 @@
         if (!c.ok) return;
         if (msg.t === 'ack') { c.busy = false; return; }
         if (msg.t === 'info') {
-          c.info = { rssi: Math.max(-120, Math.min(0, msg.rssi | 0)), ip: /^[0-9.]{7,15}$/.test(msg.ip) ? msg.ip : '', up: Math.max(0, msg.up | 0), heap: Math.max(0, msg.heap | 0), at: Date.now() };
+          c.info = { rssi: Math.max(-120, Math.min(0, msg.rssi | 0)), ip: /^[0-9.]{7,15}$/.test(msg.ip) ? msg.ip : '', up: Math.max(0, msg.up | 0), heap: Math.max(0, msg.heap | 0), bat: Number.isInteger(msg.bat) && msg.bat >= 0 && msg.bat <= 100 ? msg.bat : null, bv: Math.max(0, Math.min(5000, msg.bv | 0)), at: Date.now() };
+          // แบตอ่อน: เตือนครั้งเดียวต่อรอบ (≤15%) · ชาร์จกลับขึ้นเกิน 25% แล้วเตือนใหม่ได้
+          if (c.info.bat != null && c.info.bat <= 15 && !c.batWarned) { c.batWarned = true; const d = this.dev(c); toast(`🔋 แบตบอร์ด ${d?.name || c.name} เหลือ ${c.info.bat}%`, 'warn', 6000); }
+          if (c.info.bat == null || c.info.bat > 25) c.batWarned = false;
           if (this.render) this.render();
           return;
         }
@@ -387,11 +390,11 @@
             const live = [...hw.conns.values()].filter(c => c.ok);
             const bars = r => r >= -55 ? 4 : r >= -65 ? 3 : r >= -75 ? 2 : r > -120 ? 1 : 0;
             const upTxt = u => u >= 3600 ? `${Math.floor(u / 3600)} ชม. ${Math.floor(u / 60) % 60} น.` : `${Math.floor(u / 60)} น.`;
-            $('.hw-table', modal).innerHTML = live.length ? `<h4 class="hw-h">สถานะบอร์ด</h4><table class="hw-tbl"><thead><tr><th>บอร์ด</th><th>โหมด</th><th>สัญญาณ Wi-Fi</th><th>IP</th><th>เฟิร์มแวร์</th><th>ทำงานมา</th></tr></thead><tbody>${live.map(c => {
+            $('.hw-table', modal).innerHTML = live.length ? `<h4 class="hw-h">สถานะบอร์ด</h4><table class="hw-tbl"><thead><tr><th>บอร์ด</th><th>โหมด</th><th>สัญญาณ Wi-Fi</th><th>IP</th><th>แบต</th><th>เฟิร์มแวร์</th><th>ทำงานมา</th></tr></thead><tbody>${live.map(c => {
               const d = hw.dev(c), i = c.info, b = i ? bars(i.rssi) : 0, calling = c.callAt && Date.now() - c.callAt < 15000;
               return `<tr${calling ? ' class="is-call"' : ''}><td>${esc(d?.name || c.name)}${calling ? ' <b class="hw-call">เรียก!</b>' : ''}</td><td>${esc(MODES[d?.mode] || '')}</td>`
                 + `<td>${i ? `<span class="hw-bars b${b}" aria-hidden="true"><i></i><i></i><i></i><i></i></span> <span class="mono">${i.rssi} dBm</span>${b <= 1 ? ' <span class="note">อ่อน</span>' : ''}` : '<span class="note">—</span>'}</td>`
-                + `<td class="mono">${esc(i?.ip || c.ip)}</td><td class="mono">${esc(c.fw ? 'v' + c.fw : '—')}${hw.fwUpdatable(c) ? ' <span class="note">มีรุ่นใหม่</span>' : ''}</td><td>${i ? upTxt(i.up) : '—'}</td></tr>`;
+                + `<td class="mono">${esc(i?.ip || c.ip)}</td><td>${i && i.bat != null ? `<span class="mono${i.bat <= 15 ? ' hw-low' : ''}" title="${(i.bv / 1000).toFixed(2)} V">${i.bat}%</span>` : '<span class="note" title="ไม่ได้ต่อแบต หรือยังไม่เปิด BATTERY ในหน้าตั้งค่าบอร์ด">—</span>'}</td><td class="mono">${esc(c.fw ? 'v' + c.fw : '—')}${hw.fwUpdatable(c) ? ' <span class="note">มีรุ่นใหม่</span>' : ''}</td><td>${i ? upTxt(i.up) : '—'}</td></tr>`;
             }).join('')}</tbody></table>` : '';
             const pend = [...hw.conns.values()].filter(c => !c.ok && c.code);
             const list = devices();

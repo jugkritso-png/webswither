@@ -123,6 +123,9 @@ function board(port) {
     dev.send({ t: 'info', rssi: -58, ip: '192.168.1.41', up: 3725, heap: 120000 }); await sleep(300);
     const row = await p.textContent('.hw-tbl tbody').catch(() => '');
     ok('status table shows signal, IP and uptime', /-58 dBm/.test(row) && /192\.168\.1\.41/.test(row) && /1 ชม\. 2 น\./.test(row), row.replace(/\s+/g, ' ').slice(0, 120));
+    dev.send({ t: 'info', rssi: -58, ip: '192.168.1.41', up: 3730, heap: 120000, bat: 12, bv: 3480 }); await sleep(300);
+    const row2 = await p.textContent('.hw-tbl tbody').catch(() => '');
+    ok('battery % in status table + low-battery toast', /12%/.test(row2) && !!(await p.$('.hw-tbl .hw-low')) && await p.evaluate(() => [...document.querySelectorAll('.toast')].some(t => /แบตบอร์ด.*12%/.test(t.textContent))), row2.replace(/\s+/g, ' ').slice(0, 140));
 
     // ข้อความขึ้นจอ
     await p.fill('.hw-msg input', 'อีก 1 นาที เข้าโฆษณา'); await p.click('.hw-send');

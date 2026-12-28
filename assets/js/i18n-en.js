@@ -3442,6 +3442,10 @@
     "สัญญาณ Wi-Fi": "Wi-Fi signal",
     "เฟิร์มแวร์": "Firmware",
     "ทำงานมา": "Uptime",
-    "ไฟ Tally: แตะจอ = เรียกผู้กำกับ (แอปขึ้นแจ้งเตือนพร้อมชื่อกล้อง) · ตารางสถานะบอร์ดในหน้าจัดการอุปกรณ์บอกสัญญาณ Wi-Fi, IP, เวอร์ชันเฟิร์มแวร์ และเวลาทำงานของทุกบอร์ด": "Tally: tap the screen to call the director (the app shows an alert with the camera name) · the board status table in the device manager shows each board's Wi-Fi signal, IP, firmware version and uptime"
+    "ไฟ Tally: แตะจอ = เรียกผู้กำกับ (แอปขึ้นแจ้งเตือนพร้อมชื่อกล้อง) · ตารางสถานะบอร์ดในหน้าจัดการอุปกรณ์บอกสัญญาณ Wi-Fi, IP, เวอร์ชันเฟิร์มแวร์ และเวลาทำงานของทุกบอร์ด": "Tally: tap the screen to call the director (the app shows an alert with the camera name) · the board status table in the device manager shows each board's Wi-Fi signal, IP, firmware version and uptime",
+    "แบต": "Battery",
+    "🔋 แบตบอร์ด {} เหลือ {}%": "🔋 Board {1} battery at {2}%",
+    "ไม่ได้ต่อแบต หรือยังไม่เปิด BATTERY ในหน้าตั้งค่าบอร์ด": "No battery wired, or BATTERY is off in the board's settings",
+    "แบตเตอรี่ (ตัวเลือก): ต่อตัวต้านทาน 100k สองตัวแบ่งแรงดันจากขั้วบวกแบตเข้าขา IO35 (ช่อง P3) แล้วแตะจอค้าง 3 วินาที → เปิด BATTERY — มุมขวาบนของจอขึ้นเปอร์เซ็นต์แบต ตารางสถานะในแอปก็แสดงด้วย และแอปเตือนเมื่อแบตเหลือไม่ถึง 15%": "Battery (optional): wire two 100k resistors as a divider from the battery + to IO35 (P3 connector), then hold the screen 3 seconds → turn on BATTERY. The top-right corner shows the battery %, the app's status table shows it too, and the app warns below 15%",
   });
 })(window.WebMix = window.WebMix || {});

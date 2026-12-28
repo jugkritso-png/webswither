@@ -561,6 +561,52 @@ void otaReply(bool ok, const String &e) {
   send(d);
 }
 
+// ---------------- แบตเตอรี่ (ตัวเลือก) ----------------
+// ต่อวงจรแบ่งแรงดัน 100k/100k จากขั้วบวกแบต → IO35 (ช่อง P3) แล้วเปิด BATTERY ในหน้าตั้งค่า
+// IO35 เป็นขา ADC1 อ่านได้แม้เปิด Wi-Fi · ไม่ได้ต่อสายไว้ = ปิดตัวเลือกนี้ (ขาลอยอ่านค่ามั่ว)
+#define BAT_PIN 35
+#define BAT_DIV 2.0f
+bool batOn = false;
+float batMv = 0;      // แรงดันแบตแบบกรองแล้ว (mV)
+int batPct = -1;      // -1 = ไม่มีข้อมูล
+uint32_t batAt = 0, batDrawAt = 0;
+int batPercent(float mv) {
+  // กราฟแรงดัน LiPo 1 เซลล์ขณะจ่ายไฟเบา ๆ (ประมาณ)
+  static const int V[] = {3300, 3450, 3550, 3650, 3720, 3780, 3850, 3930, 4020, 4110, 4180};
+  if (mv <= V[0]) return 0;
+  for (int i = 1; i < 11; i++)
+    if (mv < V[i]) return (i - 1) * 10 + (int)(10 * (mv - V[i - 1]) / (V[i] - V[i - 1]));
+  return 100;
+}
+void batLoop() {
+  if (!batOn) { batPct = -1; return; }
+  if (millis() - batAt < 1000) return;
+  batAt = millis();
+  uint32_t sum = 0;
+  for (int i = 0; i < 16; i++) sum += analogReadMilliVolts(BAT_PIN);
+  float mv = sum / 16.0f * BAT_DIV;
+  if (mv < 2500 || mv > 4500) { batPct = -1; batMv = 0; return; }  // ไม่ได้ต่อ / ค่าผิดปกติ
+  batMv = batMv > 0 ? batMv * 0.85f + mv * 0.15f : mv;
+  int p = batPercent(batMv);
+  // กันตัวเลขกระโดดไปมา: เปลี่ยนเมื่อต่างเกิน 1%
+  if (batPct < 0 || abs(p - batPct) > 1) batPct = p;
+}
+// ไอคอนแบตมุมขวาบน วาดซ้ำทุกครึ่งวินาที (จอหลายโหมดวาดทับบริเวณนี้ได้)
+void drawBattery() {
+  if (batPct < 0 || millis() - batDrawAt < 500) return;
+  batDrawAt = millis();
+  const int x = W - 52, y = 2, w = 50, h = 14;
+  uint16_t col = batPct <= 15 ? C_RED : batPct <= 30 ? C_AMBER : C_GREEN;
+  tft.fillRect(x, y, w, h, C_BG);
+  tft.drawRect(x + 1, y + 2, 20, 10, C_TEXT);
+  tft.fillRect(x + 21, y + 5, 2, 4, C_TEXT);
+  int fw = constrain(batPct * 18 / 100, 1, 18);
+  if (batPct > 15 || (millis() / 500) % 2) tft.fillRect(x + 2, y + 3, fw, 8, col);
+  tft.setTextDatum(ML_DATUM);
+  tft.setTextColor(batPct <= 15 ? C_RED : C_TEXT, C_BG);
+  tft.drawString(String(batPct) + "%", x + 25, y + 7, 1);
+}
+
 // ---------------- หน้าตั้งค่าบนบอร์ด (แตะค้าง 3 วินาที) ----------------
 static const int NMODES = 7;
 static const char *const MODES[] = {"tally", "control", "status", "audio", "return", "clock", "multi"};
@@ -571,7 +617,7 @@ int modeIndex() {
   return 0;
 }
 void drawSettings() {
-  if (!changed(0, mix(mixs(mixs(1234, mode), WiFi.localIP().toString()), bright))) return;
+  if (!changed(0, mix(mix(mix(mixs(mixs(1234, mode), WiFi.localIP().toString()), bright), batOn), batPct))) return;
   tft.fillScreen(C_BG);
   tft.fillRect(0, 0, W, 30, C_PANEL);
   tft.setTextDatum(ML_DATUM);
@@ -580,16 +626,17 @@ void drawSettings() {
   tft.setTextColor(C_MUTED, C_BG);
   tft.drawString(devName + "  (" + devId + ")", 10, 42, 2);
   tft.drawString("IP " + WiFi.localIP().toString() + "  WebMix " + (hostPort ? hostIp.toString() + ":" + hostPort : String("-")) + "  v" FW_VERSION, 10, 60, 1);
-  const char *labels[] = {"MODE", "BRIGHT", "UNPAIR", "WI-FI", "BACK"};
-  String vals[] = {MODE_NAMES[modeIndex()], String(bright) + "%", devKey.length() ? "paired" : "-", WiFi.SSID(), ""};
-  for (int i = 0; i < 5; i++) {
-    int y = 76 + i * 32;
-    tft.fillRoundRect(6, y, W - 12, 28, 5, i == 4 ? C_BLUE : C_PANEL);
+  const char *labels[] = {"MODE", "BRIGHT", "BATTERY", "UNPAIR", "WI-FI", "BACK"};
+  String bv = !batOn ? String("off (IO35)") : batPct < 0 ? String("on - no reading") : String(batPct) + "%  " + String(batMv / 1000.0f, 2) + " V";
+  String vals[] = {MODE_NAMES[modeIndex()], String(bright) + "%", bv, devKey.length() ? "paired" : "-", WiFi.SSID(), ""};
+  for (int i = 0; i < 6; i++) {
+    int y = 72 + i * 28;
+    tft.fillRoundRect(6, y, W - 12, 25, 5, i == 5 ? C_BLUE : C_PANEL);
     tft.setTextDatum(ML_DATUM);
-    tft.setTextColor(C_TEXT, i == 4 ? C_BLUE : C_PANEL);
-    tft.drawString(labels[i], 16, y + 14, 2);
+    tft.setTextColor(C_TEXT, i == 5 ? C_BLUE : C_PANEL);
+    tft.drawString(labels[i], 16, y + 13, 2);
     tft.setTextDatum(MR_DATUM);
-    tft.drawString(vals[i], W - 16, y + 14, 2);
+    tft.drawString(vals[i], W - 16, y + 13, 2);
   }
 }
 
@@ -610,6 +657,7 @@ void draw() {
   else if (mode == "clock") drawClock();
   else if (mode == "multi") drawMulti();
   else drawAudio();
+  drawBattery();
   if (blinkUntil) {
     bool on = blinkUntil > millis() && (millis() / 250) % 2;
     tft.drawRect(0, 0, W, H, on ? C_TEXT : C_BG);
@@ -898,8 +946,8 @@ void onPress(int x, int y) {
 }
 void onRelease(int x, int y, bool wasLong) {
   if (settingsOpen) {
-    if (y < 76) return;
-    int i = (y - 76) / 32;
+    if (y < 72) return;
+    int i = (y - 72) / 28;
     if (i == 0) {
       String m = MODES[(modeIndex() + 1) % NMODES];
       if (phase == P_RUN && cli.connected()) {
@@ -914,16 +962,21 @@ void onRelease(int x, int y, bool wasLong) {
     } else if (i == 1) {
       setBright(bright >= 100 ? 30 : bright + 35);
     } else if (i == 2) {
+      batOn = !batOn;
+      batMv = 0;
+      batAt = 0;
+      prefs.putBool("bat", batOn);
+    } else if (i == 3) {
       devKey = "";
       prefs.remove("key");
       cli.stop();
       settingsOpen = false;
-    } else if (i == 3) {
+    } else if (i == 4) {
       screenMessage("Wi-Fi setup", "Restarting...", "Scan the QR code on the next screen");
       WiFiManager wm;
       wm.resetSettings();
       ESP.restart();
-    } else if (i == 4) {
+    } else if (i == 5) {
       openSettings(false);
       return;
     }
@@ -1074,6 +1127,8 @@ void setup() {
     prefs.putString("appass", apPass);
   }
   savedBright = prefs.getInt("bright", 80);
+  batOn = prefs.getBool("bat", false);
+  analogSetPinAttenuation(BAT_PIN, ADC_11db);
   setBright(savedBright);
 
   screenMessage("Starting", "Touch and hold the screen now", "to set up Wi-Fi");
@@ -1114,13 +1169,14 @@ void loop() {
   if (cli.connected() && millis() - lastPing > 5000) {
     lastPing = millis();
     // ping + สถานะบอร์ดให้แอปแสดง: สัญญาณ Wi-Fi · IP · เวลาทำงาน · หน่วยความจำว่าง
-    char b[160];
-    snprintf(b, sizeof b, "{\"t\":\"info\",\"rssi\":%d,\"ip\":\"%s\",\"up\":%lu,\"heap\":%u,\"ch\":%d}\n", WiFi.RSSI(), WiFi.localIP().toString().c_str(),
-             (unsigned long)(millis() / 1000), (unsigned)ESP.getFreeHeap(), WiFi.channel());
+    char b[192];
+    snprintf(b, sizeof b, "{\"t\":\"info\",\"rssi\":%d,\"ip\":\"%s\",\"up\":%lu,\"heap\":%u,\"ch\":%d,\"bat\":%d,\"bv\":%d}\n", WiFi.RSSI(),
+             WiFi.localIP().toString().c_str(), (unsigned long)(millis() / 1000), (unsigned)ESP.getFreeHeap(), WiFi.channel(), batPct, (int)batMv);
     cli.print(b);
   }
   if (otaOn && !cli.connected()) { Update.abort(); otaOn = false; forceRedraw(); }
   if (!otaOn) touchLoop();
+  batLoop();
   static uint32_t lastDraw = 0;
   if (millis() - lastDraw > 60) {
     lastDraw = millis();

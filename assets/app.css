@@ -3576,3 +3576,4 @@ html.is-card-drag, html.is-card-drag * { cursor: grabbing !important; }
 .hw-bars i:nth-child(1) { height: 3px; } .hw-bars i:nth-child(2) { height: 5px; } .hw-bars i:nth-child(3) { height: 8px; } .hw-bars i:nth-child(4) { height: 11px; }
 .hw-bars.b1 i:nth-child(-n+1), .hw-bars.b2 i:nth-child(-n+2), .hw-bars.b3 i:nth-child(-n+3), .hw-bars.b4 i { background: #2ecc71; }
 .hw-bars.b1 i:nth-child(1) { background: #e74c3c; }
+.hw-low { color: var(--danger, #e5484d); font-weight: 600; }
