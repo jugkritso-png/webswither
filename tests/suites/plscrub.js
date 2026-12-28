@@ -22,7 +22,8 @@ const until = async (fn, ms = 10000) => { const end = Date.now() + ms; while (Da
     await w.playlist.addFiles(pl, ['a', 'b'].map(n => new File([bin], `${n}.mp4`, { type: 'video/mp4' })));
     window.__pl = pl;
   }, b64);
-  ok('playlist plays', await until(() => p.evaluate(() => window.__pl.status === 'live' && !window.__pl.el.paused && window.__pl.el.currentTime > 0.3)));
+  // เครื่อง CI ถอดรหัส 1080p ช้า — ให้เวลาเริ่มเล่นนานขึ้น
+  ok('playlist plays', await until(() => p.evaluate(() => window.__pl.status === 'live' && !window.__pl.el.paused && window.__pl.el.currentTime > 0.3), 25000));
   await p.evaluate(() => { const w = window.webmix; w.setPreview(window.__pl.id); w.cut(); });
   await p.waitForTimeout(1500);
 

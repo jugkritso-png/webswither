@@ -6,10 +6,15 @@
   'use strict';
   const { $, esc, store, toast } = WM;
 
-  const MODES = { tally: 'ไฟ Tally', control: 'แผงปุ่มสลับภาพ', status: 'จอสถานะ', audio: 'รีโมตเสียง' };
+  const MODES = { tally: 'ไฟ Tally', control: 'แผงปุ่มสลับภาพ', status: 'จอสถานะ', audio: 'รีโมตเสียง', return: 'ดูภาพ Return', clock: 'นาฬิกาพิธีกร', multi: 'ภาพรวมกล้อง' };
   // คำสั่งที่แต่ละโหมดสั่งได้ — Tally / จอสถานะ ดูอย่างเดียว · ไม่มีคำสั่งเริ่ม/หยุดไลฟ์ (กันกดพลาด)
-  const ALLOW = { tally: [], status: [], control: ['pvw', 'take', 'cut', 'auto', 'ftb', 'ovl', 'macro', 'rec'], audio: ['mute', 'mg', 'pad', 'talk'] };
+  const ALLOW = { tally: [], status: [], return: [], clock: [], multi: ['call'], control: ['pvw', 'take', 'cut', 'auto', 'ftb', 'ovl', 'macro', 'rec'], audio: ['mute', 'mg', 'pad', 'talk'] };
   const N = 8;
+  // ภาพ Return: JPEG 320×180 (ภาพเล็ก 80×45 ทุก 5 ภาพ) ส่งทีละภาพ รอบอร์ดตอบ ack ก่อนส่งภาพถัดไป
+  const RET_MIN_MS = 200, RET_WAIT_MS = 1500, RET_Q = 0.6;
+  // อัปเดตเฟิร์มแวร์: ไฟล์ app.bin จากหน้าเว็บของโปรเจกต์ (สร้างโดย CI) · ส่งทีละ 3 KB ผ่านทางเดิม
+  const FW_BASE = 'https://jugkritso-png.github.io/webswither/firmware/', OTA_CHUNK = 3072;
+  const verNum = v => String(v || '0').split('.').map(x => +x || 0).reduce((a, x) => a * 1000 + x, 0);
 
   WM.createHwLink = function (studio) {
     const devices = () => { const d = store.get('hwDevices', []); return Array.isArray(d) ? d.slice(0, 16) : []; };
@@ -21,6 +26,9 @@
       ws: null, status: 'off', error: '', port: 0, ip: '', retry: null,
       conns: new Map(),   // conn → { conn, ip, id, name, fw, ok, code, sent: Map(key→hash), last }
       msg: '', msgSeq: 0, lastSt: '', timer: null, render: null,
+      // นาฬิกาพิธีกร: name ช่วงปัจจุบัน · next ช่วงถัดไป · dur วินาที · left วินาทีที่เหลือตอนหยุด · endAt เวลาสิ้นสุดตอนเดิน
+      clock: { name: '', next: '', dur: 0, left: 0, endAt: 0 },
+      fwBase: FW_BASE, fwLatest: {},  // var → { version, at }
 
       url: '',  // ชุดทดสอบตั้งที่อยู่ Gateway เองได้
       gwUrl() { return this.url || studio.gatewayUrl(); },
@@ -58,6 +66,8 @@
       onDevice(c, msg) {
         if (msg.t === 'hello') {
           c.id = safeId(msg.id); c.name = String(msg.name || c.id).slice(0, 32); c.fw = String(msg.fw || '').slice(0, 16);
+          c.variant = /^[a-z0-9]{2,16}$/.test(msg.var) ? msg.var : 'cyd';
+          this.checkFw(c.variant);
           if (!c.id) return;
           const d = devices().find(x => x.id === c.id);
           if (d && typeof msg.key === 'string' && msg.key.length >= 16 && msg.key === d.key) { this.welcome(c, d); return; }
@@ -69,6 +79,9 @@
           return;
         }
         if (!c.ok) return;
+        if (msg.t === 'ack') { c.busy = false; return; }
+        if (msg.t === 'view') { c.view = msg.s === 'pvw' ? 'pvw' : 'pgm'; c.sent.delete('rn'); c.sent.delete('rx'); this.push(c, false); return; }
+        if (msg.t === 'otn' || msg.t === 'ota') { this.otaStep(c, msg); return; }
         if (msg.t === 'cmd') this.command(c, msg);
         else if (msg.t === 'mode') { const d = this.dev(c); if (d && MODES[msg.m]) { this.update(d.id, { mode: msg.m }); } }
       },
@@ -101,7 +114,25 @@
         for (const c of this.conns.values()) if (c.ok && c.id === id) { this.sendTo(c, { t: 'cfg', name: d.name, mode: d.mode, bright: d.bright ?? 80 }); c.sent = new Map(); c.last = ''; this.push(c, true); }
         this.changed();
       },
+      // เรียกตากล้อง: บอร์ด Tally / Return ที่ผูกกับกล้องนี้กะพริบ
+      call(inputId) {
+        let n = 0;
+        for (const c of this.conns.values()) { const d = c.ok && this.dev(c); if (d && d.input === inputId && (d.mode === 'tally' || d.mode === 'return')) { this.sendTo(c, { t: 'blink' }); n++; } }
+        return n;
+      },
       identify(id) { for (const c of this.conns.values()) if (c.ok && c.id === id) this.sendTo(c, { t: 'blink' }); },
+      clockLeft(now = Date.now()) { const k = this.clock; return k.endAt ? Math.ceil((k.endAt - now) / 1000) : k.left; },
+      setClock(patch) {
+        const k = this.clock;
+        if (patch.name !== undefined) k.name = String(patch.name).trim().slice(0, 40);
+        if (patch.next !== undefined) k.next = String(patch.next).trim().slice(0, 40);
+        if (patch.min !== undefined) { const sec = Math.round(Math.max(0, Math.min(600, +patch.min || 0)) * 60); k.dur = sec; k.left = sec; k.endAt = 0; }
+        if (patch.run === true && k.dur && !k.endAt) k.endAt = Date.now() + k.left * 1000;
+        if (patch.run === false && k.endAt) { k.left = this.clockLeft(); k.endAt = 0; }
+        if (patch.reset) { k.left = k.dur; k.endAt = 0; }
+        if (patch.add) { if (k.endAt) k.endAt += patch.add * 1000; else k.left += patch.add; }
+        this.tick(); this.changed();
+      },
       setMessage(text) {
         this.msg = String(text || '').trim().slice(0, 80); this.msgSeq++;
         for (const c of this.conns.values()) if (c.ok) this.push(c, false);
@@ -122,6 +153,7 @@
           case 'pad': { const pc = studio.padChannel(); if (pc && pc.pads[n]) run('sfx', { v: studio.chanKey(pc), i: n }); break; }
           case 'mg': { const g = studio.mixPro.mgs[n]; if (g) { g.on = !g.on; studio.mixPro.saveGroups(); studio.mixPro.reapplyAll(); studio.renderMixer(); } break; }
           case 'talk': studio.mixPro.talk(!!m.v); break;
+          case 'call': { const inp = studio.inputs[n]; if (inp) this.call(inp.id); break; }
         }
         this.tick();
       },
@@ -143,7 +175,8 @@
           ch: chans.map(c => [c.muted ? 1 : 0, Math.round(c.level || -90)]),
           mg: studio.mixPro.mgs.map(g => g.on ? 1 : 0),
           pd: pc ? pc.pads.slice(0, N).map((p, i) => !p ? 0 : pc.playingPad(i) ? 2 : 1) : [],
-          tk: !!studio.remoteCtl?.hostTalking, ms: this.msg ? this.msgSeq : 0
+          tk: !!studio.remoteCtl?.hostTalking, ms: this.msg ? this.msgSeq : 0,
+          ...(this.clock.dur ? { ck: this.clockLeft(now), cd: this.clock.dur, cr: !!this.clock.endAt } : {})
         };
       },
       labels(d) {
@@ -167,7 +200,18 @@
           for (let k = 0; k < N; k++) L.push([`pd${k}`, pc?.pads[k]?.name || '', 76, 18, 14]);
           studio.mixPro.mgs.forEach((g, k) => L.push([`mg${k}`, g.name, 76, 18, 14]));
         }
-        if (d.mode === 'tally' || d.mode === 'status') L.push(['msg', this.msg, 300, 48, 28]);
+        if (d.mode === 'multi') studio.inputs.concat(Array(N).fill(null)).slice(0, N).forEach((i, k) => L.push([`in${k}`, i ? i.name : '', 76, 36, 15]));
+        if (d.mode === 'return') {
+          const pgm = studio.inputs.find(i => studio.isOnAir(i.id)), pvw = studio.byId(studio.state.previewId);
+          const mine = d.input && pgm && pgm.id === d.input;
+          L.push(['rn', mine ? 'กล้องคุณกำลังออกอากาศ' : pgm ? `PGM: ${pgm.name}` : 'ยังไม่มีภาพออกอากาศ', 180, 26, 17]);
+          L.push(['rx', pvw ? `ถัดไป: ${pvw.name}` : '', 180, 22, 14]);
+        }
+        if (d.mode === 'clock') {
+          L.push(['cs', this.clock.name || 'นาฬิกาพิธีกร', 230, 24, 17]);
+          L.push(['cx', this.clock.next ? `ถัดไป: ${this.clock.next}` : '', 300, 48, 24]);
+        }
+        if (d.mode === 'tally' || d.mode === 'status' || d.mode === 'clock') L.push(['msg', this.msg, 300, 48, 28]);
         return L;
       },
       push(c, force) {
@@ -180,13 +224,78 @@
           this.sendTo(c, { t: 'bm', k, ...bitmap(text, w, h, size) });
         }
         const st = this.snapshot();
-        if (d.mode === 'tally') { const inp = studio.byId(d.input); st.ts = !inp ? 'off' : studio.isOnAir(inp.id) ? 'pgm' : inp.id === studio.state.previewId ? 'pvw' : 'off'; st.tn = inp ? studio.inputs.indexOf(inp) + 1 : 0; }
+        if (d.mode === 'tally' || d.mode === 'return') { const inp = studio.byId(d.input); st.ts = !inp ? 'off' : studio.isOnAir(inp.id) ? 'pgm' : inp.id === studio.state.previewId ? 'pvw' : 'off'; st.tn = inp ? studio.inputs.indexOf(inp) + 1 : 0; }
         const j = JSON.stringify(st);
         if (!force && j === c.last) return;
         c.last = j;
         this.sendTo(c, { t: 'st', ...st });
       },
-      tick() { for (const c of this.conns.values()) if (c.ok) this.push(c, false); },
+      tick() { for (const c of this.conns.values()) if (c.ok) { this.push(c, false); this.frame(c); } },
+
+      // ---- ภาพ Return ----
+      frame(c) {
+        const d = this.dev(c), now = performance.now();
+        if (!d || d.mode !== 'return' || c.ota) return;
+        if (c.busy && now - c.busyAt < RET_WAIT_MS) return;
+        if (now - (c.frameAt || 0) < RET_MIN_MS) return;
+        const pgm = studio.pgmCanvas, pvw = studio.pvwCanvas;
+        c.fn = (c.fn || 0) + 1;
+        const small = c.fn % 5 === 0;
+        const src = small ? (c.view === 'pvw' ? pgm : pvw) : (c.view === 'pvw' ? pvw : pgm);
+        const d64 = jpeg(src, small ? 80 : 320, small ? 45 : 180, small ? 0.7 : RET_Q);
+        if (!d64) return;
+        c.busy = true; c.busyAt = c.frameAt = now;
+        this.sendTo(c, { t: 'jpg', s: small ? 'sm' : 'big', d: d64 });
+      },
+
+      // ---- อัปเดตเฟิร์มแวร์ผ่าน Wi-Fi ----
+      async checkFw(variant, force) {
+        const have = this.fwLatest[variant];
+        if (have && !force && Date.now() - have.at < 600000) return have.version;
+        this.fwLatest[variant] = { version: have?.version || '', at: Date.now() };
+        try {
+          const r = await fetch(`${this.fwBase}${variant}/manifest.json`, { cache: 'no-store' });
+          const m = r.ok ? await r.json() : null;
+          if (m && /^[0-9.]{1,16}$/.test(m.version)) { this.fwLatest[variant].version = m.version; this.changed(); }
+        } catch (e) { /* ออฟไลน์ — ไม่ขึ้นปุ่มอัปเดต */ }
+        return this.fwLatest[variant].version;
+      },
+      fwUpdatable(c) { const v = this.fwLatest[c.variant]?.version; return !!(c.ok && c.fw && v && verNum(v) > verNum(c.fw)); },
+      async otaStart(id) {
+        const c = [...this.conns.values()].find(x => x.ok && x.id === id);
+        if (!c || c.ota) return;
+        c.ota = { state: 'download', pct: 0 }; this.changed();
+        try {
+          const r = await fetch(`${this.fwBase}${c.variant}/app.bin`, { cache: 'no-store' });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const buf = new Uint8Array(await r.arrayBuffer());
+          // ไฟล์โปรแกรม ESP32 ขึ้นต้นด้วย 0xE9 — กันส่งไฟล์ผิด (หน้า 404 ฯลฯ) ลงบอร์ด
+          if (buf.length < 100000 || buf.length > 1900000 || buf[0] !== 0xE9) throw new Error('ไฟล์เฟิร์มแวร์ไม่ถูกต้อง');
+          c.ota = { state: 'send', pct: 0, buf, at: Date.now() };
+          this.sendTo(c, { t: 'ota', size: buf.length });
+        } catch (e) {
+          c.ota = null; toast(`ดาวน์โหลดเฟิร์มแวร์ไม่สำเร็จ: ${e.message}`, 'error');
+        }
+        this.changed();
+      },
+      otaStep(c, msg) {
+        const o = c.ota;
+        if (!o || !o.buf) return;
+        if (msg.t === 'otn') {
+          const off = Math.max(0, msg.o | 0);
+          if (off >= o.buf.length) return;
+          const part = o.buf.subarray(off, off + OTA_CHUNK);
+          let bin = ''; for (const b of part) bin += String.fromCharCode(b);
+          this.sendTo(c, { t: 'otc', o: off, d: btoa(bin) });
+          const pct = Math.floor((off + part.length) * 100 / o.buf.length);
+          if (pct !== o.pct) { o.pct = pct; this.changed(); }
+          return;
+        }
+        c.ota = null;
+        if (msg.ok) toast(`อัปเดตเฟิร์มแวร์ “${c.name}” แล้ว — บอร์ดกำลังเริ่มใหม่`, 'success');
+        else toast(`อัปเดตเฟิร์มแวร์ “${c.name}” ไม่สำเร็จ: ${String(msg.e || '').slice(0, 80)}`, 'error');
+        this.changed();
+      },
       changed() { if (this.render) this.render(); },
       online(id) { return [...this.conns.values()].some(c => c.ok && c.id === id); }
     };
@@ -218,6 +327,20 @@
       return { w, h, d: btoa(bin) };
     }
 
+    // ---- ภาพจาก canvas → JPEG base64 (ย่อพอดีกรอบ ขอบดำ) ----
+    let jc = null;
+    function jpeg(src, w, h, q) {
+      if (!src || !src.width || !src.height) return '';
+      if (!jc) jc = document.createElement('canvas');
+      jc.width = w; jc.height = h;
+      const g = jc.getContext('2d');
+      g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+      const s = Math.min(w / src.width, h / src.height), dw = Math.round(src.width * s), dh = Math.round(src.height * s);
+      try { g.drawImage(src, (w - dw) >> 1, (h - dh) >> 1, dw, dh); } catch (e) { return ''; }
+      const url = jc.toDataURL('image/jpeg', q);
+      return url.slice(url.indexOf(',') + 1);
+    }
+
     // ส่งสถานะ ~10 ครั้ง/วินาที เฉพาะตอนมีอุปกรณ์ต่ออยู่
     hw.timer = setInterval(() => { if (hw.conns.size) hw.tick(); }, 100);
     // เริ่มเองเมื่อมีอุปกรณ์จับคู่ไว้แล้ว
@@ -230,7 +353,11 @@
       const body = `<div class="hw">
         <div class="hw-st"></div>
         <div class="hw-list"></div>
-        <div class="hw-msg"><label class="field"><span>ข้อความขึ้นจอ (โหมด Tally และจอสถานะ)</span><div class="hw-row"><input class="input" maxlength="80" placeholder="เช่น อีก 1 นาที · เข้าโฆษณา"><button type="button" class="btn btn-sm hw-send">ส่ง</button><button type="button" class="btn btn-sm hw-clear">ล้าง</button></div></label></div>
+        <div class="hw-clock"><h4 class="hw-h">นาฬิกาพิธีกร</h4>
+          <div class="hw-row"><input class="input hw-ck-name" maxlength="40" placeholder="ช่วงนี้ เช่น สัมภาษณ์แขก" aria-label="ชื่อช่วง"><input class="input hw-ck-min" type="number" min="0" max="600" step="0.5" placeholder="นาที" aria-label="ความยาว (นาที)" style="width:80px"><input class="input hw-ck-next" maxlength="40" placeholder="ช่วงถัดไป" aria-label="ช่วงถัดไป"><button type="button" class="btn btn-sm hw-ck-set">ตั้ง</button></div>
+          <div class="hw-row"><span class="mono hw-ck-left">--:--</span><button type="button" class="btn btn-sm hw-ck-run">เริ่ม</button><button type="button" class="btn btn-sm" data-ck="reset">เริ่มใหม่</button><button type="button" class="btn btn-sm" data-ck="-60">−1 นาที</button><button type="button" class="btn btn-sm" data-ck="60">+1 นาที</button></div>
+        </div>
+        <div class="hw-msg"><label class="field"><span>ข้อความขึ้นจอ (โหมด Tally, จอสถานะ และนาฬิกาพิธีกร)</span><div class="hw-row"><input class="input" maxlength="80" placeholder="เช่น อีก 1 นาที · เข้าโฆษณา"><button type="button" class="btn btn-sm hw-send">ส่ง</button><button type="button" class="btn btn-sm hw-clear">ล้าง</button></div></label></div>
         <p class="note">ยังไม่มีบอร์ด? ติดตั้งโปรแกรมลงบอร์ด ESP32-2432S028 ผ่านเบราว์เซอร์ Chrome / Edge ได้ที่ <a href="${esc(studio.flashUrl())}" target="_blank" rel="noopener">หน้าติดตั้งโปรแกรมลงบอร์ด</a> · ครั้งแรกจอบอร์ดขึ้น QR โค้ด ให้สแกนด้วยมือถือเพื่อต่อ Wi-Fi ของบอร์ด แล้วสแกนอีกอันเพื่อเลือก Wi-Fi ของคุณ (ต้องอยู่วงเดียวกับเครื่องนี้)</p>
       </div>`;
       studio.dialog({
@@ -244,6 +371,12 @@
                 : hw.status === 'error' ? `<span class="hw-dot bad"></span>${esc(hw.error)}` : '<span class="hw-dot"></span>กำลังเปิดช่องรับอุปกรณ์…';
             const pend = [...hw.conns.values()].filter(c => !c.ok && c.code);
             const list = devices();
+            const fwCell = d => {
+              const c = [...hw.conns.values()].find(x => x.ok && x.id === d.id);
+              if (!c || !c.fw) return '';
+              if (c.ota) return `<span class="note hw-fw">${c.ota.state === 'download' ? 'กำลังดาวน์โหลดเฟิร์มแวร์…' : `กำลังอัปเดต ${c.ota.pct}%`}</span>`;
+              return hw.fwUpdatable(c) ? `<button type="button" class="btn btn-sm" data-ota title="อัปเดตผ่าน Wi-Fi ไม่ต้องเสียบสาย">อัปเดตเป็น v${esc(hw.fwLatest[c.variant].version)}</button>` : `<span class="note hw-fw mono">v${esc(c.fw)}</span>`;
+            };
             const inOpts = d => `<option value="">— เลือกแหล่งภาพ —</option>${studio.inputs.map((i, k) => `<option value="${esc(i.id)}" ${i.id === d.input ? 'selected' : ''}>${k + 1}. ${esc(i.name)}</option>`).join('')}`;
             $('.hw-list', modal).innerHTML = (pend.length ? `<h4 class="hw-h">รอจับคู่</h4>${pend.map(c => `<div class="hw-item is-pend" data-conn="${c.conn}"><span class="hw-code mono" title="รหัสต้องตรงกับบนจอบอร์ด">${c.code}</span><div><b>${esc(c.name)}</b><small>${esc(c.ip)} · ตรวจว่ารหัสตรงกับบนจอบอร์ด</small></div><button type="button" class="btn btn-sm btn-primary" data-pair>จับคู่</button><button type="button" class="btn btn-sm" data-reject>ปฏิเสธ</button></div>`).join('')}` : '')
               + `<h4 class="hw-h">อุปกรณ์ที่จับคู่แล้ว</h4>`
@@ -251,12 +384,25 @@
                   <span class="hw-dot ${hw.online(d.id) ? 'ok' : ''}" title="${hw.online(d.id) ? 'ออนไลน์' : 'ออฟไลน์'}"></span>
                   <input class="input hw-name" maxlength="24" value="${esc(d.name)}" aria-label="ชื่ออุปกรณ์">
                   <select class="select hw-mode" aria-label="โหมด">${Object.entries(MODES).map(([k, n]) => `<option value="${k}" ${k === d.mode ? 'selected' : ''}>${n}</option>`).join('')}</select>
-                  ${d.mode === 'tally' ? `<select class="select hw-input" aria-label="กล้องของไฟ Tally นี้">${inOpts(d)}</select>` : '<span class="note hw-desc">' + ({ control: 'กล้อง 1–8 · CUT · AUTO · FTB · Overlay · Macro · REC', status: 'ON AIR · เวลา · ความดัง LUFS · ข้อความ', audio: 'ปิดเสียง 8 ช่อง · Mute group · เสียงเอฟเฟกต์ · ทอล์กแบ็ก' }[d.mode] || '') + '</span>'}
+                  ${d.mode === 'tally' || d.mode === 'return' ? `<select class="select hw-input" aria-label="กล้องของบอร์ดนี้">${inOpts(d)}</select>` : '<span class="note hw-desc">' + ({ control: 'กล้อง 1–8 · CUT · AUTO · FTB · Overlay · Macro · REC', status: 'ON AIR · เวลา · ความดัง LUFS · ข้อความ', audio: 'ปิดเสียง 8 ช่อง · Mute group · เสียงเอฟเฟกต์ · ทอล์กแบ็ก', clock: 'นับถอยหลังช่วงรายการ · ตั้งเวลาด้านล่าง', multi: 'สถานะ 8 กล้อง · แตะเพื่อเรียกตากล้อง' }[d.mode] || '') + '</span>'}
+                  ${fwCell(d)}
                   <button type="button" class="btn btn-sm" data-blink title="ให้จอบอร์ดกะพริบ เพื่อดูว่าเป็นตัวไหน">ระบุตัว</button>
                   <button type="button" class="btn btn-sm btn-ghost" data-del aria-label="ลบ ${esc(d.name)}">ลบ</button></div>`).join('')
                 : '<p class="note">ยังไม่มีอุปกรณ์ — เปิดบอร์ดที่ติดตั้งโปรแกรมแล้ว บอร์ดจะขึ้นมาในหัวข้อ “รอจับคู่” เอง</p>');
           };
-          hw.render = paint; paint();
+          const ck = () => {
+            const k = hw.clock, left = hw.clockLeft(), el = $('.hw-ck-left', modal);
+            if (!el) return;
+            el.textContent = k.dur ? `${left < 0 ? '-' : ''}${String(Math.floor(Math.abs(left) / 60)).padStart(2, '0')}:${String(Math.abs(left) % 60).padStart(2, '0')}` : '--:--';
+            $('.hw-ck-run', modal).textContent = k.endAt ? 'หยุด' : 'เริ่ม';
+          };
+          const ckTimer = setInterval(() => { if (!modal.isConnected) clearInterval(ckTimer); else ck(); }, 250);
+          const k0 = hw.clock;
+          $('.hw-ck-name', modal).value = k0.name; $('.hw-ck-next', modal).value = k0.next; if (k0.dur) $('.hw-ck-min', modal).value = k0.dur / 60;
+          $('.hw-ck-set', modal).addEventListener('click', () => { hw.setClock({ name: $('.hw-ck-name', modal).value, next: $('.hw-ck-next', modal).value, min: $('.hw-ck-min', modal).value }); ck(); });
+          $('.hw-ck-run', modal).addEventListener('click', () => { hw.setClock({ run: !hw.clock.endAt }); ck(); });
+          modal.querySelectorAll('[data-ck]').forEach(b => b.addEventListener('click', () => { const v = b.dataset.ck; hw.setClock(v === 'reset' ? { reset: true } : { add: +v }); ck(); }));
+          hw.render = () => { paint(); ck(); }; paint(); ck();
           const box = $('.hw-list', modal);
           box.addEventListener('click', e => {
             const it = e.target.closest('.hw-item');
@@ -265,6 +411,7 @@
             else if (e.target.closest('[data-reject]')) hw.reject(+it.dataset.conn);
             else if (e.target.closest('[data-blink]')) hw.identify(it.dataset.id);
             else if (e.target.closest('[data-del]')) hw.remove(it.dataset.id);
+            else if (e.target.closest('[data-ota]')) hw.otaStart(it.dataset.id);
           });
           box.addEventListener('change', e => {
             const it = e.target.closest('.hw-item[data-id]');

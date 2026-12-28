@@ -117,6 +117,8 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; while (Da
   ok('pushing to W zooms out', zd.length >= 3 && zd[zd.length - 1] < zs[zs.length - 1], JSON.stringify(zd.map(z => +z.toFixed(2))));
   await ph.evaluate(() => { window.__applied = []; window.__zoomTrace = []; });
   await ph.tap('.pc-dial-chips [data-dz="5"]'); await ph.waitForTimeout(1100);
+  // เครื่อง CI ช้า: รอจนการเลื่อนซูมจบ (ไม่เกิน 4 วินาที) แทนการรอเวลาตายตัว
+  await ph.waitForFunction(() => { const t = window.__zoomTrace || []; return Math.abs(t[t.length - 1] - 5) < 1e-6; }, null, { timeout: 4000, polling: 100 }).catch(() => {});
   const gz = await ph.evaluate(() => (window.__zoomTrace || []).filter((z, i, a) => !i || z !== a[i - 1]));
   ok('chip highlight follows the zoom', await ph.isVisible('.pc-dial-chips [data-dz="5"].on'));
   ok('5× chip glides there (in-between values, ends at 5)', gz.length >= 4 && Math.abs(gz[gz.length - 1] - 5) < 1e-6 && gz.some(z => z > 1.4 && z < 4.9), JSON.stringify(gz.map(z => +z.toFixed(2))));

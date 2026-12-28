@@ -46,6 +46,8 @@ jobs:
             out=$GITHUB_WORKSPACE/_fw/$e; mkdir -p $out; b=.pio/build/$e
             esptool.py --chip esp32 merge_bin -o $out/webmix-$e.bin --flash_mode dio --flash_freq 40m --flash_size 4MB \
               0x1000 $b/bootloader.bin 0x8000 $b/partitions.bin 0xe000 $app0 0x10000 $b/firmware.bin
+            # app.bin = เฉพาะตัวโปรแกรม สำหรับอัปเดตผ่าน Wi-Fi จากแอป (OTA)
+            cp $b/firmware.bin $out/app.bin
             printf '{"name":"WebMix CYD (%s)","version":"%s","new_install_prompt_erase":true,"builds":[{"chipFamily":"ESP32","parts":[{"path":"webmix-%s.bin","offset":0}]}]}\n' "$e" "$ver" "$e" > $out/manifest.json
             cat $out/manifest.json; ls -la $out
           done

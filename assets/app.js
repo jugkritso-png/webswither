@@ -1781,11 +1781,16 @@
   // พื้นโปร่งใสหายไหม: ดูเฟรมช่วงต้น (ปกติยังไม่ทับเต็มจอ) ว่ามีพิกเซลโปร่งใสบ้างหรือไม่
   function videoHasAlpha(v) {
     return new Promise(res => {
+      let tries = 0;
       const check = () => {
         try {
           const c = document.createElement('canvas'); c.width = 64; c.height = 36;
           const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(v, 0, 0, 64, 36);
           const d = x.getImageData(0, 0, 64, 36).data;
+          // ยังถอดรหัสภาพไม่เสร็จ (เครื่องช้า) = ได้ภาพว่างทั้งภาพ → รอแล้วลองใหม่ ไม่ตัดสินจากภาพว่าง
+          let empty = true;
+          for (let i = 3; i < d.length; i += 4) if (d[i] !== 0) { empty = false; break; }
+          if ((empty || v.readyState < 2) && ++tries < 30) return setTimeout(check, 100);
           for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return res(true);
           res(false);
         } catch (e) { res(true); }
@@ -1793,7 +1798,7 @@
       const t = Math.min(0.1, (v.duration || 1) * 0.04);
       v.addEventListener('seeked', check, { once: true });
       try { v.currentTime = t; } catch (e) { res(true); }
-      setTimeout(() => res(true), 1500);
+      setTimeout(() => res(true), 5000);
     });
   }
   const stinger = { el: null, url: '', ready: false, stallMs: 3000 };
@@ -7615,7 +7620,8 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     get audio() { return audio; }, get byId() { return byId; }, get chanKey() { return chanKey; }, get ftb() { return ftb; }, get inputs() { return inputs; },
     get isOnAir() { return isOnAir; }, get lufs() { return lufs; }, get macroRun() { return macroRun; }, get macros() { return macros; },
     get mixPro() { return mixPro; }, get onAirSince() { return onAirSince; }, get ovl() { return ovl; }, get rec() { return rec; },
-    get remoteCtl() { return remoteCtl; }, get state() { return state; }
+    get remoteCtl() { return remoteCtl; }, get state() { return state; },
+    get pgmCanvas() { return pgmOut(); }, get pvwCanvas() { return pvwOut(); }
   });
   /* ------------------------------------------------------ SRT input */
   // รับสัญญาณ SRT (จาก OBS / vMix / encoder / กล้อง) ผ่าน Stream Gateway แล้วเล่นด้วย mpegts.js

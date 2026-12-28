@@ -32,6 +32,10 @@ function board(port) {
   const b = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
   await ctx.route(/fonts\.(googleapis|gstatic)|peerjs/, r => r.fulfill({ body: '' }));
+  // เฟิร์มแวร์จำลองสำหรับทดสอบอัปเดตผ่าน Wi-Fi (ไบต์แรก 0xE9 แบบไฟล์โปรแกรม ESP32)
+  const fwBin = Buffer.alloc(130000, 7); fwBin[0] = 0xE9;
+  const cors = { 'access-control-allow-origin': '*' };
+  await ctx.route('https://fw.test/**', r => /manifest\.json$/.test(r.request().url()) ? r.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ version: '9.9.9' }) }) : r.fulfill({ headers: cors, contentType: 'application/octet-stream', body: fwBin }));
   const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto('http://localhost:8765/index.html'); await p.evaluate(() => { localStorage.clear(); localStorage.setItem('webmix:onboarded', '1'); }); await p.reload(); await p.waitForTimeout(800);
 
@@ -58,6 +62,7 @@ function board(port) {
       const w = window.webmix;
       for (const [n, c] of [['กล้องหนึ่ง', '#f00'], ['Cam Two', '#0f0'], ['Cam 3', '#00f']]) w.addInput({ type: 'color', name: n, fill: { a: c, b: c, grad: 'none', alpha: 1 }, status: 'live' });
       w.hwLink.url = 'ws://127.0.0.1:' + 8187 + '/?token=hwtok';
+      w.hwLink.fwBase = 'https://fw.test/firmware/';
     });
     await p.waitForTimeout(400);
     await p.evaluate(() => window.webmix.hwLink.openDialog());
@@ -150,11 +155,68 @@ function board(port) {
     dev.send({ t: 'cmd', c: 'cut' }); await sleep(300);
     ok('audio mode cannot switch video', await p.evaluate(id => window.webmix.state.programId === id, ids[2]));
 
+    // โหมดภาพ Return: JPEG 320×180 ทีละภาพ รอ ack · กรอบแดงเมื่อกล้องของบอร์ดขึ้นจอ
+    await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-mode', 'return'); await sleep(300);
+    await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-input', ids[2]); await sleep(400);
+    const jpg1 = await dev.wait(m => m.t === 'jpg' && m.s === 'big');
+    const jb = jpg1 ? Buffer.from(jpg1.d, 'base64') : Buffer.alloc(0);
+    ok('return mode sends a JPEG frame', jb[0] === 0xFF && jb[1] === 0xD8 && jb.length < 40000, `${jb.length} bytes`);
+    const nBefore = dev.got.filter(m => m.t === 'jpg').length; await sleep(700);
+    ok('no new frame until the board acks', dev.got.filter(m => m.t === 'jpg').length === nBefore);
+    for (let i = 0; i < 6; i++) { dev.send({ t: 'ack' }); await sleep(260); }
+    const frames = dev.got.filter(m => m.t === 'jpg');
+    ok('acked frames keep coming (with a small Preview inset)', frames.length >= nBefore + 4 && frames.some(m => m.s === 'sm'), String(frames.length));
+    s = dev.last(m => m.t === 'st');
+    ok('return mode knows its camera is on Program', s && s.ts === 'pgm', s && s.ts);
+    ok('return mode labels: on-air name', !!dev.got.find(m => m.t === 'bm' && m.k === 'rn'));
+    dev.send({ t: 'view', s: 'pvw' }); dev.send({ t: 'ack' }); await sleep(400);
+    ok('tap on board switches big picture to Preview', await p.evaluate(() => [...window.webmix.hwLink.conns.values()].some(c => c.view === 'pvw')));
+
+    // นาฬิกาพิธีกร
+    await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-mode', 'clock'); await sleep(300);
+    await p.fill('.hw-ck-name', 'สัมภาษณ์แขก'); await p.fill('.hw-ck-min', '2'); await p.fill('.hw-ck-next', 'ข่าวกีฬา');
+    await p.click('.hw-ck-set'); await p.click('.hw-ck-run'); await sleep(1300);
+    s = dev.last(m => m.t === 'st');
+    ok('clock sends remaining time while running', s && s.cd === 120 && s.cr === true && s.ck <= 119 && s.ck >= 115, JSON.stringify(s && { ck: s.ck, cd: s.cd, cr: s.cr }));
+    ok('clock sends segment + next labels', ['cs', 'cx'].every(k => dev.got.some(m => m.t === 'bm' && m.k === k)));
+    await p.click('[data-ck="60"]'); await sleep(300);
+    s = dev.last(m => m.t === 'st');
+    ok('+1 minute adds time', s && s.ck >= 175, s && String(s.ck));
+    await p.click('.hw-ck-run'); await sleep(300);
+    s = dev.last(m => m.t === 'st');
+    ok('pause stops the clock', s && s.cr === false);
+
+    // ภาพรวมกล้อง: แตะกล้อง = เรียกบอร์ด Tally ของกล้องนั้น
+    await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-mode', 'multi'); await sleep(300);
+    ok('camera overview sends 8 names', new Set(dev.got.filter(m => m.t === 'bm' && /^in\d$/.test(m.k)).map(m => m.k)).size === 8);
+    const calls = await p.evaluate(id => window.webmix.hwLink.call(id), ids[2]);
+    ok('call reaches no board when none is bound (overview board is not a tally)', calls === 0);
+
     // ต่อใหม่ด้วยรหัสลับ: ไม่ต้องจับคู่อีก · รหัสผิด = ต้องจับคู่ใหม่
     dev.s.destroy(); await sleep(400);
     dev = await board(port);
-    dev.send({ t: 'hello', id: 'cyd-a1b2', name: 'CYD Tally', key: welcome.key });
+    dev.send({ t: 'hello', id: 'cyd-a1b2', name: 'CYD Tally', key: welcome.key, fw: '1.0.0', var: 'cyd' });
     ok('known board reconnects with its key', !!(await dev.wait(m => m.t === 'welcome')));
+
+    // อัปเดตเฟิร์มแวร์ผ่าน Wi-Fi: ปุ่มขึ้นเมื่อมีรุ่นใหม่ → ส่ง ota + ชิ้นละ 3 KB ตามที่บอร์ดขอ
+    let otaBtn = null;
+    for (let i = 0; i < 30 && !otaBtn; i++) { await sleep(100); otaBtn = await p.$('.hw-item[data-id="cyd-a1b2"] [data-ota]'); }
+    ok('update button shows when a newer firmware exists', !!otaBtn && /9\.9\.9/.test(await otaBtn.textContent()));
+    if (otaBtn) await otaBtn.click();
+    const otaMsg = await dev.wait(m => m.t === 'ota');
+    ok('board gets the firmware size', otaMsg && otaMsg.size === fwBin.length, JSON.stringify(otaMsg));
+    let off = 0, okChunks = true;
+    while (off < fwBin.length) {
+      dev.send({ t: 'otn', o: off });
+      const ch = await dev.wait(m => m.t === 'otc' && m.o === off, 2000);
+      if (!ch) { okChunks = false; break; }
+      const part = Buffer.from(ch.d, 'base64');
+      if (!part.equals(fwBin.subarray(off, off + part.length))) { okChunks = false; break; }
+      off += part.length;
+    }
+    ok('chunks rebuild the exact firmware file', okChunks && off === fwBin.length, `${off}/${fwBin.length}`);
+    dev.send({ t: 'ota', ok: true }); await sleep(300);
+    ok('success is reported', await p.evaluate(() => [...document.querySelectorAll('.toast')].some(t => /อัปเดตเฟิร์มแวร์/.test(t.textContent))));
     dev2 = await board(port);
     dev2.send({ t: 'hello', id: 'cyd-a1b2', name: 'Impostor', key: 'f'.repeat(32) });
     ok('wrong key must pair again', !!(await dev2.wait(m => m.t === 'pair')) && !dev2.got.some(m => m.t === 'welcome'));

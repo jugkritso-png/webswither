@@ -1,5 +1,6 @@
 // WebMix CYD — บอร์ด ESP32-2432S028 เป็นอุปกรณ์ของ WebMix Pro ผ่าน Wi-Fi
-//   ไฟ Tally · แผงปุ่มสลับภาพ · จอสถานะ · รีโมตเสียง (เลือกโหมดจากแอป หรือที่บอร์ด)
+//   ไฟ Tally · แผงปุ่มสลับภาพ · จอสถานะ · รีโมตเสียง · ภาพ Return · นาฬิกาพิธีกร · ภาพรวมกล้อง
+//   (เลือกโหมดจากแอป หรือที่บอร์ด) · อัปเดตเฟิร์มแวร์ผ่าน Wi-Fi จากแอปที่จับคู่ไว้
 //
 // ทางเชื่อม: บอร์ด ⇄ TCP (JSON ทีละบรรทัด) ⇄ Gateway ในแอปเดสก์ท็อป ⇄ หน้า WebMix (assets/js/hwlink.js)
 //   หาเครื่อง: broadcast UDP "WEBMIX-HW?" พอร์ต 8110 → "WEBMIX-HW <พอร์ต TCP>"
@@ -15,6 +16,8 @@
 #include <Preferences.h>
 #include <SPI.h>
 #include <TFT_eSPI.h>
+#include <TJpg_Decoder.h>
+#include <Update.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
 #include <WiFiUdp.h>
@@ -29,6 +32,9 @@
 
 #ifndef FW_VERSION
 #define FW_VERSION "1.0.0"
+#endif
+#ifndef FW_VARIANT
+#define FW_VARIANT "cyd"
 #endif
 
 // ---------------- ขาของบอร์ด ----------------
@@ -78,7 +84,15 @@ struct St {
   int nch = 0;
   String tally = "off";
   int tn = 0;
+  bool ckOn = false, ckRun = false;  // นาฬิกาพิธีกร: มีการตั้งเวลา · กำลังเดิน
+  long ck = 0, cd = 0;               // วินาทีที่เหลือ (ติดลบ = เกินเวลา) · ความยาวช่วง
 } st;
+bool retPvw = false;  // โหมด Return: ภาพใหญ่เป็น Preview แทน Program
+uint32_t retFrames = 0, retFpsAt = 0;
+int retFps = 0;
+// อัปเดตเฟิร์มแวร์ผ่าน Wi-Fi
+bool otaOn = false;
+size_t otaSize = 0, otaGot = 0;
 
 // ---------------- ตัววาดแบบวาดเฉพาะส่วนที่เปลี่ยน ----------------
 static const int SLOTS = 24;
@@ -386,11 +400,167 @@ void drawAudio() {
   led(st.air, false, st.tk);
 }
 
+// ---------------- โหมดภาพ Return (ภาพ JPEG เล็กจากแอป ~4 ภาพ/วินาที) ----------------
+bool jpgOut(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
+  if (y >= H) return false;
+  tft.pushImage(x, y, w, h, bmp);
+  return true;
+}
+uint16_t tallyColor() { return st.tally == "pgm" ? C_RED : st.tally == "pvw" ? C_GREEN : 0; }
+// ทับบนภาพใหญ่ทุกครั้งที่ได้ภาพใหม่: กรอบสีเมื่อกล้องของบอร์ดนี้ขึ้นจอ · ป้าย PGM/PVW · เวลาออกอากาศ
+void retOverlay() {
+  uint16_t tc = tallyColor();
+  if (tc)
+    for (int i = 0; i < 3; i++) tft.drawRect(i, i, W - 2 * i, 180 - 2 * i, tc);
+  const char *tag = retPvw ? "PVW" : "PGM RETURN";
+  int tw = tft.textWidth(tag, 1) + 8;
+  tft.fillRect(5, 5, tw, 12, retPvw ? C_GREEN_D : 0xC000);
+  tft.setTextDatum(ML_DATUM);
+  tft.setTextColor(C_TEXT);
+  tft.drawString(tag, 9, 11, 1);
+  if (st.air) {
+    String t = "ON AIR " + hms(st.ot);
+    int w = tft.textWidth(t, 1) + 8;
+    tft.fillRect(W - 5 - w, 5, w, 12, C_BG);
+    tft.setTextDatum(MR_DATUM);
+    tft.drawString(t, W - 9, 11, 1);
+  }
+}
+void drawReturn() {
+  if (changed(0, 77)) {  // ยังไม่มีภาพ
+    tft.fillRect(0, 0, W, 180, 0x1082);
+    center("Waiting for picture...", 82, 2, C_MUTED, 0x1082);
+    tft.drawRect(6, 187, 80, 45, C_GREEN_D);
+  }
+  if (changed(1, mix(mix(bmVer("rn"), bmVer("rx")), retPvw))) {
+    tft.fillRect(92, 182, 180, 58, C_BG);
+    drawBm("rn", 92, 184, 180, 26, C_TEXT);
+    drawBm("rx", 92, 212, 180, 22, C_MUTED);
+  }
+  if (changed(2, retFps)) {
+    tft.fillRect(274, 190, 46, 40, C_BG);
+    tft.setTextDatum(MR_DATUM);
+    tft.setTextColor(C_MUTED, C_BG);
+    tft.drawString(String(retFps) + " fps", W - 4, 204, 1);
+    tft.drawString(retPvw ? "PVW" : "PGM", W - 4, 218, 1);
+  }
+  if (millis() - retFpsAt >= 2000) {
+    retFps = (retFrames * 1000 + 500) / max<uint32_t>(1, millis() - retFpsAt);
+    retFrames = 0;
+    retFpsAt = millis();
+  }
+  if (st.tally == "pgm") led(true, false, false);
+  else if (st.tally == "pvw") led(false, true, false);
+  else led(false, false, false);
+}
+
+// ---------------- โหมดนาฬิกาพิธีกร ----------------
+String mmss(long s) {
+  bool neg = s < 0;
+  s = labs(s);
+  char b[16];
+  snprintf(b, sizeof b, "%s%02ld:%02ld", neg ? "-" : "", s / 60, s % 60);
+  return b;
+}
+void drawClock() {
+  if (changed(0, mix(mix(bmVer("cs"), st.air), st.air ? 1 : 0))) {
+    tft.fillRect(0, 0, W, 28, C_BG);
+    drawBm("cs", 4, 2, 230, 24, C_TEXT);
+    uint16_t c = st.air ? 0xC000 : C_PANEL;
+    tft.fillRoundRect(W - 70, 5, 64, 18, 3, c);
+    tft.setTextDatum(MC_DATUM);
+    tft.setTextColor(C_TEXT, c);
+    tft.drawString(st.air ? "ON AIR" : "OFF AIR", W - 38, 14, 2);
+  }
+  bool warn = st.ckOn && st.ck <= 60, over = st.ckOn && st.ck < 0;
+  bool flash = over && (millis() / 500) % 2;
+  if (changed(1, mix(mix(mix(st.ck, st.ckOn), flash), st.ckRun))) {
+    tft.fillRect(0, 34, W, 110, C_BG);
+    uint16_t c = !st.ckOn ? C_LINE : over ? (flash ? C_BG : C_RED) : warn ? C_AMBER : C_TEXT;
+    tft.setTextDatum(TC_DATUM);
+    tft.setTextColor(c, C_BG);
+    tft.setTextSize(2);
+    tft.drawString(st.ckOn ? mmss(st.ck) : "--:--", W / 2, 40, 7);
+    tft.setTextSize(1);
+    tft.setTextColor(C_MUTED, C_BG);
+    String sub = !st.ckOn ? "No timer" : over ? "Over time" : st.ckRun ? "of " + mmss(st.cd) : "Paused  of " + mmss(st.cd);
+    tft.drawString(sub, W / 2, 142, 2);
+    int w = st.ckOn && st.cd > 0 ? map(constrain(st.cd - st.ck, 0, st.cd), 0, st.cd, 0, W - 20) : 0;
+    tft.fillRect(10, 162, W - 20, 8, C_PANEL);
+    tft.fillRect(10, 162, w, 8, over ? C_RED : warn ? C_AMBER : C_BLUE);
+  }
+  bool hasMsg = st.ms > 0 && bmVer("msg");
+  if (changed(2, mix(mix(mix(st.ms, bmVer("msg")), hasMsg), bmVer("cx")))) {
+    tft.fillRect(0, 178, W, 62, hasMsg ? C_YELLOW : C_BG);
+    if (hasMsg) drawBm("msg", 10, 185, 300, 48, C_BG);
+    else {
+      tft.drawFastHLine(10, 180, W - 20, C_LINE);
+      drawBm("cx", 10, 186, 300, 48, C_TEXT);
+    }
+  }
+  if (over) led(flash, false, false);
+  else if (warn) led(true, true, false);
+  else led(false, false, false);
+}
+
+// ---------------- โหมดภาพรวมกล้อง ----------------
+void drawMulti() {
+  if (changed(0, mix(mix(st.air, st.air ? st.ot : 0), st.rec))) {
+    tft.fillRect(0, 0, W, 24, C_BG);
+    tft.setTextDatum(ML_DATUM);
+    tft.setTextColor(C_MUTED, C_BG);
+    tft.drawString("CAMERAS", 6, 12, 2);
+    tft.setTextDatum(MR_DATUM);
+    tft.setTextColor(st.air ? C_RED : C_MUTED, C_BG);
+    tft.drawString(st.air ? "ON AIR " + hms(st.ot) : st.rec ? "REC" : "OFF AIR", W - 6, 12, 2);
+  }
+  const int tw = 78, th = 104;
+  for (int k = 0; k < N; k++) {
+    int s = st.in[k];
+    uint16_t bg = s == 3 ? 0xC000 : s == 2 ? C_GREEN_D : s == 1 ? C_PANEL : C_BG;
+    if (!changed(1 + k, mix(mix(s, bmVer("in" + String(k))), 900))) continue;
+    int x = 1 + (k % 4) * (tw + 2), y = 27 + (k / 4) * (th + 4);
+    tft.fillRoundRect(x, y, tw, th, 6, bg);
+    if (!s) { tft.drawRoundRect(x, y, tw, th, 6, C_PANEL); continue; }
+    tft.setTextDatum(TC_DATUM);
+    tft.setTextColor(C_TEXT, bg);
+    tft.drawString(String(k + 1), x + tw / 2, y + 6, 4);
+    drawBm("in" + String(k), x + 1, y + 36, tw - 2, 36, C_TEXT);
+    if (s >= 2) tft.drawString(s == 3 ? "PROGRAM" : "PREVIEW", x + tw / 2, y + th - 14, 1);
+  }
+  led(st.air, false, false);
+}
+
+// ---------------- อัปเดตเฟิร์มแวร์ ----------------
+void otaScreen(const String &l1, int pct) {
+  static int lastPct = -2;
+  if (pct == lastPct && pct >= 0) return;
+  if (pct < 0 || lastPct < 0) {
+    tft.fillScreen(C_BG);
+    tft.fillRect(0, 0, W, 34, C_AMBER);
+    center("Updating firmware", 8, 4, C_BG, C_AMBER);
+    center("Do not unplug the board", 200, 2, C_MUTED, C_BG);
+  }
+  lastPct = pct;
+  tft.fillRect(0, 70, W, 40, C_BG);
+  center(l1, 76, 4, C_TEXT, C_BG);
+  tft.fillRect(20, 130, W - 40, 14, C_PANEL);
+  if (pct > 0) tft.fillRect(20, 130, (W - 40) * pct / 100, 14, C_AMBER);
+}
+void otaReply(bool ok, const String &e) {
+  JsonDocument d;
+  d["t"] = "ota";
+  d["ok"] = ok;
+  if (e.length()) d["e"] = e;
+  send(d);
+}
+
 // ---------------- หน้าตั้งค่าบนบอร์ด (แตะค้าง 3 วินาที) ----------------
-static const char *const MODES[] = {"tally", "control", "status", "audio"};
-static const char *const MODE_NAMES[] = {"Tally light", "Switcher panel", "Status screen", "Audio remote"};
+static const int NMODES = 7;
+static const char *const MODES[] = {"tally", "control", "status", "audio", "return", "clock", "multi"};
+static const char *const MODE_NAMES[] = {"Tally light", "Switcher panel", "Status screen", "Audio remote", "Program return", "Presenter clock", "Camera overview"};
 int modeIndex() {
-  for (int i = 0; i < 4; i++)
+  for (int i = 0; i < NMODES; i++)
     if (mode == MODES[i]) return i;
   return 0;
 }
@@ -403,7 +573,7 @@ void drawSettings() {
   tft.drawString("Device settings", 10, 15, 2);
   tft.setTextColor(C_MUTED, C_BG);
   tft.drawString(devName + "  (" + devId + ")", 10, 42, 2);
-  tft.drawString("IP " + WiFi.localIP().toString() + "  WebMix " + (hostPort ? hostIp.toString() + ":" + hostPort : String("-")), 10, 60, 1);
+  tft.drawString("IP " + WiFi.localIP().toString() + "  WebMix " + (hostPort ? hostIp.toString() + ":" + hostPort : String("-")) + "  v" FW_VERSION, 10, 60, 1);
   const char *labels[] = {"MODE", "BRIGHT", "UNPAIR", "WI-FI", "BACK"};
   String vals[] = {MODE_NAMES[modeIndex()], String(bright) + "%", devKey.length() ? "paired" : "-", WiFi.SSID(), ""};
   for (int i = 0; i < 5; i++) {
@@ -419,6 +589,7 @@ void drawSettings() {
 
 void draw() {
   // ช่วงหาเครื่อง / จับคู่ ใช้หน้าจอเฉพาะ (screenMessage / screenPair) — ไม่ล้างจอทับ
+  if (otaOn) return;
   if (!settingsOpen && phase != P_RUN) return;
   if (needFull) {
     for (auto &s : sig) s = 0xFFFFFFFF;
@@ -429,6 +600,9 @@ void draw() {
   if (mode == "tally") drawTally();
   else if (mode == "status") drawStatus();
   else if (mode == "control") drawControl();
+  else if (mode == "return") drawReturn();
+  else if (mode == "clock") drawClock();
+  else if (mode == "multi") drawMulti();
   else drawAudio();
   if (blinkUntil) {
     bool on = blinkUntil > millis() && (millis() / 250) % 2;
@@ -461,6 +635,7 @@ void sendHello() {
   d["id"] = devId;
   d["name"] = devName;
   d["fw"] = FW_VERSION;
+  d["var"] = FW_VARIANT;
   d["board"] = "ESP32-2432S028";
   if (devKey.length()) d["key"] = devKey;
   send(d);
@@ -521,6 +696,77 @@ void handle(const String &line) {
     if (mbedtls_base64_decode(b.d.data(), b.d.size(), &olen, (const unsigned char *)d, strlen(d)) != 0 || olen < need) b.d.assign(need, 0);
     b.d.resize(need);
     b.ver = ++bmSeq;
+  } else if (t == "jpg") {
+    // ภาพ Return: "big" 320×180 ที่มุมบน · "sm" 80×45 ภาพเล็กของอีกบัส
+    const char *d = doc["d"] | "";
+    String s = str(doc["s"], "big");
+    size_t n = strlen(d), olen = 0;
+    if (mode == "return" && phase == P_RUN && !settingsOpen && n > 0 && n < 48000) {
+      std::vector<uint8_t> buf(n * 3 / 4 + 4);
+      if (mbedtls_base64_decode(buf.data(), buf.size(), &olen, (const unsigned char *)d, n) == 0 && olen > 4) {
+        uint16_t jw = 0, jh = 0;
+        TJpgDec.getJpgSize(&jw, &jh, buf.data(), olen);
+        if (s == "sm" && jw <= 80 && jh <= 45) {
+          TJpgDec.drawJpg(6, 187, buf.data(), olen);
+          tft.drawRect(5, 186, 82, 47, retPvw ? 0xC000 : C_GREEN_D);
+        } else if (s == "big" && jw <= W && jh <= 180) {
+          sig[0] = 77;  // มีภาพแล้ว — ไม่ต้องขึ้น "Waiting"
+          TJpgDec.drawJpg(0, 0, buf.data(), olen);
+          retOverlay();
+          retFrames++;
+        }
+      }
+    }
+    cli.print("{\"t\":\"ack\"}\n");  // ขอภาพถัดไป (แอปส่งทีละภาพ ไม่ให้ค้างคิว)
+  } else if (t == "ota") {
+    // เริ่มอัปเดต: รับเฉพาะจาก WebMix ที่จับคู่แล้ว
+    if (phase != P_RUN) return;
+    otaSize = doc["size"] | 0;
+    otaGot = 0;
+    if (otaSize < 100000 || !Update.begin(otaSize)) { otaReply(false, otaSize < 100000 ? "bad size" : Update.errorString()); return; }
+    otaOn = true;
+    settingsOpen = false;
+    otaScreen("Receiving 0%", -1);
+    led(false, false, true);
+    JsonDocument r;
+    r["t"] = "otn";
+    r["o"] = 0;
+    send(r);
+  } else if (t == "otc") {
+    if (!otaOn) return;
+    size_t o = doc["o"] | 0, olen = 0;
+    const char *d = doc["d"] | "";
+    size_t n = strlen(d);
+    std::vector<uint8_t> buf(n * 3 / 4 + 4);
+    bool bad = o != otaGot || mbedtls_base64_decode(buf.data(), buf.size(), &olen, (const unsigned char *)d, n) != 0 || olen == 0 || otaGot + olen > otaSize;
+    if (bad || Update.write(buf.data(), olen) != olen) {
+      Update.abort();
+      otaOn = false;
+      otaReply(false, bad ? "bad chunk" : Update.errorString());
+      forceRedraw();
+      return;
+    }
+    otaGot += olen;
+    otaScreen("Receiving " + String(otaGot * 100 / otaSize) + "%", otaGot * 100 / otaSize);
+    if (otaGot < otaSize) {
+      JsonDocument r;
+      r["t"] = "otn";
+      r["o"] = otaGot;
+      send(r);
+      return;
+    }
+    // ตรวจภาพเฟิร์มแวร์ (checksum / SHA-256 ในไฟล์) ก่อนสลับไปใช้
+    if (!Update.end(true)) {
+      otaOn = false;
+      otaReply(false, Update.errorString());
+      forceRedraw();
+      return;
+    }
+    otaReply(true, "");
+    otaScreen("Done - restarting", 100);
+    cli.flush();
+    delay(800);
+    ESP.restart();
   } else if (t == "st") {
     st.air = doc["air"] | false;
     st.ot = doc["ot"] | 0;
@@ -549,6 +795,10 @@ void handle(const String &line) {
       }
     st.tally = str(doc["ts"], "off");
     st.tn = doc["tn"] | 0;
+    st.ckOn = !doc["ck"].isNull();
+    st.ck = doc["ck"] | 0;
+    st.cd = doc["cd"] | 0;
+    st.ckRun = doc["cr"] | false;
   }
 }
 
@@ -606,7 +856,7 @@ void connectLoop() {
   if (!cli.connect(hostIp, hostPort, 3000)) return;
   cli.setNoDelay(true);
   rx = "";
-  rx.reserve(4096);
+  rx.reserve(8192);
   phase = P_SEARCH;
   sendHello();
   lastPing = millis();
@@ -645,7 +895,7 @@ void onRelease(int x, int y, bool wasLong) {
     if (y < 76) return;
     int i = (y - 76) / 32;
     if (i == 0) {
-      String m = MODES[(modeIndex() + 1) % 4];
+      String m = MODES[(modeIndex() + 1) % NMODES];
       if (phase == P_RUN && cli.connected()) {
         JsonDocument d;
         d["t"] = "mode";
@@ -677,6 +927,25 @@ void onRelease(int x, int y, bool wasLong) {
   if (phase != P_RUN) return;
   if (mode == "audio" && y >= 178) { sendCmd("talk", -1, 0); return; }
   if (wasLong) return;
+  if (mode == "return") {
+    // แตะ = สลับภาพใหญ่ Program ↔ Preview
+    retPvw = !retPvw;
+    JsonDocument d;
+    d["t"] = "view";
+    d["s"] = retPvw ? "pvw" : "pgm";
+    send(d);
+    sig[0] = 0;
+    sig[1] = sig[2] = 0;
+    return;
+  }
+  if (mode == "multi") {
+    // แตะกล้อง = เรียกตากล้องคนนั้น (บอร์ด Tally ของกล้องนั้นกะพริบ)
+    if (y >= 27) {
+      int k = (y - 27) / 108 * 4 + constrain(x / 80, 0, 3);
+      if (k >= 0 && k < N && st.in[k]) sendCmd("call", k);
+    }
+    return;
+  }
   if (mode == "control" || mode == "audio") {
     if (y < 26) {
       if (x < 240) { tab = x / 80; sig[0] = 0; for (int i = 1; i < SLOTS; i++) sig[i] = 0; }
@@ -709,7 +978,7 @@ void onLong(int x, int y, uint32_t held) {
     if (y >= 178 && x >= 240 && held > 1000) { sendCmd("rec"); longFired = true; return; }
   }
   // แตะค้าง 3 วินาทีที่แถบบน (หรือที่ไหนก็ได้ในโหมด Tally / จอสถานะ) = ตั้งค่าบอร์ด
-  bool area = mode == "tally" || mode == "status" || phase != P_RUN || (y < 26 && x >= 240);
+  bool area = mode == "tally" || mode == "status" || mode == "return" || mode == "clock" || mode == "multi" || phase != P_RUN || (y < 26 && x >= 240);
   if (area && held > 3000) { longFired = true; openSettings(true); }
 }
 
@@ -763,6 +1032,9 @@ void setup() {
 
   tft.init();
   tft.setRotation(1);
+  TJpgDec.setJpgScale(1);
+  TJpgDec.setSwapBytes(true);
+  TJpgDec.setCallback(jpgOut);
   ledcSetup(0, 5000, 8);
   ledcAttachPin(PIN_BL, 0);
 
@@ -820,7 +1092,7 @@ void loop() {
         if (!overflow) handle(rx);
         rx = "";
         overflow = false;
-      } else if (rx.length() < 16384) {
+      } else if (rx.length() < 49152) {  // ภาพ Return ~20-30 KB ต่อบรรทัด
         rx += c;
       } else {
         overflow = true;
@@ -831,7 +1103,8 @@ void loop() {
     lastPing = millis();
     cli.print("{\"t\":\"ping\"}\n");
   }
-  touchLoop();
+  if (otaOn && !cli.connected()) { Update.abort(); otaOn = false; forceRedraw(); }
+  if (!otaOn) touchLoop();
   static uint32_t lastDraw = 0;
   if (millis() - lastDraw > 60) {
     lastDraw = millis();
