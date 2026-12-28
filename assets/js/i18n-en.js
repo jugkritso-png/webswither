@@ -3340,6 +3340,22 @@
     "เบราว์เซอร์นี้เลือกอุปกรณ์ปลายทางไม่ได้ — ใช้ได้เฉพาะลำโพงหลักของเครื่อง": "This browser can't choose an output device — main speakers only",
     "มุมมอง": "View",
     "เปิดมิเตอร์ทุกช่องในหน้าต่างแยก สำหรับจอที่สอง": "Open all channel meters in a separate window for a second screen",
-    "● REC แยกแทร็ก": "● REC multitrack"
+    "● REC แยกแทร็ก": "● REC multitrack",
+    "แผงเสียงเต็มจอ": "Full-screen audio panel",
+    "ปุ่ม “แผงเสียง” ใต้มิกเซอร์ เปิดมิกเซอร์เต็มจอแบบดิจิทัล — ทุกปุ่มคุมระบบเสียงจริง และซิงก์กับมิกเซอร์ย่อ · Esc = ปิด": "The “Audio panel” button under the mixer opens a full-screen digital mixer — every control drives the real audio engine and stays in sync with the compact mixer · Esc = close",
+    "แต่ละช่อง: Trim (ปุ่มหมุน), กลับเฟส Ø, EQ 5 ย่าน (กดกราฟเพื่อปรับละเอียด · ปุ่ม EQ = บายพาส), CMP คอมเพรสเซอร์, GATE, แพน, M ปิดเสียง, S Solo, AFV": "Each channel: Trim (knob), phase invert Ø, 5-band EQ (click the graph for detail · EQ button = bypass), CMP compressor, GATE, pan, M mute, S solo, AFV",
+    "Solo ฟังเฉพาะช่องที่เลือกในหูฟัง (ต้องเปิด “ฟังเสียง”) — ไม่กระทบเสียงที่ออกสตรีม · ปุ่มเหลืองบนหัวแผง = ยกเลิก Solo ทั้งหมด": "Solo hears only the chosen channels in your headphones (turn on “Listen”) — the stream is not affected · the yellow header button clears all solos",
+    "มาสเตอร์: มิเตอร์ LUFS (I / S / M) เลือกเป้าหมาย −14 / −16 / −23 / −24 · ลิมิตเตอร์และค่าลดเสียง · แท็บด้านล่างมีกราฟความดังย้อนหลัง ฉากเสียง และสัญญาณทดสอบ": "Master: LUFS meters (I / S / M) with targets −14 / −16 / −23 / −24 · limiter and gain reduction · the bottom tabs hold loudness history, audio scenes and the test signal",
+    "ฉากเสียง: บันทึกระดับ แพน และเอฟเฟกต์ของทุกช่องเป็นฉาก แล้วเรียกกลับได้ทีหลัง (เลือกเวลาเฟด 0 / 1 / 3 วินาที)": "Audio scenes: save every channel's level, pan and effects as a scene and recall it later (fade 0 / 1 / 3 seconds)",
+    "มุมมอง Sends: ส่งแต่ละช่องเข้าหูฟัง MON 1 / MON 2 (Pre = ไม่ขึ้นกับเฟดเดอร์หลัก · Post = ตามเฟดเดอร์) หรือเอฟเฟกต์ FX 1 Reverb / FX 2 Delay": "Sends view: send each channel to MON 1 / MON 2 headphones (Pre = independent of the main fader · Post = follows it) or to FX 1 Reverb / FX 2 Delay",
+    "แท็บ “ปลายทาง MON”: เลือกอุปกรณ์ที่ MON ออกเสียง เช่นช่องหูฟังของออดิโออินเทอร์เฟซ ตั้งชื่อ ระดับ และปิดเสียงได้": "“MON outputs” tab: choose the device each MON plays on, e.g. an audio interface headphone output, and set its name, level and mute",
+    "มุมมอง Matrix: ตารางช่องเสียง × ปลายทาง · ปิดจุด “มาสเตอร์” = ช่องนั้นไม่ออกสตรีม/บันทึก (ส่งเข้าหูฟังอย่างเดียว)": "Matrix view: channels × destinations · turning off the “Master” dot keeps that channel off the stream/recording (headphones only)",
+    "มุมมอง DCA · Mute: DCA 4 กลุ่มคุมหลายช่องด้วยเฟดเดอร์เดียว · Mute group 4 กลุ่มปิดเสียงทั้งกลุ่มด้วยปุ่มเดียว · ติ๊กสมาชิกในตารางด้านล่าง": "DCA · Mute view: 4 DCAs control several channels with one fader · 4 mute groups silence a whole group with one press · tick members in the table below",
+    "มุมมอง FX: ปรับ Reverb (ความยาว Pre-delay ตัดเสียงแหลม) และ Delay (เวลา Feedback) พร้อมพรีเซ็ต และระดับเสียงกลับ": "FX view: adjust Reverb (decay, pre-delay, high cut) and Delay (time, feedback) with presets and return level",
+    "มุมมอง พรีเซ็ต: 8 แบบพร้อมใช้ (ไมค์ผู้ชาย/ผู้หญิง พอดแคสต์ แขกออนไลน์ เพลงประกอบ ฯลฯ) เลือกว่าจะโหลด EQ / ไดนามิกส์ / ดั๊กกิ้ง / Trim และบันทึกพรีเซ็ตของตัวเองได้": "Presets view: 8 ready-made presets (male/female voice, podcast, online guest, background music…) — choose to load EQ / dynamics / ducking / trim, and save your own",
+    "มุมมอง บันทึก: บันทึกเสียงทุกช่อง + มิกซ์รวมเป็นไฟล์แยก (WebM/Opus) สำหรับตัดต่อ · ปุ่ม R เลือกช่องที่จะบันทึก · กด M ใส่มาร์กเกอร์ (ได้ไฟล์ .csv)": "Record view: record every channel + the mix as separate files (WebM/Opus) for editing · R arms a channel · press M for a marker (saved as .csv)",
+    "มุมมอง หูฟังแขก: ปรับเสียงที่แขกออนไลน์แต่ละคนได้ยิน · แขกปรับเองได้จากปุ่ม “หูฟังของฉัน” ในหน้าเข้าร่วม": "Guest mixes view: adjust what each online guest hears · guests can adjust it themselves with “My headphones” on their page",
+    "ทอล์กแบ็ก (แท็บด้านล่าง): กดค้าง หรือกด T ค้าง พูดกับทีมงาน หูฟัง MON และแขกออนไลน์ — ไม่เข้าสตรีมและไฟล์บันทึก": "Talkback (bottom tab): hold the button, or hold T, to talk to the crew, MON headphones and online guests — never reaches the stream or recordings",
+    "Meter bridge: เปิดมิเตอร์ทุกช่องในหน้าต่างแยก ลากไปจอที่สองได้ (บน Android เปิดหน้าต่างใหม่ไม่ได้)": "Meter bridge: opens all channel meters in a separate window for a second screen (not available on Android, which blocks new windows)"
   });
 })(window.WebMix = window.WebMix || {});
