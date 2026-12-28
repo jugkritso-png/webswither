@@ -95,6 +95,8 @@ int retFps = 0;
 bool otaOn = false;
 size_t otaSize = 0, otaGot = 0;
 
+void send(JsonDocument &doc);  // ใช้ก่อนนิยาม (ตอบผลอัปเดตเฟิร์มแวร์)
+
 // ---------------- ตัววาดแบบวาดเฉพาะส่วนที่เปลี่ยน ----------------
 static const int SLOTS = 24;
 uint32_t sig[SLOTS];
