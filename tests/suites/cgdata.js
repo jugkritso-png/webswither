@@ -98,7 +98,7 @@ const until = async (fn, ms = 6000) => { const end = Date.now() + ms; while (Dat
   const bad = await p.evaluate(() => { const x = window.WebMixCG.sanitize({ schemaVersion: 2, data: { url: 'file:///etc/passwd' }, scenes: [{ elements: [{ type: 'ticker', content: { feed: { url: 'data:text/plain,x' } } }] }] }); return [!!x.data, !!x.scenes[0].elements[0].content.feed]; });
   ok('sanitize drops non-web data and feed links', !bad[0] && !bad[1]);
   ok('parseFeed rejects things that are not feeds', await p.evaluate(() => { try { window.WebMixCG.parseFeed('<html><body>hi</body></html>'); return false; } catch (e) { return true; } }));
-  await c.screenshot({ path: 'tests/.work/cgdata.png' });
+  await c.screenshot({ path: require('path').join(process.env.WORK || '.work', 'cgdata.png') });
   ok('no page errors', errs.length === 0, JSON.stringify(errs));
   console.log(results.join('\n')); await b.close();
 })().catch(e => { console.log(results.join('\n')); console.error('CRASH', e.message); process.exit(1); });

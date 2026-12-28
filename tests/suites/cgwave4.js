@@ -143,7 +143,7 @@ const FONT = path.join(__dirname, '../../assets/fonts/ibm-plex-mono-latin-600-no
   ok('sanitize drops fonts with bad names or non-data sources, and unknown families', !forged.fonts && forged.scenes[0].elements[0].style.fontFamily === 'IBM Plex Sans Thai', JSON.stringify(forged.fonts));
   await s.keyboard.press('Escape'); await s.evaluate(() => document.activeElement.blur()); await s.keyboard.press('Escape');
   ok('Document panel lists the font', await until(() => s.isVisible('#font-list .font-row')));
-  await s.screenshot({ path: 'tests/.work/cgwave4.png' });
+  await s.screenshot({ path: require('path').join(process.env.WORK || '.work', 'cgwave4.png') });
   await s.click('[data-font-remove]');
   ok('removing the font falls back to the standard font', await until(async () => { const d = await design(); return !d.fonts && !d.scenes.flatMap(sc => sc.elements).some(e => e.style?.fontFamily === fam); }));
 
