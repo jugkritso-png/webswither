@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="ติดตั้งโปรแกรม WebMix ลงบอร์ด ESP32-2432S028 ผ่านเบราว์เซอร์ — ไฟ Tally แผงปุ่มสลับภาพ จอสถานะ และรีโมตเสียงผ่าน Wi-Fi">
+<meta property="og:title" content="ติดตั้งโปรแกรมลงบอร์ด ESP32 — WebMix Pro">
+<meta property="og:url" content="https://jugkritso-png.github.io/webswither/flash.html">
+<meta property="og:image" content="https://jugkritso-png.github.io/webswither/assets/launch/og.jpg">
+<meta name="theme-color" content="#07080b">
+<link rel="icon" href="assets/icons/icon-192.png">
+<title>ติดตั้งโปรแกรมลงบอร์ด ESP32 — WebMix Pro</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anuphan:wght@500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #07080b; --surface: #0e1116; --surface-2: #151a22;
+  --line: rgba(255,255,255,.08); --line-2: rgba(255,255,255,.14);
+  --fg: #f3f5f8; --body: #c3cad5; --muted: #8b95a5;
+  --red: #ff4d52; --amber: #ffb547; --green: #34d399;
+  --f-display: "Anuphan", "IBM Plex Sans Thai", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans Thai", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 84px; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--f-body); font-size: 1rem; line-height: 1.75; -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+a:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; border-radius: 8px; }
+h1, h2, h3 { font-family: var(--f-display); margin: 0; letter-spacing: -.01em; text-wrap: balance; }
+p { margin: 0; }
+[hidden] { display: none !important; }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 0 max(20px, env(safe-area-inset-left, 0px)) 0 max(20px, env(safe-area-inset-right, 0px)); }
+.eyebrow { display: inline-flex; align-items: center; gap: 10px; font-family: var(--f-mono); font-size: .75rem; letter-spacing: .18em; text-transform: uppercase; color: var(--amber); }
+.eyebrow::before { content: ""; width: 18px; height: 1px; background: currentColor; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+/* nav */
+.nav { position: sticky; top: 0; z-index: 20; backdrop-filter: saturate(140%) blur(14px); -webkit-backdrop-filter: saturate(140%) blur(14px); background: rgba(7,8,11,.78); border-bottom: 1px solid var(--line); }
+.nav .wrap { display: flex; align-items: center; gap: 24px; height: 64px; }
+.logo { display: inline-flex; align-items: center; gap: 10px; font-family: var(--f-display); font-weight: 700; font-size: 1.1rem; text-decoration: none; }
+.logo i { width: 26px; height: 26px; border-radius: 8px; background: linear-gradient(145deg, #ff6a5c, #e0303a); display: grid; place-items: center; box-shadow: 0 6px 18px -6px rgba(255,77,82,.8); }
+.logo i::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff; }
+.logo sup { font-family: var(--f-mono); font-size: .6rem; letter-spacing: .12em; color: var(--muted); }
+.nav-links { display: flex; gap: 22px; margin-left: auto; font-size: .95rem; }
+.nav-links a { text-decoration: none; color: var(--body); }
+.nav-links a:hover, .nav-links a[aria-current] { color: var(--fg); }
+.btn { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--surface-2); color: var(--fg); font: 600 .92rem var(--f-body); text-decoration: none; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: #1c222c; }
+.btn-primary { background: linear-gradient(180deg, #ff5a5f, #e0353b); border-color: transparent; box-shadow: 0 8px 24px -10px rgba(255,77,82,.8); }
+.btn-primary:hover { background: linear-gradient(180deg, #ff6b70, #e8434a); }
+.btn svg { width: 16px; height: 16px; }
+
+/* head */
+.top { padding: 56px 0 36px; border-bottom: 1px solid var(--line); background: radial-gradient(800px 260px at 15% 0%, rgba(255,77,82,.12), transparent 70%); }
+.top h1 { font-size: clamp(2rem, 4.5vw, 3rem); margin: 12px 0 10px; }
+.top p { color: var(--body); max-width: 660px; }
+.top-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 24px; }
+.search { position: relative; flex: 1 1 320px; max-width: 520px; }
+.search input { width: 100%; height: 46px; padding: 0 16px 0 44px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); color: var(--fg); font: inherit; }
+.search input::placeholder { color: var(--muted); }
+.search svg { position: absolute; left: 15px; top: 14px; width: 18px; height: 18px; color: var(--muted); }
+
+/* layout */
+.layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 48px; padding-top: 40px; padding-bottom: 80px; }
+.toc { position: sticky; top: 88px; align-self: start; max-height: calc(100vh - 110px); overflow: auto; padding-right: 6px; }
+.toc h2 { font: 600 .72rem var(--f-mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+.toc ol { list-style: none; margin: 0 0 22px; padding: 0; border-left: 1px solid var(--line); }
+.toc a { display: block; padding: 5px 0 5px 14px; margin-left: -1px; border-left: 2px solid transparent; font-size: .9rem; line-height: 1.45; color: var(--muted); text-decoration: none; }
+.toc a:hover { color: var(--fg); }
+.toc a.is-on { color: var(--fg); border-left-color: var(--red); }
+main { min-width: 0; }
+.sec { padding: 8px 0 40px; border-bottom: 1px solid var(--line); margin-bottom: 40px; }
+.sec:last-child { border-bottom: 0; }
+.sec > h2 { font-size: 1.6rem; margin-bottom: 6px; }
+.sec > .lead { color: var(--body); margin-bottom: 20px; }
+.sec ul { margin: 14px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
+.sec li { position: relative; padding: 12px 16px 12px 40px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--body); }
+.sec li::before { content: ""; position: absolute; left: 18px; top: 23px; width: 6px; height: 6px; border-radius: 50%; background: var(--red); }
+.sec li b, .sec li strong { color: var(--fg); }
+mark { background: rgba(255,181,71,.25); color: var(--fg); border-radius: 3px; padding: 0 2px; }
+
+/* steps */
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; counter-reset: s; margin-top: 18px; }
+.step { position: relative; padding: 18px 18px 18px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, var(--surface-2), var(--surface)); }
+.step::before { counter-increment: s; content: counter(s, decimal-leading-zero); display: block; font: 600 .8rem var(--f-mono); color: var(--amber); margin-bottom: 8px; }
+.step h3 { font-size: 1.05rem; margin-bottom: 6px; }
+.step p { color: var(--body); font-size: .94rem; }
+.tally { display: inline-block; padding: 0 6px; border-radius: 4px; font: 600 .78rem var(--f-mono); color: #fff; }
+.t-pvw { background: #16a34a; } .t-pgm { background: #dc2626; }
+
+/* keys */
+.keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 18px; }
+.kcard { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 6px 16px; }
+.kcard h3 { font: 600 .74rem var(--f-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); padding: 12px 0 6px; }
+.krow { display: grid; grid-template-columns: minmax(96px, auto) 1fr; gap: 14px; align-items: baseline; padding: 9px 0; border-top: 1px solid var(--line); font-size: .93rem; color: var(--body); }
+.krow:first-of-type { border-top: 0; }
+kbd { display: inline-block; min-width: 26px; padding: 1px 8px; border-radius: 6px; border: 1px solid var(--line-2); border-bottom-width: 2px; background: var(--surface-2); font: 600 .8rem var(--f-mono); color: var(--fg); text-align: center; white-space: nowrap; }
+
+/* faq */
+details { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); margin-top: 10px; }
+summary { cursor: pointer; padding: 14px 18px; font-weight: 600; list-style: none; display: flex; align-items: center; gap: 12px; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "+"; margin-left: auto; font: 600 1.1rem var(--f-mono); color: var(--muted); }
+details[open] summary::after { content: "−"; }
+details > div { padding: 0 18px 16px; color: var(--body); }
+code { font-family: var(--f-mono); font-size: .88em; padding: 1px 6px; border-radius: 5px; background: var(--surface-2); border: 1px solid var(--line); color: var(--fg); }
+.none { padding: 40px 0; text-align: center; color: var(--muted); }
+
+footer { border-top: 1px solid var(--line); padding: 28px 0 40px; color: var(--muted); font-size: .9rem; }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; }
+
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; gap: 20px; padding-top: 20px; }
+  .top h1 { font-size: 1.9rem; }
+  .toc { position: static; max-height: none; padding: 0; }
+  .toc ol { display: flex; gap: 6px; overflow-x: auto; border: 0; margin-bottom: 8px; padding-bottom: 6px; }
+  .toc li { flex: none; }
+  .toc a { padding: 6px 12px; margin: 0; border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; }
+  .toc a.is-on { border-color: var(--red); }
+  .toc h2 { margin-bottom: 6px; }
+  .nav-links { display: none; }
+  .nav .btn { margin-left: auto; }
+}
+@media print {
+  .nav, .top-row, .toc, footer { display: none !important; }
+  body { background: #fff; color: #111; }
+  .top { background: none; padding: 0 0 12px; }
+  .layout { display: block; padding: 0; }
+  .sec li, .step, .kcard, details { background: #fff; border-color: #ccc; color: #222; break-inside: avoid; }
+  .sec li b, .step h3, .sec > h2 { color: #111; }
+  details > div { display: block; }
+  kbd, code { background: #f3f3f3; color: #111; border-color: #bbb; }
+}
+/* ---- flash.html ---- */
+.hero { padding: 56px 0 28px; }
+.hero h1 { font-size: clamp(2rem, 4.4vw, 3.1rem); line-height: 1.15; margin: 14px 0 14px; }
+.hero p.lead { color: var(--body); max-width: 64ch; font-size: 1.08rem; }
+.uses { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 28px 0 8px; }
+.use { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+.use b { display: block; font-family: var(--f-display); font-size: 1.08rem; margin-bottom: 4px; }
+.use p { color: var(--muted); font-size: .92rem; line-height: 1.6; }
+.use i { display: block; width: 34px; height: 34px; border-radius: 9px; margin-bottom: 12px; }
+.use:nth-child(1) i { background: linear-gradient(135deg, #ff4d52 50%, #34d399 50%); }
+.use:nth-child(2) i { background: repeating-linear-gradient(90deg, #2b6cff 0 7px, transparent 7px 10px); }
+.use:nth-child(3) i { background: linear-gradient(180deg, #ff4d52 0 35%, #151a22 35%); border: 1px solid var(--line-2); }
+.use:nth-child(4) i { background: linear-gradient(90deg, #34d399 0 30%, #ffb547 30% 55%, #151a22 55%); border: 1px solid var(--line-2); }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 26px; margin: 26px 0; }
+.panel h2 { font-size: 1.5rem; margin-bottom: 6px; }
+.panel > p { color: var(--body); }
+.fsteps { counter-reset: s; list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 14px; }
+.fsteps > li { counter-increment: s; display: grid; grid-template-columns: 38px 1fr; gap: 14px; align-items: start; }
+.fsteps > li::before { content: counter(s); display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--line-2); font: 600 .95rem var(--f-mono); color: var(--amber); }
+.fsteps > li > div > b { display: block; font-family: var(--f-display); }
+.fsteps p, .fsteps li li { color: var(--body); font-size: .95rem; }
+.variant { display: flex; gap: 10px; flex-wrap: wrap; margin: 10px 0 4px; }
+.variant label { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface-2); cursor: pointer; max-width: 340px; }
+.variant label:has(input:checked) { border-color: var(--amber); box-shadow: 0 0 0 3px rgba(255,181,71,.15); }
+.variant input { margin-top: 6px; accent-color: var(--amber); }
+.variant small { display: block; color: var(--muted); font-size: .85rem; line-height: 1.5; }
+.install { margin-top: 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.install .note { color: var(--muted); font-size: .9rem; }
+.warn { margin-top: 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid rgba(255,181,71,.35); background: rgba(255,181,71,.08); color: var(--body); font-size: .92rem; }
+.tbl { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: .95rem; }
+.tbl th, .tbl td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.tbl th { color: var(--muted); font-weight: 500; font-size: .85rem; }
+.tbl td:first-child { white-space: nowrap; font-weight: 600; }
+kbd { font: 600 .85em var(--f-mono); padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line-2); background: var(--surface-2); }
+@media (max-width: 900px) { .uses { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .uses { grid-template-columns: 1fr; } .panel { padding: 18px; } .tbl td:first-child { white-space: normal; } }
+</style>
+<script type="module" src="assets/vendor/esp-web-tools-10.5.2/install-button.js"></script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z"/></symbol>
+</svg>
+
+<nav class="nav" aria-label="เมนูหลัก">
+  <div class="wrap">
+    <a class="logo" href="launch.html"><i aria-hidden="true"></i>WebMix<sup>PRO</sup></a>
+    <div class="nav-links">
+      <a href="launch.html">หน้าหลัก</a>
+      <a href="guide.html">คู่มือ</a>
+      <a href="flash.html" aria-current="page">บอร์ด ESP32</a>
+      <a href="launch.html#new">มีอะไรใหม่</a>
+      <a href="index.html">เปิดบนเว็บ</a>
+    </div>
+    <a class="btn btn-primary" href="launch.html#download"><svg aria-hidden="true"><use href="#i-down"/></svg>ดาวน์โหลด</a>
+  </div>
+</nav>
+
+<main class="wrap">
+  <header class="hero">
+    <span class="eyebrow">WebMix CYD · ESP32-2432S028</span>
+    <h1>เปลี่ยนบอร์ดจอสัมผัสราคาถูก<br>ให้เป็นอุปกรณ์ของ WebMix</h1>
+    <p class="lead">บอร์ด ESP32-2432S028 (ที่เรียกกันว่า “Cheap Yellow Display”) จอ 2.8 นิ้ว ต่อกับแอป WebMix บนคอมผ่าน Wi-Fi วงเดียวกัน ใช้ได้ 4 แบบ เลือกโหมดจากในแอปหรือที่ตัวบอร์ด ใช้หลายบอร์ดพร้อมกันได้สูงสุด 16 ตัว</p>
+    <div class="uses">
+      <div class="use"><i aria-hidden="true"></i><b>ไฟ Tally</b><p>วางบนกล้อง จอแดงเมื่อกล้องนี้ออกอากาศ เขียวเมื่ออยู่ Preview ไฟ LED ด้านหลังติดตาม พร้อมข้อความจากผู้กำกับ</p></div>
+      <div class="use"><i aria-hidden="true"></i><b>แผงปุ่มสลับภาพ</b><p>กล้อง 1–8 · CUT · AUTO · FTB · Overlay · Macro · บันทึก แทน Stream Deck ราคาหลักร้อย</p></div>
+      <div class="use"><i aria-hidden="true"></i><b>จอสถานะ</b><p>ON AIR และเวลาออกอากาศ เวลาบันทึก ความดัง LUFS เทียบเป้าหมาย และข้อความขึ้นจอให้พิธีกร</p></div>
+      <div class="use"><i aria-hidden="true"></i><b>รีโมตเสียง</b><p>ปิดเสียง 8 ช่องพร้อมมิเตอร์ Mute group เสียงเอฟเฟกต์ และปุ่มทอล์กแบ็กแบบกดค้างพูด</p></div>
+    </div>
+  </header>
+
+  <section class="panel" id="install" aria-labelledby="h-install">
+    <h2 id="h-install">ติดตั้งโปรแกรมลงบอร์ด</h2>
+    <p>ใช้ Chrome หรือ Edge บนคอมพิวเตอร์ (Windows / macOS / Linux) ไม่ต้องลงโปรแกรมเพิ่ม</p>
+    <ol class="fsteps">
+      <li><div><b>เสียบบอร์ดเข้าคอมด้วยสาย USB</b><p>ใช้สายที่ส่งข้อมูลได้ (สายชาร์จอย่างเดียวจะหาบอร์ดไม่เจอ) · Windows / macOS รุ่นเก่าอาจต้องลงไดรเวอร์ CH340 ก่อน</p></div></li>
+      <li><div><b>เลือกรุ่นของบอร์ด</b>
+        <div class="variant" role="radiogroup" aria-label="รุ่นของบอร์ด">
+          <label><input type="radio" name="variant" value="cyd" checked><span>รุ่นปกติ<small>พอร์ต micro-USB ช่องเดียว (จอ ILI9341) — ส่วนใหญ่เป็นรุ่นนี้</small></span></label>
+          <label><input type="radio" name="variant" value="cyd2usb"><span>รุ่น 2 พอร์ต<small>มีทั้ง USB-C และ micro-USB (จอ ST7789) — ถ้าติดตั้งรุ่นปกติแล้วสีเพี้ยนหรือจอกลับสี ให้เลือกรุ่นนี้</small></span></label>
+        </div></div></li>
+      <li><div><b>กดติดตั้ง แล้วเลือกพอร์ตของบอร์ด</b>
+        <div class="install">
+          <esp-web-install-button id="ewt" manifest="firmware/cyd/manifest.json">
+            <button slot="activate" class="btn btn-primary" type="button"><svg aria-hidden="true"><use href="#i-down"/></svg>ติดตั้งลงบอร์ด</button>
+            <span slot="unsupported" class="warn">เบราว์เซอร์นี้ติดตั้งลงบอร์ดไม่ได้ — เปิดหน้านี้ด้วย Chrome หรือ Edge บนคอมพิวเตอร์</span>
+            <span slot="not-allowed" class="warn">ต้องเปิดหน้านี้ผ่าน https</span>
+          </esp-web-install-button>
+          <span class="note" id="fw-ver"></span>
+        </div>
+        <p class="warn" id="fw-missing" hidden>ยังไม่มีไฟล์โปรแกรมของบอร์ดบนเว็บนี้ (กำลังสร้าง) — ลองใหม่ภายหลัง หรือสร้างเองจากซอร์สโค้ดด้วย PlatformIO</p>
+        <p>หาพอร์ตไม่เจอหรือค้างที่ “Connecting” — กดปุ่ม BOOT บนบอร์ดค้างไว้ แล้วกดติดตั้งใหม่</p></div></li>
+      <li><div><b>ต่อ Wi-Fi ให้บอร์ด</b><p>บอร์ดเปิด Wi-Fi ชื่อ <b>WebMix-CYD</b> ให้ต่อด้วยมือถือ หน้าตั้งค่าเด้งขึ้นมาเอง เลือก Wi-Fi ของคุณแล้วใส่รหัส (ต้องเป็นวงเดียวกับคอมที่เปิด WebMix) · รหัส Wi-Fi เก็บในบอร์ดเท่านั้น</p></div></li>
+      <li><div><b>จับคู่กับแอป WebMix</b><p>เปิดแอป WebMix บนคอม → ตั้งค่า → ควบคุม MIDI → <b>อุปกรณ์จอสัมผัส (ESP32)</b> → จัดการอุปกรณ์ บอร์ดจะขึ้นในหัวข้อ “รอจับคู่” ตรวจว่ารหัส 4 หลักตรงกับบนจอบอร์ด แล้วกด “จับคู่” จากนั้นเลือกโหมดและกล้องของไฟ Tally ได้เลย</p></div></li>
+    </ol>
+    <p class="warn">ใช้ได้กับแอปเดสก์ท็อป WebMix (Windows / macOS / Linux) — เวอร์ชันบนเว็บเบราว์เซอร์เปิดพอร์ตรับอุปกรณ์ในวง LAN เองไม่ได้ · ถ้าบอร์ดหาคอมไม่เจอ (บางเราเตอร์บล็อกการค้นหา) ให้แตะจอค้างตอนเปิดบอร์ด แล้วใส่ที่อยู่ที่แอปแสดงไว้ในช่อง “WebMix computer address”</p>
+  </section>
+
+  <section class="panel" aria-labelledby="h-use">
+    <h2 id="h-use">ใช้งานบนบอร์ด</h2>
+    <table class="tbl">
+      <thead><tr><th>โหมด</th><th>การใช้งาน</th></tr></thead>
+      <tbody>
+        <tr><td>ไฟ Tally</td><td>เลือกกล้องให้บอร์ดแต่ละตัวในแอป · แดง = ออกอากาศ · เขียว = Preview · ส่งข้อความขึ้นจอจากหน้าจัดการอุปกรณ์</td></tr>
+        <tr><td>แผงปุ่มสลับภาพ</td><td>แถบบน CAM / OVERLAY / MACRO · แตะกล้อง = ขึ้น Preview · <b>กดค้าง</b> = ตัดเข้า Program ทันที · ปุ่ม CUT / AUTO / FTB · ปุ่ม REC ต้องกดค้าง 1 วินาที (กันกดพลาด)</td></tr>
+        <tr><td>จอสถานะ</td><td>ON AIR และเวลา · เวลาบันทึก · LUFS short / integrated เทียบเป้าหมาย (เขียว = ตรง, เหลือง = ใกล้, แดง = ห่าง) · มิเตอร์ Master · ข้อความขึ้นจอ</td></tr>
+        <tr><td>รีโมตเสียง</td><td>แถบบน MUTE / GROUP / PADS · แตะเพื่อปิด/เปิดเสียงช่อง, Mute group หรือเล่นเสียงเอฟเฟกต์ · ปุ่มล่าง <b>กดค้างเพื่อพูด</b> (ทอล์กแบ็ก)</td></tr>
+        <tr><td>ตั้งค่าบอร์ด</td><td>แตะค้าง 3 วินาที (มุมขวาบนในโหมดแผงปุ่ม/รีโมตเสียง หรือที่ใดก็ได้ในโหมด Tally/จอสถานะ) → เปลี่ยนโหมด · ความสว่าง · ยกเลิกการจับคู่ · ตั้ง Wi-Fi ใหม่</td></tr>
+        <tr><td>เปลี่ยน Wi-Fi</td><td>แตะจอค้างไว้ตอนเปิดบอร์ด (ช่วง 1.5 วินาทีแรก) → บอร์ดเปิด Wi-Fi “WebMix-CYD” ให้ตั้งใหม่</td></tr>
+      </tbody>
+    </table>
+    <p style="margin-top:14px;color:var(--muted)">ซอร์สโค้ดเฟิร์มแวร์: <a href="https://github.com/jugkritso-png/webswither/tree/ccr-c05d4c05-ihk7zk/hardware/cyd-webmix" target="_blank" rel="noopener">hardware/cyd-webmix</a> (PlatformIO) · ตัวติดตั้งผ่านเบราว์เซอร์: ESP Web Tools (Apache-2.0)</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© 2569 WebMix Pro · เฟิร์มแวร์บอร์ด WebMix CYD (โอเพนซอร์ส)</span>
+    <span><a href="launch.html">หน้าหลัก</a> · <a href="launch.html#download">ดาวน์โหลด</a> · <a href="https://github.com/jugkritso-png/webswither/releases" target="_blank" rel="noopener">ทุกเวอร์ชัน</a></span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var btn = document.getElementById('ewt'), ver = document.getElementById('fw-ver'), miss = document.getElementById('fw-missing');
+  function pick(v) {
+    var url = 'firmware/' + v + '/manifest.json';
+    btn.setAttribute('manifest', url);
+    fetch(url, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw 0; return r.json(); })
+      .then(function (m) { ver.textContent = 'เฟิร์มแวร์ ' + m.version; miss.hidden = true; btn.hidden = false; })
+      .catch(function () { ver.textContent = ''; miss.hidden = false; btn.hidden = true; });
+  }
+  document.querySelectorAll('input[name=variant]').forEach(function (r) { r.addEventListener('change', function () { if (r.checked) pick(r.value); }); });
+  pick((document.querySelector('input[name=variant]:checked') || { value: 'cyd' }).value);
+})();
+</script>
+</body>
+</html>

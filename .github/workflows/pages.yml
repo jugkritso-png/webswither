@@ -23,10 +23,37 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+      # เฟิร์มแวร์บอร์ด ESP32-2432S028 (hardware/cyd-webmix) → _fw/ ให้หน้า flash.html ติดตั้งผ่านเบราว์เซอร์
+      # สร้างไม่สำเร็จ = หน้าเว็บยัง deploy ได้ (flash.html บอกว่ายังไม่มีไฟล์)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ runner.os }}-${{ hashFiles('hardware/cyd-webmix/platformio.ini') }}
+      - name: Build ESP32 firmware
+        id: fw
+        continue-on-error: true
+        run: |
+          pip install -q platformio==6.1.18 esptool==4.8.1
+          cd hardware/cyd-webmix
+          pio run -e cyd -e cyd2usb
+          ver=$(grep -oP 'FW_VERSION=\\"\K[0-9.]+' platformio.ini)
+          app0=$(ls ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin)
+          for e in cyd cyd2usb; do
+            out=$GITHUB_WORKSPACE/_fw/$e; mkdir -p $out; b=.pio/build/$e
+            esptool.py --chip esp32 merge_bin -o $out/webmix-$e.bin --flash_mode dio --flash_freq 40m --flash_size 4MB \
+              0x1000 $b/bootloader.bin 0x8000 $b/partitions.bin 0xe000 $app0 0x10000 $b/firmware.bin
+            printf '{"name":"WebMix CYD (%s)","version":"%s","new_install_prompt_erase":true,"builds":[{"chipFamily":"ESP32","parts":[{"path":"webmix-%s.bin","offset":0}]}]}\n' "$e" "$ver" "$e" > $out/manifest.json
+            cat $out/manifest.json; ls -la $out
+          done
       - name: Prepare site
         # ต่อท้าย ?v=<commit> ให้ไฟล์ CSS/JS ของเรา — เบราว์เซอร์โหลดไฟล์ใหม่ทุกครั้งที่อัปเดต ไม่ใช้ไฟล์เก่าที่แคชไว้
         run: |
-          mkdir _site && cp -r index.html cg-studio.html cg-control.html launch.html guide.html assets _site/
+          mkdir _site && cp -r index.html cg-studio.html cg-control.html launch.html guide.html flash.html assets _site/
+          if [ -d _fw ]; then cp -r _fw _site/firmware; fi
           v=$(echo "$GITHUB_SHA" | cut -c1-8)
           for page in index.html cg-studio.html cg-control.html; do
             sed -i -E "s#(src|href)=\"(assets/[^\"?]+\.(js|css))\"#\1=\"\2?v=$v\"#g" "_site/$page"
