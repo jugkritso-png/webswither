@@ -417,9 +417,19 @@ uint8_t *jpgBuf = nullptr;
 const char *retErr = "";  // เหตุที่ภาพล่าสุดขึ้นไม่ได้ (แสดงใต้ fps ช่วยหาสาเหตุ)
 uint32_t retErrAt = 0;
 void retFail(const char *why) { retErr = why; retErrAt = millis(); }
+// วาดภาพแบบ DMA สลับบัฟเฟอร์ 2 ชุด: ถอดรหัสบล็อกถัดไประหว่างที่บล็อกก่อนหน้ากำลังส่งไปจอ
+bool useDma = false;
+static uint16_t dmaBuf[2][16 * 16];
+static uint8_t dmaSel = 0;
 bool jpgOut(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
   if (y >= H) return false;
-  tft.pushImage(x, y, w, h, bmp);
+  if (useDma && w * h <= 16 * 16) {
+    tft.pushImageDMA(x, y, w, h, bmp, dmaBuf[dmaSel]);
+    dmaSel ^= 1;
+  } else {
+    if (useDma) tft.dmaWait();
+    tft.pushImage(x, y, w, h, bmp);
+  }
   return true;
 }
 uint16_t tallyColor() { return st.tally == "pgm" ? C_RED : st.tally == "pvw" ? C_GREEN : 0; }
@@ -858,11 +868,13 @@ void handleJpg(const String &line) {
   tft.startWrite();  // ค้าง SPI ไว้ตลอดภาพ วาดเร็วขึ้น
   if (small && jw <= 80 && jh <= 45) {
     TJpgDec.drawJpg(6, 187, jpgBuf, olen);
+    if (useDma) tft.dmaWait();
     tft.endWrite();
     tft.drawRect(5, 186, 82, 47, retPvw ? 0xC000 : C_GREEN_D);
   } else if (!small && jw <= W && jh <= 180) {
     sig[0] = 77;  // มีภาพแล้ว — ไม่ต้องขึ้น "Waiting"
     TJpgDec.drawJpg(0, 0, jpgBuf, olen);
+    if (useDma) tft.dmaWait();
     tft.endWrite();
     retOverlay();
     retFrames++;
@@ -1256,6 +1268,7 @@ void setup() {
   TJpgDec.setJpgScale(1);
   TJpgDec.setSwapBytes(true);
   TJpgDec.setCallback(jpgOut);
+  useDma = tft.initDMA();
   ledcSetup(0, 5000, 8);
   ledcAttachPin(PIN_BL, 0);
 
