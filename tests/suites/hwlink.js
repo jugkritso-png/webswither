@@ -20,7 +20,7 @@ function board(port) {
     const s = net.connect(port, '127.0.0.1');
     const dev = { s, got: [], send: m => s.write(JSON.stringify(m) + '\n'), closed: false };
     let buf = '';
-    s.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { dev.got.push(JSON.parse(l)); } catch (e) {} } });
+    s.on('data', d => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); try { { const m = JSON.parse(l); m._at = Date.now(); dev.got.push(m); } } catch (e) {} } });
     s.on('close', () => { dev.closed = true; });
     s.on('connect', () => resolve(dev)); s.on('error', reject);
     dev.wait = async (fn, ms = 4000) => { for (let t = 0; t < ms; t += 50) { const m = dev.got.find(fn); if (m) return m; await sleep(50); } return null; };
@@ -173,11 +173,20 @@ function board(port) {
     const jpg1 = await dev.wait(m => m.t === 'jpg' && m.s === 'big');
     const jb = jpg1 ? Buffer.from(jpg1.d, 'base64') : Buffer.alloc(0);
     ok('return mode sends a JPEG frame', jb[0] === 0xFF && jb[1] === 0xD8 && jb.length < 40000, `${jb.length} bytes`);
-    const nBefore = dev.got.filter(m => m.t === 'jpg').length; await sleep(700);
-    ok('no new frame until the board acks', dev.got.filter(m => m.t === 'jpg').length === nBefore);
-    for (let i = 0; i < 6; i++) { dev.send({ t: 'ack' }); await sleep(260); }
+    // ack แล้วภาพถัดไปมาเลย (ไม่รอรอบ 100 ms) · ไม่มี ack = ไม่ส่งเพิ่ม (จนหมดเวลารอ)
+    const nBefore = dev.got.filter(m => m.t === 'jpg').length;
+    const t0 = Date.now(); dev.send({ t: 'ack' });
+    const next = await dev.wait(() => dev.got.filter(x => x.t === 'jpg').length > nBefore, 1000);
+    ok('next frame follows the ack quickly', !!next && Date.now() - t0 < 250, `${Date.now() - t0} ms`);
+    // ไม่มี ack = ไม่ส่งเพิ่ม: เงียบอย่างน้อย 450 ms (ถ้าไม่รอ ack จะส่งทุก ~80 ms; หมดเวลารอที่ 700 ms)
+    let quiet = false;
+    for (let k = 0; k < 40 && !quiet; k++) { await sleep(50); const last = dev.last(m => m.t === 'jpg'); quiet = Date.now() - last._at >= 450; }
+    ok('no new frame until the board acks', quiet);
+    for (let i = 0; i < 16; i++) { dev.send({ t: 'ack' }); await sleep(120); }
     const frames = dev.got.filter(m => m.t === 'jpg');
-    ok('acked frames keep coming (with a small Preview inset)', frames.length >= nBefore + 4 && frames.some(m => m.s === 'sm'), String(frames.length));
+    const si = frames.findIndex((m, k) => k > nBefore && m.s === 'sm');
+    ok('acked frames keep coming (with a small Preview inset)', frames.length >= nBefore + 12 && si > 0, String(frames.length));
+    ok('big picture continues right after the inset', si > 0 && frames[si + 1] && frames[si + 1].s === 'big');
     s = dev.last(m => m.t === 'st');
     ok('return mode knows its camera is on Program', s && s.ts === 'pgm', s && s.ts);
     ok('return mode labels: on-air name', !!dev.got.find(m => m.t === 'bm' && m.k === 'rn'));

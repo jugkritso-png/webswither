@@ -11,7 +11,8 @@
   const ALLOW = { tally: ['callme'], status: [], return: [], clock: [], multi: ['call'], control: ['pvw', 'take', 'cut', 'auto', 'ftb', 'ovl', 'macro', 'rec'], audio: ['mute', 'mg', 'pad', 'talk'] };
   const N = 8;
   // ภาพ Return: JPEG 320×180 (ภาพเล็ก 80×45 ทุก 5 ภาพ) ส่งทีละภาพ รอบอร์ดตอบ ack ก่อนส่งภาพถัดไป
-  const RET_MIN_MS = 200, RET_WAIT_MS = 1500, RET_Q = 0.6;
+  // ภาพ Return: ส่งภาพถัดไปทันทีที่บอร์ดตอบ ack (ไม่เร็วกว่า ~12 ภาพ/วินาที) · ภาพเล็กของอีกบัสแทรกทุก 12 ภาพ
+  const RET_MIN_MS = 80, RET_WAIT_MS = 700, RET_Q = 0.5, RET_SMALL_EVERY = 12;
   // อัปเดตเฟิร์มแวร์: ไฟล์ app.bin จากหน้าเว็บของโปรเจกต์ (สร้างโดย CI) · ส่งทีละ 3 KB ผ่านทางเดิม
   const FW_BASE = 'https://jugkritso-png.github.io/webswither/firmware/', OTA_CHUNK = 3072;
   const verNum = v => String(v || '0').split('.').map(x => +x || 0).reduce((a, x) => a * 1000 + x, 0);
@@ -92,7 +93,7 @@
           return;
         }
         if (!c.ok) return;
-        if (msg.t === 'ack') { c.busy = false; return; }
+        if (msg.t === 'ack') { c.busy = false; this.frame(c); return; }
         if (msg.t === 'info') {
           c.info = { rssi: Math.max(-120, Math.min(0, msg.rssi | 0)), ip: /^[0-9.]{7,15}$/.test(msg.ip) ? msg.ip : '', up: Math.max(0, msg.up | 0), heap: Math.max(0, msg.heap | 0), bat: Number.isInteger(msg.bat) && msg.bat >= 0 && msg.bat <= 100 ? msg.bat : null, bv: Math.max(0, Math.min(5000, msg.bv | 0)), at: Date.now() };
           // แบตอ่อน: เตือนครั้งเดียวต่อรอบ (≤15%) · ชาร์จกลับขึ้นเกิน 25% แล้วเตือนใหม่ได้
@@ -270,11 +271,13 @@
         if (now - (c.frameAt || 0) < RET_MIN_MS) return;
         const pgm = studio.pgmCanvas, pvw = studio.pvwCanvas;
         c.fn = (c.fn || 0) + 1;
-        const small = c.fn % 5 === 0;
+        const small = c.fn % RET_SMALL_EVERY === 0;
         const src = small ? (c.view === 'pvw' ? pgm : pvw) : (c.view === 'pvw' ? pvw : pgm);
         const d64 = jpeg(src, small ? 80 : 320, small ? 45 : 180, small ? 0.7 : RET_Q);
         if (!d64) return;
-        c.busy = true; c.busyAt = c.frameAt = now;
+        c.busy = true; c.busyAt = now;
+        // ภาพเล็กไม่นับเวลา: ภาพหลักถัดไปส่งต่อได้ทันที ไม่หยุดภาพหลัก
+        if (!small) c.frameAt = now;
         this.sendTo(c, { t: 'jpg', s: small ? 'sm' : 'big', d: d64 });
       },
 

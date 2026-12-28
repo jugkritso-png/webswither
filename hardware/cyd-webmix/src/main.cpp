@@ -409,6 +409,10 @@ void drawAudio() {
 }
 
 // ---------------- โหมดภาพ Return (ภาพ JPEG เล็กจากแอป ~4 ภาพ/วินาที) ----------------
+// บรรทัดยาวสุด (ภาพ Return ~15-30 KB หลัง base64) · บัฟเฟอร์ถอดรหัสภาพจองครั้งเดียว ไม่จอง/คืนทุกภาพ
+#define RX_MAX 40960
+#define JPG_MAX 30720
+uint8_t *jpgBuf = nullptr;
 bool jpgOut(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
   if (y >= H) return false;
   tft.pushImage(x, y, w, h, bmp);
@@ -722,7 +726,41 @@ void readArr(JsonVariant a, int *out, int &count) {
 
 String str(JsonVariantConst v, const String &def) { return v.is<const char *>() ? String(v.as<const char *>()) : def; }
 
+// ภาพ Return: "big" 320×180 ที่มุมบน · "sm" 80×45 ภาพเล็กของอีกบัส
+// ตอบ ack ทันทีหลังถอดรหัส (ก่อนวาด) ให้แอปส่งภาพถัดไประหว่างที่จอกำลังวาด
+void handleJpg(const String &line) {
+  int a = line.indexOf("\"d\":\"");
+  int b = a >= 0 ? line.indexOf('"', a + 5) : -1;
+  bool small = line.indexOf("\"s\":\"sm\"") >= 0;
+  size_t olen = 0;
+  bool okDec = false;
+  if (a >= 0 && b > a + 5 && mode == "return" && phase == P_RUN && !settingsOpen) {
+    if (!jpgBuf) jpgBuf = (uint8_t *)malloc(JPG_MAX);
+    okDec = jpgBuf && mbedtls_base64_decode(jpgBuf, JPG_MAX, &olen, (const unsigned char *)line.c_str() + a + 5, b - a - 5) == 0 && olen > 4;
+  }
+  cli.print("{\"t\":\"ack\"}\n");
+  if (!okDec) return;
+  uint16_t jw = 0, jh = 0;
+  TJpgDec.getJpgSize(&jw, &jh, jpgBuf, olen);
+  tft.startWrite();  // ค้าง SPI ไว้ตลอดภาพ วาดเร็วขึ้น
+  if (small && jw <= 80 && jh <= 45) {
+    TJpgDec.drawJpg(6, 187, jpgBuf, olen);
+    tft.endWrite();
+    tft.drawRect(5, 186, 82, 47, retPvw ? 0xC000 : C_GREEN_D);
+  } else if (!small && jw <= W && jh <= 180) {
+    sig[0] = 77;  // มีภาพแล้ว — ไม่ต้องขึ้น "Waiting"
+    TJpgDec.drawJpg(0, 0, jpgBuf, olen);
+    tft.endWrite();
+    retOverlay();
+    retFrames++;
+  } else {
+    tft.endWrite();
+  }
+}
+
 void handle(const String &line) {
+  // ภาพ Return: ทางลัด ไม่ผ่าน ArduinoJson (ไม่ต้องคัดลอกข้อความ ~30 KB ทุกภาพ)
+  if (line.length() > 2000 && line.indexOf("\"t\":\"jpg\"") >= 0) { handleJpg(line); return; }
   JsonDocument doc;
   if (deserializeJson(doc, line)) return;
   String t = str(doc["t"], "");
@@ -767,27 +805,7 @@ void handle(const String &line) {
     b.d.resize(need);
     b.ver = ++bmSeq;
   } else if (t == "jpg") {
-    // ภาพ Return: "big" 320×180 ที่มุมบน · "sm" 80×45 ภาพเล็กของอีกบัส
-    const char *d = doc["d"] | "";
-    String s = str(doc["s"], "big");
-    size_t n = strlen(d), olen = 0;
-    if (mode == "return" && phase == P_RUN && !settingsOpen && n > 0 && n < 48000) {
-      std::vector<uint8_t> buf(n * 3 / 4 + 4);
-      if (mbedtls_base64_decode(buf.data(), buf.size(), &olen, (const unsigned char *)d, n) == 0 && olen > 4) {
-        uint16_t jw = 0, jh = 0;
-        TJpgDec.getJpgSize(&jw, &jh, buf.data(), olen);
-        if (s == "sm" && jw <= 80 && jh <= 45) {
-          TJpgDec.drawJpg(6, 187, buf.data(), olen);
-          tft.drawRect(5, 186, 82, 47, retPvw ? 0xC000 : C_GREEN_D);
-        } else if (s == "big" && jw <= W && jh <= 180) {
-          sig[0] = 77;  // มีภาพแล้ว — ไม่ต้องขึ้น "Waiting"
-          TJpgDec.drawJpg(0, 0, buf.data(), olen);
-          retOverlay();
-          retFrames++;
-        }
-      }
-    }
-    cli.print("{\"t\":\"ack\"}\n");  // ขอภาพถัดไป (แอปส่งทีละภาพ ไม่ให้ค้างคิว)
+    handleJpg(line);
   } else if (t == "ota") {
     // เริ่มอัปเดต: รับเฉพาะจาก WebMix ที่จับคู่แล้ว
     if (phase != P_RUN) return;
@@ -926,7 +944,7 @@ void connectLoop() {
   if (!cli.connect(hostIp, hostPort, 3000)) return;
   cli.setNoDelay(true);
   rx = "";
-  rx.reserve(8192);
+  rx.reserve(RX_MAX);
   phase = P_SEARCH;
   sendHello();
   lastPing = millis();
@@ -1172,22 +1190,26 @@ void setup() {
 void loop() {
   connectLoop();
   // อ่านทีละก้อน · บรรทัดยาวเกิน (ผิดรูปแบบ) ทิ้งทั้งบรรทัด
+  // ต่อทีละช่วงจนเจอขึ้นบรรทัด (เดิมต่อทีละตัวอักษร ช้าเมื่อบรรทัดภาพยาว ~30 KB)
   static bool overflow = false;
-  uint8_t buf[512];
+  static uint8_t buf[1460];
   while (cli.connected() && cli.available()) {
     int n = cli.read(buf, sizeof buf);
     if (n <= 0) break;
-    for (int i = 0; i < n; i++) {
-      char c = (char)buf[i];
-      if (c == '\n') {
-        if (!overflow) handle(rx);
-        rx = "";
-        overflow = false;
-      } else if (rx.length() < 49152) {  // ภาพ Return ~20-30 KB ต่อบรรทัด
-        rx += c;
-      } else {
-        overflow = true;
+    int from = 0;
+    for (int i = 0; i <= n; i++) {
+      if (i < n && buf[i] != '\n') continue;
+      int len = i - from;
+      if (len > 0 && !overflow) {
+        if (rx.length() + len < RX_MAX) rx.concat((const char *)buf + from, len);
+        else overflow = true;
       }
+      if (i < n) {
+        if (!overflow) handle(rx);
+        rx = "";  // เก็บพื้นที่ที่จองไว้ ไม่คืนหน่วยความจำ
+        overflow = false;
+      }
+      from = i + 1;
     }
   }
   if (cli.connected() && millis() - lastPing > 5000) {
