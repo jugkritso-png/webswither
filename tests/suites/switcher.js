@@ -94,7 +94,7 @@ const px = (page, sel, x, y) => page.evaluate(([sel, x, y]) => { const c = docum
   ok('mute silences mic', await p.evaluate(() => window.webmix.audio.channels[1].level < -60));
   // fader dblclick reset & drag
   const fd = await strips.nth(0).locator('.vfader').boundingBox();
-  await p.mouse.click(fd.x + fd.width / 2, fd.y + fd.height - 11);
+  await p.mouse.click(fd.x + fd.width / 2, fd.y + fd.height - 1);
   ok('fader to -inf', await p.evaluate(() => window.webmix.audio.channels[0].db === -Infinity), await strips.nth(0).locator('.strip-db').textContent());
   await strips.nth(0).locator('.vfader').dblclick();
   ok('fader dblclick 0 dB', (await strips.nth(0).locator('.strip-db').textContent()).includes('0.0'));

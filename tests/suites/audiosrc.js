@@ -39,7 +39,9 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await music.locator('[data-tp=toggle]').click(); await p.waitForTimeout(700);
   const lv = await level('player');
   ok('play -> music reaches the mixer', lv > -35, `${lv} dB`);
-  ok('play button lit + time counts down', await music.locator('.tp-play.is-on').count() === 1 && /^-0:0\d$/.test(await music.locator('.strip-time').textContent()), await music.locator('.strip-time').textContent());
+  ok('play button lit + deck time counts down', await music.locator('.tp-play.is-on').count() === 1 && /^-0:0\d$/.test(await p.textContent('#mx-player .mx-pr')), await p.textContent('#mx-player .mx-pr'));
+  ok('player deck shows the track, playlist and waveform', (await p.textContent('#mx-player .mx-ttl')) === 'song1' && await p.locator('#mx-player .mx-tr').count() === 2 && await p.locator('#mx-player .mx-tr.cur').count() === 1
+    && await p.evaluate(() => new Promise(r => setTimeout(() => r(!!window.webmix.audio.channels.find(c => c.kind === 'player').list.items[0].wave), 600))));
   await music.locator('[data-tp=next]').click(); await p.waitForTimeout(500);
   ok('next -> second track playing', (await music.locator('.strip-sub').textContent()) === 'song2' && await p.evaluate(() => window.webmix.audio.channels.find(c => c.kind === 'player').src.playing()));
   // จบเพลงสุดท้าย -> วนกลับเพลงแรก (ค่าเริ่มต้น: วนทั้งรายการ)
@@ -52,6 +54,12 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   ok('reorder keeps the current track', (await p.locator('.modal .track.is-cur .track-name').textContent()).includes('song1') && (await p.locator('.modal .track').nth(0).textContent()).includes('song2'));
   await p.selectOption('.modal select[name=loop]', 'off');
   await p.click('.modal-foot .btn-primary');
+  ok('deck: Continue off when the loop mode is off', await p.locator('#mx-player [data-pk=auto].is-on').count() === 0);
+  await p.locator('#mx-player .mx-tr').nth(1).click(); await p.waitForTimeout(400);
+  ok('deck: clicking a playlist row plays it', (await p.textContent('#mx-player .mx-ttl')) === 'song1' && await p.evaluate(() => window.webmix.audio.channels.find(c => c.kind === 'player').src.playing()));
+  await p.click('#mx-player [data-pk=fadeOut]'); await p.waitForTimeout(3500);
+  ok('deck: Fade out stops after 3 s', !(await p.evaluate(() => window.webmix.audio.channels.find(c => c.kind === 'player').src.playing())));
+  await p.click('#mx-player [data-pk=stop]');
   await music.locator('[data-tp=toggle]').click(); await p.waitForTimeout(200);
 
   // แผงเสียงเอฟเฟกต์

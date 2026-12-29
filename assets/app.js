@@ -3967,46 +3967,31 @@
     return audio.addChannel(node, { name: String(name || kind.toUpperCase()).slice(0, 24), kind, ...extra, srcId: extra.srcId || uid() });
   }
   function refreshStrip(ch) {
+    if (ch.kind === 'player') renderPlayerDeck();
     const ui = ch.ui?.src;
     if (!ui) return;
     const on = ch.src.playing();
-    if (ui.play) { ui.play.classList.toggle('is-on', on); ui.play.innerHTML = icon(on ? 'pause' : 'play'); ui.play.title = on ? 'หยุด' : 'เล่น'; }
+    if (ui.play) { ui.play.classList.toggle('is-on', on); ui.play.textContent = on ? '❚❚' : '▶'; ui.play.title = on ? 'หยุด' : 'เล่น'; }
     ui.sub.textContent = ch.src.sub();
     ui.sub.title = ch.src.sub() + (ch.src.edit ? ' — กดเพื่อตั้งค่า' : '');
   }
-  function stripSourceHtml(ch) {
-    const s = ch.src;
-    return `<div class="strip-src">
-      <div class="strip-sub" ${s.edit ? 'data-tp="edit" role="button" tabindex="0"' : ''}></div>
-      ${s.progress ? '<div class="strip-prog"><span><i></i></span><b class="strip-time mono"></b></div>' : ''}
-      <div class="strip-tp">
-        ${s.prev ? `<button class="chip-btn" data-tp="prev" title="ก่อนหน้า / เริ่มเพลงใหม่">${icon('skip-back')}</button>` : ''}
-        ${s.toggle ? `<button class="chip-btn tp-play" data-tp="toggle" title="เล่น">${icon('play')}</button>` : ''}
-        ${s.next ? `<button class="chip-btn" data-tp="next" title="ถัดไป">${icon('skip-fwd')}</button>` : ''}
-        ${s.stop ? `<button class="chip-btn" data-tp="stop" title="หยุดทุกเสียง">${icon('stop')}</button>` : ''}
-        ${s.edit && !s.next ? `<button class="chip-btn" data-tp="edit" title="ตั้งค่า">${icon('edit')}</button>` : ''}
-        <button class="chip-btn rm" title="ลบช่องเสียงนี้">✕</button>
-      </div></div>`;
-  }
   function bindStripSource(el, ch) {
-    ch.ui.src = { play: el.querySelector('[data-tp=toggle]'), sub: el.querySelector('.strip-sub'), bar: el.querySelector('.strip-prog i'), time: el.querySelector('.strip-time') };
-    el.querySelector('.strip-src').addEventListener('click', e => {
+    ch.ui.src = { play: el.querySelector('[data-tp=toggle]'), sub: el.querySelector('.strip-sub') };
+    el.addEventListener('click', e => {
       const b = e.target.closest('[data-tp]');
       if (!b || !ch.src[b.dataset.tp]) return;
       audio.ensure();
       ch.src[b.dataset.tp]();
       refreshStrip(ch);
     });
+    el.querySelector('.strip-sub').addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && ch.src.edit) { e.preventDefault(); ch.src.edit(); } });
     refreshStrip(ch);
   }
   function stripSourceTick(ch) {
     const ui = ch.ui?.src;
     if (ch.kind === 'pad') padTick(ch);
-    if (!ui || !ch.src.progress) return;
-    const [pos, dur] = ch.src.progress();
-    if (ui.bar) ui.bar.style.width = `${dur > 0 && isFinite(dur) ? clamp(pos / dur, 0, 1) * 100 : 0}%`;
-    if (ui.time) ui.time.textContent = isFinite(dur) && dur > 0 ? `-${fmtClock(dur - pos)}` : pos > 0 ? fmtClock(pos) : '';
-    if (!!ui.play?.classList.contains('is-on') !== ch.src.playing()) refreshStrip(ch);
+    if (ch.kind === 'player') playerDeckTick(ch);
+    if (ui && !!ui.play?.classList.contains('is-on') !== ch.src.playing()) refreshStrip(ch);
   }
 
   // เสียงจากคอม/แท็บ: ใช้ตัวแชร์หน้าจอของเบราว์เซอร์ เก็บเฉพาะเสียง (ไม่บันทึกกับโชว์ — ต้องเลือกใหม่ทุกครั้ง)
@@ -4054,7 +4039,10 @@
       index: Math.max(0, +cfg.index || 0), loop: ['all', 'one', 'off'].includes(cfg.loop) ? cfg.loop : 'all'
     };
     const n = audio.channels.filter(c => c.kind === 'player').length + 1;
-    const ch = addSourceChannel(audio.ctx.createMediaElementSource(el), 'player', saved?.name || (n > 1 ? `MUSIC ${n}` : 'MUSIC'), { srcId: saved?.srcId, restore: saved || undefined, el, list });
+    // fade = เกนสำหรับปุ่ม Fade out บนเครื่องเล่น (ก่อนเข้าช่องมิกเซอร์)
+    const fade = audio.ctx.createGain();
+    audio.ctx.createMediaElementSource(el).connect(fade);
+    const ch = addSourceChannel(fade, 'player', saved?.name || (n > 1 ? `MUSIC ${n}` : 'MUSIC'), { srcId: saved?.srcId, restore: saved || undefined, el, list });
     let url = '';
     const load = async (i, play) => {
       const it = list.items[i];
@@ -4066,22 +4054,38 @@
       if (url) URL.revokeObjectURL(url);
       el.src = url = URL.createObjectURL(it.file);
       el.loop = list.loop === 'one';
+      fadeCancel();
+      if (!it.wave) trackWave(it);
       refreshStrip(ch);
       if (play) el.play().catch(() => {});
     };
     const step = d => { if (list.items.length) load((list.index + d + list.items.length) % list.items.length, !el.paused); };
+    // Fade out 3 วินาทีแล้วหยุด
+    let fadeT = 0;
+    const fadeCancel = () => { clearTimeout(fadeT); fadeT = 0; ch.fading = false; fade.gain.cancelScheduledValues(audio.ctx.currentTime); fade.gain.setValueAtTime(1, audio.ctx.currentTime); };
+    const fadeOut = () => {
+      if (el.paused || ch.fading) return;
+      const t = audio.ctx.currentTime;
+      ch.fading = true;
+      fade.gain.cancelScheduledValues(t); fade.gain.setValueAtTime(1, t); fade.gain.linearRampToValueAtTime(0.0001, t + 3);
+      fadeT = setTimeout(() => { el.pause(); fadeCancel(); refreshStrip(ch); }, 3050);
+      refreshStrip(ch);
+    };
+    // เล่นต่อ = เล่นเพลงถัดไป วนทั้งรายการ · ปิดเล่นต่อ = จบเพลงนี้แล้วหยุด
     el.addEventListener('ended', () => {
-      if (list.index + 1 < list.items.length) load(list.index + 1, true);
-      else if (list.loop === 'all' && list.items.length) load(0, true);
+      if (list.loop === 'all' && list.items.length) load((list.index + 1) % list.items.length, true);
       else refreshStrip(ch);
     });
     ch.src = {
       playing: () => !el.paused,
-      toggle: () => { if (!el.paused) el.pause(); else if (el.src) el.play().catch(() => {}); else load(list.index, true); },
+      toggle: () => { fadeCancel(); if (!el.paused) el.pause(); else if (el.src) el.play().catch(() => {}); else load(list.index, true); },
+      stop: () => { fadeCancel(); el.pause(); if (el.src) el.currentTime = 0; },
+      seek: v => { if (el.src && isFinite(el.duration)) el.currentTime = clamp(v, 0, el.duration); },
+      fadeOut,
       prev: () => { if (el.currentTime > 3) el.currentTime = 0; else step(-1); },
       next: () => step(1),
       edit: () => openPlayerDialog(ch),
-      sub: () => list.items[list.index]?.name || 'ยังไม่มีเพลง — กด ✎',
+      sub: () => list.items[list.index]?.name || 'ยังไม่มีเพลง — กดเพิ่มไฟล์',
       progress: () => [el.currentTime || 0, el.duration],
       save: () => ({ items: list.items.map(it => ({ key: it.key, name: it.name })), index: list.index, loop: list.loop })
     };
@@ -4103,6 +4107,126 @@
     if (files.length) toast(`เพิ่ม ${ch.name} (${files.length} เพลง) แล้ว — กด ▶ ใต้ช่องเสียงเพื่อเล่น`, 'success');
     return ch;
   }
+  // ---------------- เครื่องเล่นเสียงในแผงเสียง: รูปคลื่น · เวลา · ปุ่มเล่น · Fade out · เล่นต่อ · วนเพลง · รายการเพลง ----------------
+  const mmss = v => { v = Math.max(0, v || 0); return Math.floor(v / 60) + ':' + String(Math.floor(v % 60)).padStart(2, '0'); };
+  // รูปคลื่นและความยาวของแต่ละเพลง (ถอดรหัสครั้งเดียวต่อไฟล์)
+  async function trackWave(it) {
+    if (it.wave || it.waving) return;
+    it.waving = true;
+    try {
+      const file = it.file || (it.file = await mediaStore.get(it.key));
+      // ถอดรหัสที่ 8 kHz พอสำหรับรูปคลื่น (ใช้หน่วยความจำน้อย) · ไฟล์ใหญ่มาก/เพลงยาวเกิน 20 นาทีไม่วาด
+      if (!file || file.size > 60e6 || it.dur > 1200 || typeof OfflineAudioContext === 'undefined') return;
+      const buf = await new OfflineAudioContext(1, 1, 8000).decodeAudioData(await file.arrayBuffer());
+      const d = buf.getChannelData(0), n = 220, step = Math.max(1, Math.floor(d.length / n));
+      it.dur = buf.duration;
+      const peaks = Array.from({ length: n }, (_, x) => { let m = 0; for (let j = x * step, e = Math.min(d.length, (x + 1) * step); j < e; j += 16) { const a = Math.abs(d[j]); if (a > m) m = a; } return m; });
+      const top = Math.max(...peaks) || 1;
+      it.wave = peaks.map(v => Math.max(0.04, v / top * 0.95));
+      renderPlayerDeck();
+    } catch (e) { /* ไฟล์ที่ถอดรหัสไม่ได้ก็ยังเล่นผ่าน <audio> ได้ */ } finally { it.waving = false; }
+  }
+  const playerChannel = () => audio.channels.find(c => c.kind === 'player' && c.src);
+  function renderPlayerDeck() {
+    const box = $('#mx-player');
+    if (!box) return;
+    const ch = playerChannel();
+    box.hidden = !ch;
+    if (!ch) { box.innerHTML = ''; box._ch = null; return; }
+    const list = ch.list;
+    if (box._ch !== ch) {
+      box._ch = ch;
+      box.innerHTML = `<div class="mx-deck">
+          <div class="mx-dtop"><div style="min-width:0"><small class="mx-dst"></small><div class="mx-ttl" translate="no"></div></div>
+            <div class="mx-tm"><b class="mono mx-pe">0:00</b><span class="mono mx-pr">-0:00</span></div></div>
+          <canvas class="mx-wf" aria-label="รูปคลื่นเสียง กดเพื่อกระโดดไปตำแหน่งนั้น"></canvas>
+          <div class="mx-trs">
+            <button class="chip-btn mx-chip" type="button" data-pk="prev" title="ก่อนหน้า / เริ่มเพลงใหม่">◀◀</button>
+            <button class="chip-btn mx-chip big" type="button" data-pk="toggle" title="เล่น / หยุดชั่วคราว">▶</button>
+            <button class="chip-btn mx-chip" type="button" data-pk="stop" title="หยุดและกลับไปต้นเพลง">■</button>
+            <button class="chip-btn mx-chip" type="button" data-pk="next" title="ถัดไป">▶▶</button>
+            <span class="mx-sp"></span>
+            <button class="chip-btn mx-chip opt" type="button" data-pk="fadeOut" title="ค่อย ๆ เบาลง 3 วินาทีแล้วหยุด">Fade out</button>
+            <button class="chip-btn mx-chip opt" type="button" data-pk="auto" title="จบเพลงแล้วเล่นเพลงถัดไปต่อ">เล่นต่อ</button>
+            <button class="chip-btn mx-chip opt" type="button" data-pk="loop" title="วนเพลงนี้ซ้ำ">วนเพลง</button>
+          </div>
+          <div class="mx-route">ออกทางช่อง <b translate="no"></b> · ความดังตามเฟดเดอร์ช่องนั้น</div>
+        </div>
+        <div class="mx-plist"><div class="mx-plh"><span>รายการเพลง <span class="mono mx-pc"></span></span><button type="button" class="mx-padd">+ เพิ่มไฟล์</button></div><div class="mx-pll"></div></div>`;
+      const wf = $('.mx-wf', box);
+      wf.addEventListener('click', e => {
+        const c = box._ch, r = wf.getBoundingClientRect(), dur = c.el.duration;
+        if (c && isFinite(dur)) c.src.seek((e.clientX - r.left) / r.width * dur);
+      });
+      $('.mx-trs', box).addEventListener('click', e => {
+        const b = e.target.closest('[data-pk]'), c = box._ch;
+        if (!b || !c) return;
+        audio.ensure();
+        const k = b.dataset.pk, L = c.list;
+        if (k === 'auto') { L.loop = L.loop === 'all' ? 'off' : 'all'; c.el.loop = false; }
+        else if (k === 'loop') { L.loop = L.loop === 'one' ? 'all' : 'one'; c.el.loop = L.loop === 'one'; }
+        else c.src[k]?.();
+        refreshStrip(c);
+      });
+      $('.mx-padd', box).addEventListener('click', () => pickFiles(AUDIO_FILES, files => box._ch?.addFiles(files)));
+      $('.mx-pll', box).addEventListener('click', e => { const b = e.target.closest('[data-k]'), c = box._ch; if (b && c) { audio.ensure(); c.load(+b.dataset.k, true); } });
+    }
+    const on = ch.src.playing(), it = list.items[list.index];
+    $('.mx-dst', box).textContent = 'เครื่องเล่นเสียง · ' + (ch.fading ? 'กำลังเบาลง' : on ? 'กำลังเล่น' : 'หยุด');
+    $('.mx-ttl', box).textContent = it ? it.name : 'ยังไม่มีเพลง — กดเพิ่มไฟล์';
+    const pb = $('[data-pk=toggle]', box);
+    pb.textContent = on ? '❚❚' : '▶'; pb.classList.toggle('is-on', on);
+    $('[data-pk=fadeOut]', box).classList.toggle('is-on', !!ch.fading);
+    $('[data-pk=auto]', box).classList.toggle('is-on', list.loop === 'all');
+    $('[data-pk=loop]', box).classList.toggle('is-on', list.loop === 'one');
+    $('.mx-route b', box).textContent = ch.name;
+    $('.mx-pc', box).textContent = list.items.length + ' เพลง';
+    $('.mx-pll', box).innerHTML = list.items.map((t, k) => `<button type="button" class="mx-tr ${k === list.index ? 'cur' : ''}" data-k="${k}"><i>${k === list.index && on ? '▶' : k + 1}</i><span translate="no">${esc(t.name)}</span><em>${t.dur ? mmss(t.dur) : ''}</em></button>`).join('') || '<p class="mx-empty">ยังไม่มีเพลง — กด “+ เพิ่มไฟล์”</p>';
+    playerDeckTick(ch);
+    trackDurations(list);
+  }
+  // ความยาวของเพลงในรายการ (อ่านเฉพาะส่วนหัวไฟล์ ทีละเพลง)
+  let durBusy = false;
+  async function trackDurations(list) {
+    if (durBusy) return;
+    durBusy = true;
+    try {
+      for (const it of list.items) {
+        if (it.dur) continue;
+        const file = it.file || (it.file = await mediaStore.get(it.key));
+        if (!file) continue;
+        const url = URL.createObjectURL(file), a = new Audio();
+        a.preload = 'metadata';
+        it.dur = await new Promise(r => { a.onloadedmetadata = () => r(isFinite(a.duration) ? a.duration : 0); a.onerror = () => r(0); a.src = url; setTimeout(() => r(0), 4000); });
+        URL.revokeObjectURL(url);
+        const row = $(`#mx-player .mx-tr[data-k="${list.items.indexOf(it)}"] em`);
+        if (row && it.dur) row.textContent = mmss(it.dur);
+      }
+    } finally { durBusy = false; }
+  }
+  function playerDeckTick(ch) {
+    const box = $('#mx-player');
+    if (!box || box.hidden || box._ch !== ch) return;
+    const el = ch.el, it = ch.list.items[ch.list.index], dur = isFinite(el.duration) ? el.duration : it?.dur || 0, pos = el.currentTime || 0;
+    const wf = $('.mx-wf', box), w = wf.clientWidth, h = wf.clientHeight;
+    if (!w) return;
+    const dpr = devicePixelRatio || 1;
+    if (wf.width !== Math.round(w * dpr)) { wf.width = Math.round(w * dpr); wf.height = Math.round(h * dpr); }
+    const g = wf.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    const wave = it?.wave || [], n = wave.length || 220, bw = w / n, done = dur ? pos / dur : 0;
+    for (let x = 0; x < n; x++) {
+      const v = wave.length ? wave[x] : 0.04;
+      g.fillStyle = x / n < done ? '#34d399' : x / n > 0.92 ? '#7f1d1d' : '#3a3a42';
+      const bh = Math.max(1, v * (h - 6));
+      g.fillRect(x * bw, (h - bh) / 2, Math.max(1, bw - 1), bh);
+    }
+    g.fillStyle = '#fff'; g.fillRect(done * w - 1, 0, 2, h);
+    const left = dur - pos, pe = $('.mx-pe', box);
+    pe.textContent = mmss(pos);
+    $('.mx-pr', box).textContent = '-' + mmss(left);
+    pe.classList.toggle('end', !!dur && left < 10 && !el.paused);
+  }
   function openPlayerDialog(ch) {
     const list = ch.list;
     dialog({
@@ -4112,7 +4236,7 @@
         <label class="field"><span>เมื่อเล่นจบ</span><select name="loop" class="select">
           <option value="all" ${list.loop === 'all' ? 'selected' : ''}>เล่นต่อเพลงถัดไป วนทั้งรายการ</option>
           <option value="one" ${list.loop === 'one' ? 'selected' : ''}>วนเพลงเดิม</option>
-          <option value="off" ${list.loop === 'off' ? 'selected' : ''}>เล่นจนจบรายการแล้วหยุด</option></select></label>
+          <option value="off" ${list.loop === 'off' ? 'selected' : ''}>เล่นจบเพลงนี้แล้วหยุด</option></select></label>
         <div class="field"><span>รายการเพลง</span><div class="tracks"></div>
           <button type="button" class="btn btn-sm track-add">+ เพิ่มเพลง</button></div>
         <p class="note">เพลงจะเล่นเข้ามิกเซอร์ (ไลฟ์/บันทึก) เท่านั้น — กด “ฟังเสียง” ด้านบนเพื่อฟังในหูฟัง · ตั้งปุ่ม MIDI หรือ Macro สั่งเล่น/หยุดได้</p>`,
@@ -4233,9 +4357,8 @@
     const ch = padChannel();
     bar.hidden = !ch;
     if (!ch) { bar.innerHTML = ''; return; }
-    bar.innerHTML = ch.pads.map((p, i) => `<button class="sfx-pad ${p ? '' : 'is-empty'} ${p?.missing ? 'is-missing' : ''}" data-pad="${i}" style="--c:${p ? p.color : 'transparent'}"
-        title="${p ? `${esc(p.name)}${p.loop ? ' (วนซ้ำ)' : ''} — กดเพื่อเล่น กดซ้ำเพื่อหยุด` : 'ปุ่มว่าง — กดเพื่อเลือกไฟล์เสียง'}"><b>${i + 1}</b><span>${p ? esc(p.name) : '+'}</span></button>`).join('')
-      + `<button class="sfx-edit mini" title="ตั้งค่าแผงเสียงเอฟเฟกต์">${icon('edit')}</button>`;
+    bar.innerHTML = ch.pads.map((p, i) => `<button type="button" class="sfx-pad ${p ? '' : 'is-empty'} ${p?.missing ? 'is-missing' : ''}" data-pad="${i}" style="--c:${p ? p.color : PAD_COLORS[i]}"
+        title="${p ? `${esc(p.name)}${p.loop ? ' (วนซ้ำ)' : ''} — กดเพื่อเล่น กดซ้ำเพื่อหยุด` : 'ปุ่มว่าง — กดเพื่อเลือกไฟล์เสียง'}"><b>${i + 1}</b><span>${p ? esc(p.name) : 'ว่าง'}</span></button>`).join('');
     padTick(ch, true);
   }
   function openPadDialog(ch, focus = -1) {
@@ -6779,7 +6902,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
   const fmtDb = db => db === -Infinity || db <= -59.9 ? '−∞' : `${db > 0 ? '+' : ''}${db.toFixed(1)}`;
   const meterPct = db => clamp((db + 60) / 60, 0, 1);
 
-  const FX_DEFAULT = { delayMs: 0, lowCut: false, lowCutHz: 80, low: 0, lmid: 0, lmidHz: 400, lmidQ: 1, mid: 0, midHz: 1000, midQ: 1, high: 0, eqOff: false, comp: false, threshold: -18, ratio: 4, attack: 5, release: 150, gate: false, gateDb: -50, duck: false, duckDb: -15, duckThr: -40, duckBy: 'voice' };
+  const FX_DEFAULT = { delayMs: 0, lowCut: false, lowCutHz: 80, low: 0, lowHz: 120, high: 0, highHz: 8000, makeup: 0, lmid: 0, lmidHz: 400, lmidQ: 1, mid: 0, midHz: 1000, midQ: 1, eqOff: false, comp: false, threshold: -18, ratio: 4, attack: 5, release: 150, gate: false, gateDb: -50, duck: false, duckDb: -15, duckThr: -40, duckBy: 'voice' };
   // ช่องที่นับว่าเป็น "เสียงพูด" สำหรับ Ducking: ไมค์ แขกรับเชิญ และกล้องมือถือไร้สาย
   const isVoiceChannel = c => c.kind === 'mic' || (!!c.inputId && ['guest', 'wireless'].includes(byId(c.inputId)?.type));
   /* ------------------------------------------------------ loudness (LUFS) */
@@ -6840,6 +6963,12 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       $('.lu-i', el).textContent = this.fmt(this.i);
       $('.lu-t', el).textContent = this.target;
       el.dataset.level = this.level(this.s);
+      // แถบความดัง −40…0 LUFS พร้อมเส้นเป้าหมาย และป้ายสถานะ
+      const pc = v => clamp((v + 40) / 40, 0, 1) * 100;
+      $('.lu-fill', el).style.setProperty('--w', (isFinite(this.s) ? pc(this.s) : 0) + '%');
+      $('.lu-tgl', el).style.setProperty('--t', pc(this.target) + '%');
+      const lv = this.level(this.s);
+      $('.lu-state', el).textContent = { hot: 'ดังเกิน', warn: 'ดังเกิน', ok: 'พอดี', low: 'เบาไป', off: '—' }[lv];
       $('.lu-i', el).dataset.level = this.level(this.i);
     },
     openMenu(anchor) {
@@ -6879,7 +7008,8 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     channels: [],
     pending: new Map(),   // ค่าของช่องเสียงจากโชว์ที่บันทึกไว้ รอใช้เมื่อแหล่งเสียงเชื่อมต่อ
     mm: new Map(),        // mix-minus ของแขกแต่ละคน: inputId → { bus, dest }
-    masterStrip: { name: 'MASTER', db: 0, muted: false, limiter: store.get('limiter', true), level: -90, peak: -90, peakAt: 0, ui: null },
+    masterStrip: { name: 'MASTER', db: 0, muted: false, limiter: store.get('limiter', true), level: -90, peak: -90, peakAt: 0, ui: null, lr: { l: -90, r: -90, pl: -90, pr: -90, pla: 0, pra: 0, lastAt: 0 },
+      fx: { ...FX_DEFAULT, ...(store.get('masterFx', null) || {}), gate: false, duck: false, delayMs: 0 } },
     monitorOn: false,
 
     ensure() {
@@ -6897,6 +7027,12 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         this.limiter.attack.value = 0.002;
         this.limiter.release.value = 0.12;
         this.post = ctx.createGain();
+        // EQ + คอมเพรสเซอร์ของ Master: master → HPF → EQ 4 ย่าน → (คอมเพรสเซอร์ → make-up) → ลิมิตเตอร์
+        const m = this.masterStrip, bq = (type, hz) => { const n = ctx.createBiquadFilter(); n.type = type; n.frequency.value = hz; return n; };
+        Object.assign(m, { hpf: bq('highpass', 10), low: bq('lowshelf', 120), lmid: bq('peaking', 400), mid: bq('peaking', 1000), high: bq('highshelf', 8000), comp: ctx.createDynamicsCompressor(), mk: ctx.createGain(), pre: ctx.createGain() });
+        m.hpf.Q.value = 0.707; m.comp.knee.value = 6;
+        this.master.connect(m.hpf); m.hpf.connect(m.low); m.low.connect(m.lmid); m.lmid.connect(m.mid); m.mid.connect(m.high); m.high.connect(m.pre);
+        m.comp.connect(m.mk); m.mk.connect(m.pre);
         this.analyser = ctx.createAnalyser();
         this.analyser.fftSize = 1024;
         this.dest = ctx.createMediaStreamDestination();
@@ -6904,6 +7040,11 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         this.monitor.gain.value = 0;
         this.limiter.connect(this.post);
         this.post.connect(this.analyser);
+        // มิเตอร์ L/R ของ Master
+        const st = ctx.createGain(), split = ctx.createChannelSplitter(2);
+        st.channelCount = 2; st.channelCountMode = 'explicit'; st.channelInterpretation = 'speakers';
+        m.anL = ctx.createAnalyser(); m.anR = ctx.createAnalyser(); m.anL.fftSize = m.anR.fftSize = 512;
+        this.post.connect(st); st.connect(split); split.connect(m.anL, 0); split.connect(m.anR, 1);
         this.post.connect(this.dest);
         this.post.connect(this.monitor);
         this.monitor.connect(ctx.destination);
@@ -6915,6 +7056,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         this.setLimiter(this.masterStrip.limiter);
         this.buf = new Float32Array(1024);
         this.applyMaster();
+        this.applyEq(m);
         // Android ปิดจอ / สลับแอป: ระบบอาจพัก AudioContext — ระหว่างไลฟ์/บันทึกต้องปลุกทันที
         // ไม่อย่างนั้นแทร็กเสียงหยุด แล้วเวลาของไฟล์ที่ส่งออกเดินช้ากว่าเวลาจริง (ภาพที่ปลายทางได้สั้นลง)
         ctx.onstatechange = () => { console.info('[webmix] audio context', ctx.state); updateStatus(); keepAudioAwake(); };
@@ -6931,8 +7073,9 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       this.masterStrip.limiter = on;
       store.set('limiter', on);
       if (!this.ctx) return;
-      try { this.master.disconnect(); } catch (e) {}
-      this.master.connect(on ? this.limiter : this.post);
+      const out = this.masterStrip.pre;
+      try { out.disconnect(); } catch (e) {}
+      out.connect(on ? this.limiter : this.post);
     },
 
     // สายสัญญาณต่อช่อง: แหล่งเสียง → ดีเลย์ → EQ ต่ำ/กลาง/สูง → (คอมเพรสเซอร์) → เฟดเดอร์ → AFV → Master
@@ -6956,7 +7099,9 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       const pre = ctx.createGain();
       pre.connect(fader);
       delay.connect(hpf); hpf.connect(low); low.connect(lmid); lmid.connect(mid); mid.connect(high); high.connect(pre);
-      comp.connect(pre);
+      // Make-up gain หลังคอมเพรสเซอร์ (ชดเชยระดับที่ถูกกด)
+      const mk = ctx.createGain();
+      comp.connect(mk); mk.connect(pre);
       // ducking: เกนแยกหลังเฟดเดอร์ ลดเสียงอัตโนมัติเมื่อช่องเสียงพูดดัง (ดู duckTick)
       const duck = ctx.createGain();
       fader.connect(duck);
@@ -6974,7 +7119,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       anL.fftSize = anR.fftSize = 512;
       afv.connect(st); st.connect(split); split.connect(anL, 0); split.connect(anR, 1);
       const ch = {
-        id: uid(), node, input: trim, trimGain: trim, delay, hpf, low, lmid, mid, high, comp, pre, fader, duckGain: duck, panner: pan, soloSend, afvGain: afv, analyser, split: st, anL, anR,
+        id: uid(), node, input: trim, trimGain: trim, delay, hpf, low, lmid, mid, high, comp, mk, pre, fader, duckGain: duck, panner: pan, soloSend, afvGain: afv, analyser, split: st, anL, anR,
         lr: { l: -90, r: -90, peak: -90, peakAt: 0, clipAt: 0, lastAt: 0 },
         db: 0, muted: false, afv: false, level: -90, peak: -90, peakAt: 0, trim: 0, phase: false, pan: 0, solo: false, toMaster: true, sends: {},
         fx: { ...FX_DEFAULT },
@@ -6999,9 +7144,10 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
             gate: !!f.gate, gateDb: clamp(+f.gateDb || FX_DEFAULT.gateDb, -80, -10),
             duck: !!f.duck, duckDb: clamp(+f.duckDb || FX_DEFAULT.duckDb, -40, -3), duckThr: clamp(+f.duckThr || FX_DEFAULT.duckThr, -60, -10),
             duckBy: typeof f.duckBy === 'string' && f.duckBy ? f.duckBy.slice(0, 80) : 'voice',
-            lowCut: !!f.lowCut, lowCutHz: clamp(+f.lowCutHz || 80, 20, 400), midHz: clamp(+f.midHz || 1000, 200, 8000),
+            lowCut: !!f.lowCut, lowCutHz: clamp(+f.lowCutHz || 80, 20, 400), midHz: clamp(+f.midHz || 1000, 200, 16000),
             attack: clamp(+f.attack || 5, 1, 200), release: clamp(+f.release || 150, 20, 1000),
-            lmid: clamp(+f.lmid || 0, -15, 15), lmidHz: clamp(+f.lmidHz || 400, 100, 2000), lmidQ: clamp(+f.lmidQ || 1, 0.3, 6), midQ: clamp(+f.midQ || 1, 0.3, 6), eqOff: !!f.eqOff };
+            lmid: clamp(+f.lmid || 0, -15, 15), lmidHz: clamp(+f.lmidHz || 400, 60, 4000), lmidQ: clamp(+f.lmidQ || 1, 0.3, 8), midQ: clamp(+f.midQ || 1, 0.3, 8), eqOff: !!f.eqOff,
+            lowHz: clamp(+f.lowHz || 120, 30, 600), highHz: clamp(+f.highHz || 8000, 1500, 18000), makeup: clamp(+f.makeup || 0, 0, 18) };
         }
       }
       this.channels.push(ch);
@@ -7014,30 +7160,30 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       renderMixer();
       return ch;
     },
+    // EQ + คอมเพรสเซอร์ (ใช้ทั้งช่องและ Master)
+    applyEq(o) {
+      const t = this.ctx.currentTime, f = o.fx, eq = !f.eqOff, P = (a, v) => a.setTargetAtTime(v, t, 0.01);
+      // EQ OFF = บายพาสทุกย่าน (เก็บค่าไว้ เปิดกลับได้ทันที)
+      P(o.hpf.frequency, eq && f.lowCut ? f.lowCutHz : 10);
+      P(o.low.frequency, f.lowHz || 120); P(o.high.frequency, f.highHz || 8000);
+      P(o.mid.frequency, f.midHz || 1000); P(o.mid.Q, f.midQ || 1);
+      P(o.lmid.frequency, f.lmidHz || 400); P(o.lmid.Q, f.lmidQ || 1);
+      P(o.low.gain, eq ? f.low || 0 : 0); P(o.lmid.gain, eq ? f.lmid || 0 : 0); P(o.mid.gain, eq ? f.mid || 0 : 0); P(o.high.gain, eq ? f.high || 0 : 0);
+      P(o.comp.attack, (f.attack || 5) / 1000); P(o.comp.release, (f.release || 150) / 1000);
+      P(o.comp.threshold, f.threshold); P(o.comp.ratio, f.ratio);
+      P(o.mk.gain, Math.pow(10, (f.makeup || 0) / 20));
+      if (o.compOn !== f.comp) {
+        o.compOn = f.comp;
+        try { o.high.disconnect(); } catch (e) {}
+        o.high.connect(f.comp ? o.comp : o.pre);
+      }
+    },
     applyFx(ch) {
       if (!this.ctx) return;
+      if (ch === this.masterStrip) { this.applyEq(ch); store.set('masterFx', ch.fx); return; }
       const t = this.ctx.currentTime, f = ch.fx;
       ch.delay.delayTime.setTargetAtTime(f.delayMs / 1000, t, 0.01);
-      // EQ OFF = บายพาสทุกย่าน (เก็บค่าไว้ เปิดกลับได้ทันที)
-      const eq = !f.eqOff;
-      ch.hpf.frequency.setTargetAtTime(eq && f.lowCut ? f.lowCutHz : 10, t, 0.01);
-      ch.mid.frequency.setTargetAtTime(f.midHz || 1000, t, 0.01);
-      ch.mid.Q.setTargetAtTime(f.midQ || 1, t, 0.01);
-      ch.lmid.frequency.setTargetAtTime(f.lmidHz || 400, t, 0.01);
-      ch.lmid.Q.setTargetAtTime(f.lmidQ || 1, t, 0.01);
-      ch.lmid.gain.setTargetAtTime(eq ? f.lmid || 0 : 0, t, 0.01);
-      ch.comp.attack.setTargetAtTime((f.attack || 5) / 1000, t, 0.01);
-      ch.comp.release.setTargetAtTime((f.release || 150) / 1000, t, 0.01);
-      ch.low.gain.setTargetAtTime(eq ? f.low : 0, t, 0.01);
-      ch.mid.gain.setTargetAtTime(eq ? f.mid : 0, t, 0.01);
-      ch.high.gain.setTargetAtTime(eq ? f.high : 0, t, 0.01);
-      ch.comp.threshold.setTargetAtTime(f.threshold, t, 0.01);
-      ch.comp.ratio.setTargetAtTime(f.ratio, t, 0.01);
-      if (ch.compOn !== f.comp) {
-        ch.compOn = f.comp;
-        try { ch.high.disconnect(); } catch (e) {}
-        ch.high.connect(f.comp ? ch.comp : ch.pre);
-      }
+      this.applyEq(ch);
       this.applyGate(ch);
       if (ch.ducked) ch.duckGain.gain.setTargetAtTime(f.duck ? dbToGain(f.duckDb) : 1, t, 0.05);
       if (!f.duck) ch.ducked = false;
@@ -7200,7 +7346,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       const hot = db > -0.3;
       if (hot && !obj.hot) { (obj.clips || (obj.clips = [])).push(Date.now()); if (obj.clips.length > 20) obj.clips.shift(); }
       obj.hot = hot;
-      if (obj.ui) {
+      if (obj.ui?.cover) {
         obj.ui.cover.style.height = `${(1 - meterPct(obj.level)) * 100}%`;
         obj.ui.peak.style.bottom = `${meterPct(obj.peak) * 100}%`;
         obj.ui.peak.style.opacity = obj.peak > -59 ? (obj.peak > -1 ? '1' : '.75') : '0';
@@ -7246,7 +7392,8 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
         ch.ui.fxBtn.classList.toggle('is-active', ch.fx.comp && ch.comp.reduction < -1);
         ch.ui.fxBtn.classList.toggle('is-duck', !!ch.ducked);
       }
-      for (const ch of this.channels) if (ch.src) stripSourceTick(ch);
+      for (const ch of this.channels) { if (ch.src) stripSourceTick(ch); stripMeterTick(ch, now); }
+      stripMeterTick(this.masterStrip, now);
       mixPro.tick(now);
     }
   };
@@ -7315,55 +7462,170 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     }
   };
 
+  // ---------------- มิกเซอร์ในหน้าหลัก: ช่องแบบคอนโซล (EQ · Dynamics · แพน · บัส · มิเตอร์ L/R · เฟดเดอร์) ----------------
+  const MX_DBS = [10, 5, 0, -5, -10, -20, -30, -40, -60];
+  // เฟดเดอร์แบบมิกเซอร์จริง: ช่วงบนละเอียด ช่วงล่างย่อ
+  const mxPos = db => db <= -60 ? 0 : db >= 10 ? 1 : db >= -10 ? 0.55 + (db + 10) / 20 * 0.45 : db >= -30 ? 0.25 + (db + 30) / 20 * 0.3 : (db + 60) / 30 * 0.25;
+  const mxDb = p => p <= 0.005 ? -Infinity : p >= 0.55 ? -10 + (p - 0.55) / 0.45 * 20 : p >= 0.25 ? -30 + (p - 0.25) / 0.3 * 20 : -60 + p / 0.25 * 30;
+  const mxFmt = d => d === -Infinity ? '−∞' : (d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d).toFixed(1);
+  const MX_COLORS = ['#38bdf8', '#a78bfa', '#f472b6', '#f59e0b', '#34d399', '#f87171', '#facc15', '#60a5fa'];
+  const MX_BUS = [['master', 'Main'], ['mon1', 'A1'], ['mon2', 'A2']];
+  const mxPan = v => { v = Math.round((v || 0) * 100); return v === 0 ? 'C' : (v < 0 ? 'L' : 'R') + Math.abs(v); };
+  const mxKind = ch => {
+    if (ch.kind === 'mic') return 'ไมค์';
+    if (ch.kind === 'pad') return 'เสียงเอฟเฟกต์';
+    if (ch.kind === 'player') return 'เครื่องเล่นเพลง';
+    if (ch.kind === 'sys') return 'เสียงคอม';
+    const inp = ch.inputId && byId(ch.inputId);
+    if (inp) return ({ camera: 'กล้อง', video: 'วิดีโอ', playlist: 'เพลย์ลิสต์', guest: 'แขกรับเชิญ', wireless: 'มือถือ', screen: 'หน้าจอ', srt: 'SRT', ndi: 'NDI' })[inp.type] || (TYPE_META[inp.type]?.label || inp.type);
+    return ch.kind ? String(ch.kind).toUpperCase() : 'เสียง';
+  };
+  // เส้นตอบสนองของ EQ คำนวณจากสูตรฟิลเตอร์ (เหมือน BiquadFilter ของเบราว์เซอร์) — ไม่ต้องรอระบบเสียง
+  function biquadDb(type, f0, g, q, f) {
+    const fs = 48000, w0 = 2 * Math.PI * f0 / fs, cw = Math.cos(w0), sw = Math.sin(w0), A = Math.pow(10, g / 40);
+    let b0, b1, b2, a0, a1, a2;
+    if (type === 'hp') { const al = sw / (2 * q); b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = b0; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al; }
+    else if (type === 'pk') { const al = sw / (2 * q); b0 = 1 + al * A; b1 = -2 * cw; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cw; a2 = 1 - al / A; }
+    else {
+      const al = sw / 2 * Math.SQRT2, sa = 2 * Math.sqrt(A) * al, s = type === 'ls' ? -1 : 1;
+      b0 = A * ((A + 1) + s * (A - 1) * cw + sa); b1 = -2 * s * A * ((A - 1) + s * (A + 1) * cw); b2 = A * ((A + 1) + s * (A - 1) * cw - sa);
+      a0 = (A + 1) - s * (A - 1) * cw + sa; a1 = 2 * s * ((A - 1) - s * (A + 1) * cw); a2 = (A + 1) - s * (A - 1) * cw - sa;
+    }
+    const w = 2 * Math.PI * f / fs, c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
+    const nr = b0 + b1 * c1 + b2 * c2, ni = -(b1 * s1 + b2 * s2), dr = a0 + a1 * c1 + a2 * c2, di = -(a1 * s1 + a2 * s2);
+    return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+  }
+  function mxEqDb(fx, f) {
+    if (fx.eqOff) return 0;
+    let g = biquadDb('ls', fx.lowHz || 120, fx.low || 0, 0, f) + biquadDb('pk', fx.lmidHz || 400, fx.lmid || 0, fx.lmidQ || 1, f)
+      + biquadDb('pk', fx.midHz || 1000, fx.mid || 0, fx.midQ || 1, f) + biquadDb('hs', fx.highHz || 8000, fx.high || 0, 0, f);
+    if (fx.lowCut) g += biquadDb('hp', fx.lowCutHz, 0, 0.707, f);
+    return Math.max(-24, g);
+  }
+  const MX_LO = Math.log10(20), MX_HI = Math.log10(20000);
+  function mxEqPath(fx, w, h, range) {
+    let d = '';
+    for (let x = 0; x <= w; x += 2) { const f = Math.pow(10, MX_LO + (MX_HI - MX_LO) * x / w), y = h / 2 - mxEqDb(fx, f) / range * h / 2; d += (x ? 'L' : 'M') + x + ' ' + clamp(y, 0, h).toFixed(1); }
+    return d;
+  }
+  const mxEqSvg = fx => `<svg class="mx-eqg" viewBox="0 0 120 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 17H120" stroke="#2c2c33"/><path d="M30 0V34M60 0V34M90 0V34" stroke="#1d1d22"/><path d="${mxEqPath(fx, 120, 34, 18)}" fill="none" stroke="${fx.eqOff ? '#55555e' : '#f5b638'}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
+  const mxEqLabel = fx => fx.eqOff ? 'ปิด' : (fx.lowCut ? `HPF ${Math.round(fx.lowCutHz)} · ` : '') + '4 แบนด์';
+  const mxScale = () => `<div class="mx-scale" aria-hidden="true">${MX_DBS.map(d => `<i class="${d === 0 ? 'z' : ''}" style="top:${(1 - mxPos(d)) * 100}%">${d > 0 ? '+' + d : d}</i>`).join('')}</div>`;
+  const mxTicks = () => MX_DBS.map(d => `<span class="mx-tick ${d === 0 ? 'z' : ''}" style="top:${(1 - mxPos(d)) * 100}%"></span>`).join('');
+
   function renderMixer() {
     const mixer = $('#mixer');
-    mixer.innerHTML = '';
-    mixer.appendChild(buildStrip(audio.masterStrip, true));
-    for (const ch of audio.channels) mixer.appendChild(buildStrip(ch, false));
+    mixer.innerHTML = '<div class="mx-chs"></div><button class="mx-add" type="button" title="เพิ่มไมค์ เพลง เสียงเอฟเฟกต์ เสียงจากคอม วิทยุ หรือสัญญาณทดสอบ"><b>+</b>เพิ่มช่อง</button>';
+    const chs = mixer.firstChild;
+    audio.channels.forEach((ch, i) => chs.appendChild(buildStrip(ch, false, i)));
     if (!audio.channels.length) {
       const hint = document.createElement('div');
       hint.className = 'mixer-empty';
       hint.innerHTML = `<b>ยังไม่มีช่องเสียง</b><span>เสียงจากกล้องและวิดีโอจะมาเอง · หรือเพิ่มไมค์ เพลง เสียงจากคอม</span><button type="button" class="btn btn-sm">${icon('plus')} เพิ่มแหล่งเสียง</button>`;
-      hint.querySelector('button').onclick = () => $('[data-action=add-audio]')?.click();
-      mixer.appendChild(hint);
+      hint.querySelector('button').onclick = e => openAudioAddMenu(e.currentTarget);
+      chs.appendChild(hint);
     }
+    $('.mx-add', mixer).onclick = e => openAudioAddMenu(e.currentTarget);
+    mixer.appendChild(buildStrip(audio.masterStrip, true, audio.channels.length));
+    renderPlayerDeck();
     cardVu.sync();
     mixPro.sync();
   }
 
-  function buildStrip(ch, isMaster) {
+  function buildStrip(ch, isMaster, idx) {
     const el = document.createElement('div');
-    el.className = 'strip' + (isMaster ? ' master' : '') + (!isMaster && ch.src ? ' has-src' : '');
+    const src = !isMaster && ch.src, f = ch.fx;
+    const color = isMaster ? '#f5b638' : MX_COLORS[idx % MX_COLORS.length];
+    el.className = 'strip' + (isMaster ? ' master' : '') + (ch.muted ? ' muted' : '');
+    el.style.setProperty('--c', color);
+    const tpBtn = (k, txt, title, cls = '') => `<button class="chip-btn mx-chip ${cls}" type="button" data-tp="${k}" title="${title}">${txt}</button>`;
+    const tp = !src ? '' : `<div class="mx-tp">${[
+      src.prev && tpBtn('prev', '◀◀', 'ก่อนหน้า / เริ่มเพลงใหม่'),
+      src.toggle && tpBtn('toggle', '▶', 'เล่น / หยุด', 'tp-play'),
+      src.next && tpBtn('next', '▶▶', 'ถัดไป'),
+      src.stop && !src.next && tpBtn('stop', '■', 'หยุดทุกเสียง'),
+      src.edit && !src.next && tpBtn('edit', '✎', ch.kind === 'pad' ? 'แก้ปุ่ม' : 'ตั้งค่า')].filter(Boolean).join('')}</div>`;
+    const kindL = isMaster ? 'ออกสตรีม/บันทึก' : src && ch.kind !== 'pad' ? '' : mxKind(ch);
+    const sub = src ? `<span class="strip-sub" ${src.edit ? 'data-tp="edit" role="button" tabindex="0"' : ''}></span>` : '';
     el.innerHTML = `
-      <div class="strip-name" translate="no" title="${esc(ch.name)}">${esc(ch.name)}</div>
-      <div class="strip-body">
-        <div class="meter"><div class="meter-cover"></div><div class="meter-peak"></div></div>
-        <div class="vfader"></div>
-      </div>
-      <div class="strip-db">${fmtDb(ch.db)} dB</div>
-      <div class="strip-btns">
-        <button class="chip-btn mute ${ch.muted ? 'is-on' : ''}" title="ปิดเสียง">M</button>
-        ${isMaster ? `<button class="chip-btn lim ${ch.limiter ? 'is-on' : ''}" title="ลิมิตเตอร์ — กันเสียงแตกในไฟล์บันทึกและสตรีม (ไฟแดง = กำลังลดระดับเสียง)">LIM</button>` : ''}
-        ${!isMaster && ch.inputId ? `<button class="chip-btn afv ${ch.afv ? 'is-on' : ''}" title="Audio Follow Video — เปิดเสียงเฉพาะตอนภาพนี้อยู่ใน Program">AFV</button>` : ''}
-        ${!isMaster ? `<button class="chip-btn fx ${fxActive(ch) ? 'is-on' : ''}" title="ดีเลย์ / EQ / คอมเพรสเซอร์">FX</button>` : ''}
-        ${!isMaster && !ch.inputId && !ch.src ? '<button class="chip-btn rm" title="ลบช่องเสียงนี้">✕</button>' : ''}
-      </div>
-      ${!isMaster && ch.src ? stripSourceHtml(ch) : ''}`;
-    ch.ui = { cover: el.querySelector('.meter-cover'), peak: el.querySelector('.meter-peak'), lim: el.querySelector('.lim'), fxBtn: el.querySelector('.fx') };
-    const dbEl = ch.ui.db = el.querySelector('.strip-db');
-    ch.ui.fader = makeFader(el.querySelector('.vfader'), {
-      value: dbToPos(ch.db) * 100,
-      defaultValue: 75,
-      label: `${ch.name} volume`,
-      onInput: v => {
-        ch.db = posToDb(v / 100);
-        dbEl.textContent = `${fmtDb(ch.db)} dB`;
-        isMaster ? audio.applyMaster() : audio.applyGain(ch);
-        if (!isMaster) cardVu.sync(ch.inputId);
-      }
+      <div class="mx-nm"><em></em><span class="strip-name" translate="no" title="${esc(ch.name)}">${esc(ch.name)}</span>${!isMaster && !ch.inputId ? '<button class="chip-btn rm" type="button" title="ลบช่องเสียงนี้">✕</button>' : ''}</div>
+      <div class="mx-kind">${kindL ? `<span>${esc(kindL)}</span>` : ''}${sub}<span class="mx-air" hidden>ON AIR</span></div>
+      <button type="button" class="mx-sec mx-eqs ${f.eqOff ? 'off' : ''}" title="EQ 4 แบนด์ + HPF — กดเพื่อแก้"><small><span>EQ</span><b>${mxEqLabel(f)}</b></small>${mxEqSvg(f)}</button>
+      <button type="button" class="mx-sec mx-dys" title="${isMaster ? 'คอมเพรสเซอร์ / ลิมิตเตอร์' : 'เกต / คอมเพรสเซอร์'} — กดเพื่อแก้"><small><span>DYNAMICS</span><b>${f.comp ? f.ratio + ':1' : ''}</b></small>
+        <div class="mx-dyn">${isMaster ? '<span class="on">LIM<i class="gr2"></i></span>' : `<span class="${f.gate ? 'on' : ''}">GT<i class="gr1"></i></span>`}<span class="${f.comp ? 'on' : ''}">CP<i class="gr0"></i></span></div></button>
+      ${isMaster ? '<div class="mx-mspace" aria-hidden="true"></div>' : `<div class="mx-panrow"><div><div class="mx-grp">PAN</div><span class="mono mx-pt">${mxPan(ch.pan)}</span></div><div class="mx-knob" role="slider" tabindex="0" aria-label="แพน ${esc(ch.name)}" aria-valuemin="-100" aria-valuemax="100"></div></div>
+      <div><div class="mx-grp">ส่งไปบัส</div><div class="mx-bus">${MX_BUS.map(([id, lb]) => `<button type="button" data-b="${id}" title="ส่งเสียงช่องนี้ไป ${id === 'master' ? 'Main (สตรีม/บันทึก)' : esc(mixPro.busCfg?.[id]?.name || lb)}">${lb}</button>`).join('')}</div></div>`}
+      <div class="mx-body">${mxScale()}<div class="mx-ctrl"><div class="mx-m"><b></b><s></s></div><div class="mx-m"><b></b><s></s></div>
+        <div class="mx-fd vfader" role="slider" tabindex="0" aria-label="${esc(ch.name)} ระดับเสียง" aria-valuemin="-60" aria-valuemax="10">${mxTicks()}<div class="mx-cap"></div></div></div></div>
+      <div class="strip-db mx-db mono"></div>
+      <div class="mx-btns">${isMaster
+        ? `<button class="chip-btn mx-chip mute ${ch.muted ? 'is-on' : ''}" type="button" title="ปิดเสียง Master">M</button><button class="chip-btn mx-chip lim ${ch.limiter ? 'is-on' : ''}" type="button" title="ลิมิตเตอร์ — กันเสียงแตกในไฟล์บันทึกและสตรีม (ไฟแดง = กำลังลดระดับเสียง)">LIM</button>`
+        : `<button class="chip-btn mx-chip mute ${ch.muted ? 'is-on' : ''}" type="button" title="ปิดเสียง">M</button><button class="chip-btn mx-chip so ${ch.solo ? 'is-on' : ''}" type="button" title="ฟังเดี่ยว (ไม่กระทบเสียงออกสตรีม)">S</button>`
+          + (ch.inputId ? `<button class="chip-btn mx-chip afv ${ch.afv ? 'is-on' : ''}" type="button" title="เปิดเสียงเฉพาะตอนภาพนี้ออกอากาศ">AFV</button>` : '<button class="chip-btn mx-chip blank" type="button" tabindex="-1" aria-hidden="true"></button>')
+          + `<button class="chip-btn mx-chip fx ${fxActive(ch) ? 'is-on' : ''}" type="button" title="เอฟเฟกต์อื่น: ดีเลย์ · ดั๊กกิ้ง">FX</button>`}</div>${tp}`;
+    const $e = s => el.querySelector(s);
+    const fd = $e('.mx-fd'), cap = $e('.mx-cap'), dbEl = $e('.mx-db');
+    const paint = () => {
+      cap.style.setProperty('--y', (1 - mxPos(ch.db)) * 100 + '%');
+      dbEl.textContent = mxFmt(ch.db) + ' dB'; dbEl.classList.toggle('ovr', ch.db > 0);
+      fd.setAttribute('aria-valuenow', ch.db === -Infinity ? -60 : +ch.db.toFixed(1));
+      fd.setAttribute('aria-valuetext', mxFmt(ch.db) + ' dB');
+    };
+    const setDb = db => {
+      ch.db = db === -Infinity ? db : clamp(Math.round(db * 10) / 10, -60, 10);
+      paint();
+      isMaster ? audio.applyMaster() : audio.applyGain(ch);
+      if (!isMaster) cardVu.sync(ch.inputId);
+    };
+    ch.ui = {
+      el, lim: $e('.lim'), fxBtn: $e('.fx'), meters: [...el.querySelectorAll('.mx-m')].map(m => ({ bar: m.firstChild, pk: m.lastChild })),
+      gr0: $e('.gr0'), gr1: $e('.gr1'), gr2: $e('.gr2'), air: $e('.mx-air'),
+      db: {}, fader: { set: () => paint() }
+    };
+    paint();
+    const fromY = e => { const r = fd.getBoundingClientRect(); setDb(mxDb(clamp(1 - (e.clientY - r.top) / r.height, 0, 1))); };
+    fd.addEventListener('pointerdown', e => { e.preventDefault(); fd.focus({ preventScroll: true }); fd.setPointerCapture(e.pointerId); fromY(e); fd.onpointermove = fromY; });
+    fd.addEventListener('pointerup', () => { fd.onpointermove = null; });
+    fd.addEventListener('pointercancel', () => { fd.onpointermove = null; });
+    fd.addEventListener('dblclick', () => setDb(0));
+    fd.addEventListener('keydown', e => {
+      const s = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 5, PageDown: -5 }[e.key];
+      if (s) { e.preventDefault(); e.stopPropagation(); setDb(clamp((ch.db === -Infinity ? -60 : ch.db) + s, -60, 10)); }
+      else if (e.key === 'Home') { e.preventDefault(); setDb(0); }
+      else if (e.key === 'End') { e.preventDefault(); setDb(-Infinity); }
     });
+    $e('.mx-eqs').addEventListener('click', () => openEqEditor(ch));
+    $e('.mx-dys').addEventListener('click', () => openDynEditor(ch));
+    const kn = $e('.mx-knob');
+    if (kn) {
+      const showPan = () => { kn.style.setProperty('--a', (ch.pan || 0) * 135 + 'deg'); $e('.mx-pt').textContent = mxPan(ch.pan); kn.setAttribute('aria-valuenow', Math.round((ch.pan || 0) * 100)); kn.setAttribute('aria-valuetext', mxPan(ch.pan)); };
+      const setPan = v => { ch.pan = clamp(Math.round(v), -100, 100) / 100; audio.ensure(); audio.applyPan(ch); showPan(); };
+      showPan(); ch.ui.pan = showPan;
+      let y0 = 0, p0 = 0;
+      kn.addEventListener('pointerdown', e => { e.preventDefault(); kn.focus({ preventScroll: true }); kn.setPointerCapture(e.pointerId); y0 = e.clientY; p0 = (ch.pan || 0) * 100; kn.onpointermove = ev => setPan(p0 + (y0 - ev.clientY)); });
+      kn.addEventListener('pointerup', () => { kn.onpointermove = null; });
+      kn.addEventListener('pointercancel', () => { kn.onpointermove = null; });
+      kn.addEventListener('dblclick', () => setPan(0));
+      kn.addEventListener('keydown', e => { const s = { ArrowUp: 5, ArrowRight: 5, ArrowDown: -5, ArrowLeft: -5 }[e.key]; if (s) { e.preventDefault(); e.stopPropagation(); setPan((ch.pan || 0) * 100 + s); } else if (e.key === 'Home') { e.preventDefault(); setPan(0); } });
+      const busOn = id => id === 'master' ? ch.toMaster !== false : !!ch.sends?.[id]?.on;
+      const paintBus = () => el.querySelectorAll('.mx-bus button').forEach(b => { b.classList.toggle('on', busOn(b.dataset.b)); b.setAttribute('aria-pressed', String(busOn(b.dataset.b))); });
+      paintBus();
+      el.querySelector('.mx-bus').addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        audio.ensure();
+        const id = b.dataset.b;
+        if (id === 'master') {
+          ch.toMaster = ch.toMaster === false;
+          mixPro.applySends(ch);
+          if (!ch.toMaster) toast(`“${ch.name}” ไม่ออกสตรีม/บันทึกแล้ว — ส่งเฉพาะปลายทางที่เลือก`, 'warn');
+        } else mixPro.setSend(ch, id, { on: !busOn(id), ...(ch.sends?.[id]?.db == null ? { db: 0 } : {}) });
+        paintBus();
+        mixPro.sync();
+      });
+    }
     bindStripButtons(el, ch, isMaster);
-    if (!isMaster && ch.src) bindStripSource(el, ch);
+    if (src) bindStripSource(el, ch);
     return el;
   }
 
@@ -7372,8 +7634,17 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
       audio.ensure();
       ch.muted = !ch.muted;
       e.currentTarget.classList.toggle('is-on', ch.muted);
+      el.classList.toggle('muted', ch.muted);
       isMaster ? audio.applyMaster() : audio.applyGain(ch);
       cardVu.sync();
+    });
+    el.querySelector('.so')?.addEventListener('click', e => {
+      audio.ensure();
+      ch.solo = !ch.solo;
+      audio.applySolo();
+      e.currentTarget.classList.toggle('is-on', ch.solo);
+      if (ch.solo && !audio.monitorOn) toast('Solo ทำงานกับเสียงที่ฟังในเครื่องนี้ — กด “ฟังเสียง” ด้านบนเพื่อได้ยิน', 'info', 5000);
+      mixPro.sync();
     });
     el.querySelector('.lim')?.addEventListener('click', e => {
       audio.ensure();
@@ -7391,6 +7662,135 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
     el.querySelector('.rm')?.addEventListener('click', async () => {
       if (await confirmDialog(`ลบช่องเสียง “${ch.name}”`, 'แหล่งเสียงนี้จะถูกปิดและนำออกจากมิกเซอร์', 'ลบ')) audio.remove(ch);
     });
+  }
+  // อัปเดตส่วน EQ / Dynamics ของช่องหลังแก้ค่า
+  function redrawStripSec(ch) {
+    const el = ch.ui?.el;
+    if (!el?.isConnected) return;
+    const f = ch.fx, e = el.querySelector('.mx-eqs');
+    e.classList.toggle('off', !!f.eqOff);
+    e.innerHTML = `<small><span>EQ</span><b>${mxEqLabel(f)}</b></small>` + mxEqSvg(f);
+    el.querySelector('.mx-dys small b').textContent = f.comp ? f.ratio + ':1' : '';
+    el.querySelectorAll('.mx-dyn span').forEach((s, k) => s.classList.toggle('on', ch === audio.masterStrip ? (k ? !!f.comp : true) : k ? !!f.comp : !!f.gate));
+    ch.ui.fxBtn?.classList.toggle('is-on', !!fxActive(ch));
+  }
+  // มิเตอร์ L/R + ขีดพีค + ไฟลดระดับ ของทุกช่องในมิกเซอร์หน้าหลัก
+  const mxBuf = new Float32Array(512);
+  function mxPeak(an) {
+    an.getFloatTimeDomainData(mxBuf);
+    let p = 0;
+    for (let i = 0; i < mxBuf.length; i++) { const a = Math.abs(mxBuf[i]); if (a > p) p = a; }
+    return p > 0 ? 20 * Math.log10(p) : -90;
+  }
+  function stripMeterTick(o, now) {
+    const ui = o.ui;
+    if (!ui?.meters || !ui.el.isConnected || !o.anL) return;
+    const v = o.mxlr || (o.mxlr = { l: -90, r: -90, pk: [-90, -90], pa: [0, 0], at: 0 }), dt = v.at ? (now - v.at) / 1000 : 0;
+    v.at = now;
+    [mxPeak(o.anL), mxPeak(o.anR)].forEach((d, s) => {
+      const k = s ? 'r' : 'l';
+      v[k] = d > v[k] ? d : Math.max(d, v[k] - 26 * dt);
+      if (d >= v.pk[s] || now - v.pa[s] > 1500) { v.pk[s] = d; v.pa[s] = now; }
+      const m = ui.meters[s], h = Math.round(mxPos(Math.max(-60, v[k])) * 1000) / 10, p = Math.round(mxPos(Math.max(-60, v.pk[s])) * 1000) / 10;
+      if (m.h !== h) { m.h = h; m.bar.style.height = h + '%'; }
+      if (m.p !== p) { m.p = p; m.pk.style.bottom = p + '%'; m.pk.style.opacity = v.pk[s] > -59 ? '.9' : '0'; m.pk.classList.toggle('clip', v.pk[s] > -1); }
+    });
+    const f = o.fx, gr = f.comp && o.comp ? Math.min(0, o.comp.reduction) : 0;
+    const w0 = Math.round(Math.min(100, -gr * 8)) + '%';
+    if (ui.gr0 && ui.w0 !== w0) { ui.w0 = w0; ui.gr0.style.setProperty('--gr', w0); }
+    if (ui.gr1) { const w1 = f.gate && o.gateOn && o.gateOpen === false ? '100%' : '0%'; if (ui.w1 !== w1) { ui.w1 = w1; ui.gr1.style.setProperty('--gr', w1); } }
+    if (ui.gr2) { const w2 = Math.round(Math.min(100, (audio.masterStrip.limiter ? -Math.min(0, audio.limiter.reduction) : 0) * 12)) + '%'; if (ui.w2 !== w2) { ui.w2 = w2; ui.gr2.style.setProperty('--gr', w2); } }
+    if (ui.air) {
+      const live = !!o.inputId && isOnAir(o.inputId);
+      if (ui.live !== live) { ui.live = live; ui.el.classList.toggle('live', live); ui.air.hidden = !live; }
+    }
+  }
+
+  // ---------------- หน้าต่าง EQ (ลากจุดบนกราฟ) และ Dynamics (เกต / คอมเพรสเซอร์) ของแต่ละช่อง ----------------
+  const MX_BANDS = [
+    { k: 'HPF', c: '#94a3b8', hz: 'lowCutHz', min: 20, max: 400 },
+    { k: 'Low', c: '#ef4444', hz: 'lowHz', g: 'low', min: 30, max: 600 },
+    { k: 'Lo-Mid', c: '#f59e0b', hz: 'lmidHz', g: 'lmid', q: 'lmidQ', min: 60, max: 4000 },
+    { k: 'Hi-Mid', c: '#22c55e', hz: 'midHz', g: 'mid', q: 'midQ', min: 200, max: 16000 },
+    { k: 'High', c: '#38bdf8', hz: 'highHz', g: 'high', min: 1500, max: 18000 }
+  ];
+  const mxHz = f => f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 0 : 1) + ' kHz' : Math.round(f) + ' Hz';
+  function mxDialog(html) {
+    $('#mx-dlg')?.remove();
+    const d = document.createElement('dialog');
+    d.id = 'mx-dlg'; d.className = 'mx-dlg';
+    d.innerHTML = html;
+    document.body.appendChild(d);
+    d.addEventListener('click', e => { if (e.target.closest('[data-x]') || e.target === d) d.close(); });
+    d.addEventListener('close', () => d.remove());
+    d.showModal();
+    return d;
+  }
+  const fxChanged = ch => { audio.ensure(); audio.applyFx(ch); redrawStripSec(ch); mixPro.sync(); };
+  function openEqEditor(ch) {
+    const f = ch.fx;
+    const d = mxDialog(`<div class="mx-dh"><b>EQ — <span translate="no">${esc(ch.name)}</span></b><label class="mx-tgl"><input type="checkbox" class="mx-eqon" ${f.eqOff ? '' : 'checked'}>เปิด EQ</label><button class="btn btn-sm mx-eqflat" type="button">รีเซ็ต</button><button class="btn btn-sm" type="button" data-x>ปิด</button></div>
+      <div class="mx-db2"><canvas class="mx-eqc"></canvas><div class="mx-bands"></div>
+      <div class="mx-note" style="padding:0">ลากจุดซ้าย-ขวาเพื่อเลือกความถี่ ขึ้น-ลงเพื่อเพิ่ม/ลด dB · หมุนล้อเมาส์บนจุดเพื่อปรับความกว้าง (Q) · ดับเบิลคลิกจุดเพื่อรีเซ็ตแบนด์นั้น</div></div>`);
+    const cv = $('.mx-eqc', d), g = cv.getContext('2d'), R = 18;
+    const W = () => cv.clientWidth, H = () => cv.clientHeight;
+    const xOf = hz => (Math.log10(hz) - MX_LO) / (MX_HI - MX_LO) * W(), fOf = x => Math.pow(10, MX_LO + (MX_HI - MX_LO) * x / W());
+    const yOf = v => H() / 2 - v / R * H() / 2, dOf = y => (H() / 2 - y) / (H() / 2) * R;
+    const pts = () => MX_BANDS.map((b, k) => ({ k, f: f[b.hz], g: b.g ? f[b.g] || 0 : 0 })).filter(p => p.k || f.lowCut);
+    function draw() {
+      const dpr = devicePixelRatio || 1;
+      cv.width = W() * dpr; cv.height = H() * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, W(), H()); g.font = '10px JetBrains Mono, monospace'; g.fillStyle = '#6c6c76';
+      for (const hz of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) { g.strokeStyle = '#1f1f24'; g.beginPath(); g.moveTo(xOf(hz), 0); g.lineTo(xOf(hz), H()); g.stroke(); g.fillText(mxHz(hz).replace(' ', ''), xOf(hz) + 3, H() - 4); }
+      for (const v of [-12, -6, 0, 6, 12]) { g.strokeStyle = v ? '#1f1f24' : '#3a3a42'; g.beginPath(); g.moveTo(0, yOf(v)); g.lineTo(W(), yOf(v)); g.stroke(); g.fillText((v > 0 ? '+' : '') + v, 3, yOf(v) - 3); }
+      g.beginPath();
+      for (let x = 0; x <= W(); x += 2) { const y = yOf(mxEqDb(f, fOf(x))); x ? g.lineTo(x, y) : g.moveTo(x, y); }
+      g.strokeStyle = f.eqOff ? '#55555e' : '#f5b638'; g.lineWidth = 2; g.stroke();
+      g.lineTo(W(), H() / 2); g.lineTo(0, H() / 2); g.fillStyle = f.eqOff ? '#55555e22' : '#f5b63822'; g.fill(); g.lineWidth = 1;
+      for (const p of pts()) { g.beginPath(); g.arc(xOf(p.f), yOf(p.g), 7, 0, 7); g.fillStyle = MX_BANDS[p.k].c; g.fill(); g.strokeStyle = '#000'; g.stroke(); }
+      $('.mx-bands', d).innerHTML = MX_BANDS.map((b, k) => `<div class="mx-band" style="--c:${b.c}"><b>${b.k}</b><span class="mono">${k ? mxHz(f[b.hz]) : f.lowCut ? mxHz(f.lowCutHz) : 'ปิด'}</span><br><span class="mono">${k ? ((f[b.g] || 0) > 0 ? '+' : '') + (f[b.g] || 0).toFixed(1) + ' dB' : f.lowCut ? '12 dB/oct' : ''}</span>${b.q ? `<br><span class="mono">Q ${(+f[b.q] || 1).toFixed(1)}</span>` : ''}</div>`).join('');
+    }
+    const changed = () => { fxChanged(ch); draw(); };
+    let drag = null;
+    const hit = e => { const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; return pts().find(p => Math.hypot(xOf(p.f) - x, yOf(p.g) - y) < 14); };
+    cv.onpointerdown = e => { const p = hit(e); if (!p) return; drag = p.k; cv.setPointerCapture(e.pointerId); };
+    cv.onpointermove = e => {
+      if (drag === null) return;
+      const r = cv.getBoundingClientRect(), b = MX_BANDS[drag];
+      f[b.hz] = Math.round(clamp(fOf(e.clientX - r.left), b.min, b.max));
+      if (b.g) f[b.g] = Math.round(clamp(dOf(e.clientY - r.top), -15, 15) * 2) / 2;
+      changed();
+    };
+    cv.onpointerup = cv.onpointercancel = () => { drag = null; };
+    cv.onwheel = e => { const p = hit(e), b = p && MX_BANDS[p.k]; if (!b?.q) return; e.preventDefault(); f[b.q] = Math.round(clamp((+f[b.q] || 1) * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 0.3, 8) * 100) / 100; changed(); };
+    cv.ondblclick = e => { const p = hit(e); if (!p) return; if (p.k) f[MX_BANDS[p.k].g] = 0; else f.lowCut = !f.lowCut; changed(); };
+    $('.mx-eqon', d).onchange = e => { f.eqOff = !e.target.checked; changed(); };
+    $('.mx-eqflat', d).onclick = () => { for (const b of MX_BANDS) if (b.g) f[b.g] = 0; f.lowCut = false; changed(); };
+    requestAnimationFrame(draw);
+  }
+  function openDynEditor(ch) {
+    const f = ch.fx, isM = ch === audio.masterStrip;
+    const rng = (k, l, min, max, st, u) => `<label><span>${l}</span><input type="range" data-k="${k}" data-u="${u}" min="${min}" max="${max}" step="${st}" value="${f[k]}"><output data-o="${k}">${f[k]} ${u}</output></label>`;
+    const d = mxDialog(`<div class="mx-dh"><b>Dynamics — <span translate="no">${esc(ch.name)}</span></b><button class="btn btn-sm" type="button" data-x>ปิด</button></div><div class="mx-db2">
+      ${isM ? '' : `<label class="mx-tgl"><input type="checkbox" data-t="gate" ${f.gate ? 'checked' : ''}>เกต — ตัดเสียงรบกวนตอนไม่พูด</label><div class="mx-rows">${rng('gateDb', 'Threshold', -80, -20, 1, 'dB')}</div>`}
+      <label class="mx-tgl"><input type="checkbox" data-t="comp" ${f.comp ? 'checked' : ''}>${isM ? 'คอมเพรสเซอร์ / ลิมิตเตอร์ Master' : 'คอมเพรสเซอร์ — เกลี่ยเสียงดัง-เบาให้สม่ำเสมอ'}</label>
+      <div class="mx-rows">${rng('threshold', 'Threshold', -40, 0, 1, 'dB')}${rng('ratio', 'Ratio', 1, 20, 0.5, ': 1')}${rng('attack', 'Attack', 1, 100, 1, 'ms')}${rng('release', 'Release', 20, 1000, 10, 'ms')}${rng('makeup', 'Make-up', 0, 18, 0.5, 'dB')}</div>
+      <div><div class="mx-grp">ลดระดับ (Gain reduction)</div><div class="mx-grbig"><i></i></div></div></div>`);
+    d.addEventListener('input', e => {
+      const x = e.target;
+      if (x.dataset.k) { f[x.dataset.k] = +x.value; $(`[data-o="${x.dataset.k}"]`, d).textContent = x.value + ' ' + x.dataset.u; }
+      else if (x.dataset.t) f[x.dataset.t] = x.checked;
+      else return;
+      fxChanged(ch);
+    });
+    const bar = $('.mx-grbig i', d);
+    const tick = () => {
+      if (!d.isConnected) return;
+      const gr = f.comp && ch.comp ? -Math.min(0, ch.comp.reduction) : 0;
+      bar.style.setProperty('--gr', Math.min(100, gr * 5) + '%');
+      requestAnimationFrame(tick);
+    };
+    tick();
   }
 
   const eqActive = f => !f.eqOff && !!(f.lowCut || f.low || f.lmid || f.mid || f.high);
@@ -7478,7 +7878,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
             if (label) label.textContent = fmt(k, f[k]);
           }
           $('.gate-led', modal).classList.toggle('off', !f.gate);
-          ch.ui?.fxBtn?.classList.toggle('is-on', !!fxActive(ch));
+          redrawStripSec(ch);
           // AudioParam เปลี่ยนแบบค่อยเป็นค่อยไป — วาดใหม่หลังค่าเข้าที่
           draw(); setTimeout(draw, 80);
         };
@@ -7489,6 +7889,7 @@ catch(err){postMessage({id:m.id,fail:true});}};`;
           const label = $(`[data-val="${key}"]`, modal);
           if (label) label.textContent = fmt(key, f[key]);
           audio.applyFx(ch);
+          redrawStripSec(ch);
           if (key === 'gate') $('.gate-led', modal).classList.toggle('off', !f.gate);
           ch.ui?.fxBtn?.classList.toggle('is-on', !!fxActive(ch));
           draw(); setTimeout(draw, 80);

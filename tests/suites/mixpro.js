@@ -20,7 +20,7 @@ const results = []; const ok = (n, c, x = '') => results.push(`${c ? 'PASS' : 'F
   await p.focus('.mxp-strip .mxp-vf');
   for (let i = 0; i < 5; i++) await p.keyboard.press('ArrowDown');
   const f1 = await A(() => { const c = window.webmix.audio.channels[0]; return { db: +c.db.toFixed(1), mini: document.querySelector('.strip:not(.master) .strip-db').textContent }; });
-  ok('panel fader sets channel level and the compact mixer follows', f1.db < -5 && f1.mini.startsWith(f1.db.toFixed(1).replace('-', '-')), JSON.stringify(f1));
+  ok('panel fader sets channel level and the compact mixer follows', f1.db < -5 && f1.mini.replace('−', '-').startsWith(f1.db.toFixed(1)), JSON.stringify(f1));
 
   // Trim + กลับเฟส
   await p.focus('.mxp-strip .mxp-knob');
