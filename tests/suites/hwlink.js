@@ -222,6 +222,16 @@ function board(port) {
     const gaps = bigs.slice(1).map((m, k) => m._at - bigs[k]._at).sort((a, b) => a - b);
     ok('smooth preset paces frames at ~15 fps', fps >= 11 && fps <= 17, fps.toFixed(1) + ' fps');
     ok('frame spacing is steady', gaps.length > 5 && gaps[Math.floor(gaps.length / 2)] >= 55 && gaps[Math.floor(gaps.length / 2)] <= 80, gaps.length ? `median ${gaps[Math.floor(gaps.length / 2)]} ms` : '');
+    // เลือกเฟรมเรตเอง: 8 fps ทับค่าของระดับคุณภาพ
+    ok('return mode shows a frame-rate picker', (await p.$$eval('.hw-item[data-id="cyd-a1b2"] .hw-retfps option', o => o.map(x => x.value))).join() === '0,5,8,10,12,15,20,25,30');
+    await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-retfps', '8'); await sleep(300);
+    ok('frame-rate choice remembered per board', await p.evaluate(() => JSON.parse(localStorage.getItem('webmix:hwDevices'))[0].retfps === 8));
+    const acker2 = setInterval(() => dev.send({ t: 'ack' }), 10);
+    const tc0 = Date.now(), nc0 = dev.got.filter(m => m.t === 'jpb' && m.s === 0).length;
+    await sleep(2000); clearInterval(acker2);
+    const fps8 = (dev.got.filter(m => m.t === 'jpb' && m.s === 0).length - nc0) * 1000 / (Date.now() - tc0);
+    ok('chosen 8 fps paces frames at ~8 fps', fps8 >= 6 && fps8 <= 10, fps8.toFixed(1) + ' fps');
+    await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-retfps', '0'); await sleep(200);
     // สัญญาณ Wi-Fi อ่อน: ตารางบอกว่าภาพอาจกระตุก
     dev.send({ t: 'info', rssi: -78, ip: '127.0.0.1', up: 10, heap: 100000 }); await sleep(300);
     ok('weak Wi-Fi warns that Return may stutter', /กระตุก/.test(await p.textContent('.hw-table').catch(() => '')));

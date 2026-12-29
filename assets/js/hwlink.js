@@ -15,6 +15,9 @@
   const RET_WAIT_MS = 700, RET_SMALL_EVERY = 12, RSSI_WEAK = -70;
   const RET_PRESETS = { smooth: { fps: 15, q: 0.4, label: 'ลื่น · 15 fps' }, balanced: { fps: 20, q: 0.5, label: 'สมดุล · 20 fps' }, sharp: { fps: 12, q: 0.7, label: 'คม · 12 fps' } };
   const retPreset = d => RET_PRESETS[d && d.retq] || RET_PRESETS.balanced;
+  // เฟรมเรตที่เลือกเอง (0 = ตามระดับคุณภาพ) · บอร์ดรับได้จริงขึ้นกับ Wi-Fi และขนาดภาพ
+  const RET_FPS = [5, 8, 10, 12, 15, 20, 25, 30];
+  const retFps = d => (RET_FPS.includes(+(d && d.retfps)) ? +d.retfps : retPreset(d).fps);
   // อัปเดตเฟิร์มแวร์: ไฟล์ app.bin จากหน้าเว็บของโปรเจกต์ (สร้างโดย CI) · ส่งทีละ 3 KB ผ่านทางเดิม
   const FW_BASE = 'https://jugkritso-png.github.io/webswither/firmware/', OTA_CHUNK = 3072;
   const verNum = v => String(v || '0').split('.').map(x => +x || 0).reduce((a, x) => a * 1000 + x, 0);
@@ -276,7 +279,7 @@
         const d = this.dev(c), now = performance.now();
         if (!d || d.mode !== 'return' || c.ota) return;
         if (c.busy && now - c.busyAt < RET_WAIT_MS) return;
-        const pr = retPreset(d), gap = 1000 / pr.fps;
+        const pr = retPreset(d), gap = 1000 / retFps(d);
         // บอร์ดไม่ตอบทันเวลา (ภาพใหญ่เกิน / Wi-Fi อ่อน) → ลดคุณภาพลงทีละขั้น · ตอบปกติแล้วค่อยเพิ่มกลับ
         if (c.busy) c.q = Math.max(0.25, (c.q || pr.q) - 0.1);
         else if (!c.q || c.q > pr.q) c.q = pr.q;
@@ -543,7 +546,8 @@ self.postMessage({id:m.id,d:btoa(s)});}catch(err){self.postMessage({id:m.id,d:''
                   <span class="hw-dot ${hw.online(d.id) ? 'ok' : ''}" title="${hw.online(d.id) ? 'ออนไลน์' : 'ออฟไลน์'}"></span>
                   <input class="input hw-name" maxlength="24" value="${esc(d.name)}" aria-label="ชื่ออุปกรณ์">
                   <select class="select hw-mode" aria-label="โหมด">${Object.entries(MODES).map(([k, n]) => `<option value="${k}" ${k === d.mode ? 'selected' : ''}>${n}</option>`).join('')}</select>
-                  ${d.mode === 'return' ? `<select class="select hw-retq" aria-label="คุณภาพภาพ Return" title="ลื่น = ภาพต่อเนื่อง · คม = ภาพชัดแต่น้อยภาพ">${Object.entries(RET_PRESETS).map(([k, x]) => `<option value="${k}" ${retPreset(d) === x ? 'selected' : ''}>${x.label}</option>`).join('')}</select>` : ''}
+                  ${d.mode === 'return' ? `<select class="select hw-retq" aria-label="คุณภาพภาพ Return" title="ลื่น = ภาพต่อเนื่อง · คม = ภาพชัดแต่น้อยภาพ">${Object.entries(RET_PRESETS).map(([k, x]) => `<option value="${k}" ${retPreset(d) === x ? 'selected' : ''}>${x.label}</option>`).join('')}</select>
+                  <select class="select hw-retfps" aria-label="เฟรมเรตภาพ Return" title="${'เฟรมเรตที่ส่งไปบอร์ด · บอร์ดแสดงได้จริงราว 10–20 fps ขึ้นกับ Wi-Fi — ดูตัวเลข fps มุมจอบอร์ด'}"><option value="0" ${RET_FPS.includes(+d.retfps) ? '' : 'selected'}>${'fps ตามระดับ'}</option>${RET_FPS.map(f => `<option value="${f}" ${+d.retfps === f ? 'selected' : ''}>${f} fps</option>`).join('')}</select>` : ''}
                   ${d.mode === 'tally' || d.mode === 'return' ? `<select class="select hw-input" aria-label="กล้องของบอร์ดนี้">${inOpts(d)}</select>` : '<span class="note hw-desc">' + ({ control: 'กล้อง 1–8 · CUT · AUTO · FTB · Overlay · Macro · REC', status: 'ON AIR · เวลา · ความดัง LUFS · ข้อความ', audio: 'ปิดเสียง 8 ช่อง · Mute group · เสียงเอฟเฟกต์ · ทอล์กแบ็ก', clock: 'นับถอยหลังช่วงรายการ · ตั้งเวลาด้านล่าง', multi: 'สถานะ 8 กล้อง · แตะเพื่อเรียกตากล้อง' }[d.mode] || '') + '</span>'}
                   ${fwCell(d)}
                   <button type="button" class="btn btn-sm" data-info aria-expanded="${hw.detail.has(d.id)}" title="ข้อมูลอุปกรณ์และเฟิร์มแวร์">รายละเอียด</button>
@@ -582,6 +586,7 @@ self.postMessage({id:m.id,d:btoa(s)});}catch(err){self.postMessage({id:m.id,d:''
             if (!it) return;
             if (e.target.matches('.hw-mode')) hw.update(it.dataset.id, { mode: e.target.value });
             else if (e.target.matches('.hw-input')) hw.update(it.dataset.id, { input: e.target.value });
+            else if (e.target.matches('.hw-retfps')) hw.update(it.dataset.id, { retfps: RET_FPS.includes(+e.target.value) ? +e.target.value : 0 });
             else if (e.target.matches('.hw-retq')) hw.update(it.dataset.id, { retq: RET_PRESETS[e.target.value] ? e.target.value : 'balanced' });
             else if (e.target.matches('.hw-name')) hw.update(it.dataset.id, { name: e.target.value.trim().slice(0, 24) || it.dataset.id });
           });
