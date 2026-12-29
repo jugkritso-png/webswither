@@ -422,8 +422,30 @@ void retFail(const char *why) { retErr = why; retErrAt = millis(); }
 bool useDma = false;
 static uint16_t dmaBuf[2][16 * 16];
 static uint8_t dmaSel = 0;
+// กรอบสี Tally และป้ายบนภาพใหญ่ "อบ" ลงในทุกบล็อกของภาพก่อนส่งไปจอ
+// (เดิมวาดภาพทับกรอบก่อนแล้วค่อยวาดกรอบใหม่ = กรอบกะพริบทุกภาพ)
+static bool ovOn = false;        // กำลังวาดภาพใหญ่
+static uint16_t ovBorder = 0;    // สีกรอบ (สลับไบต์แล้ว) · 0 = ไม่มีกรอบ
+struct OvLabel { int16_t x, y, w, h; std::vector<uint16_t> px; };  // ป้ายที่วาดไว้แล้ว (สลับไบต์แล้ว)
+static OvLabel ovTag, ovAir;
+static void ovPaint(OvLabel &l, int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
+  if (l.px.empty() || x >= l.x + l.w || x + w <= l.x || y >= l.y + l.h || y + h <= l.y) return;
+  for (int j = max<int>(y, l.y); j < min<int>(y + h, l.y + l.h); j++)
+    for (int i = max<int>(x, l.x); i < min<int>(x + w, l.x + l.w); i++) bmp[(j - y) * w + (i - x)] = l.px[(j - l.y) * l.w + (i - l.x)];
+}
+static void ovComposite(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
+  if (ovBorder && (x < 3 || y < 3 || x + w > W - 3 || y + h > 180 - 3))
+    for (int j = 0; j < h; j++)
+      for (int i = 0; i < w; i++) {
+        int px = x + i, py = y + j;
+        if (px < 3 || py < 3 || px >= W - 3 || (py >= 177 && py < 180)) bmp[j * w + i] = ovBorder;
+      }
+  ovPaint(ovTag, x, y, w, h, bmp);
+  ovPaint(ovAir, x, y, w, h, bmp);
+}
 bool jpgOut(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
   if (y >= H) return false;
+  if (ovOn) ovComposite(x, y, w, h, bmp);
   if (useDma && w * h <= 16 * 16) {
     tft.pushImageDMA(x, y, w, h, bmp, dmaBuf[dmaSel]);
     dmaSel ^= 1;
@@ -435,6 +457,35 @@ bool jpgOut(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
 }
 uint16_t tallyColor() { return st.tally == "pgm" ? C_RED : st.tally == "pvw" ? C_GREEN : 0; }
 // ทับบนภาพใหญ่ทุกครั้งที่ได้ภาพใหม่: กรอบสีเมื่อกล้องของบอร์ดนี้ขึ้นจอ · ป้าย PGM/PVW · เวลาออกอากาศ
+// วาดป้ายลงหน่วยความจำ (ไม่ใช่จอ) ไว้ "อบ" ลงภาพ · ทำใหม่เฉพาะเมื่อข้อความเปลี่ยน
+static TFT_eSprite ovSpr = TFT_eSprite(&tft);
+static void ovMake(OvLabel &l, const String &text, int16_t x, int16_t y, uint16_t bg, bool right) {
+  int w = tft.textWidth(text, 1) + 8, h = 12;
+  l.x = right ? x - w : x;
+  l.y = y;
+  l.w = w;
+  l.h = h;
+  l.px.assign(w * h, 0);
+  ovSpr.setColorDepth(16);
+  if (!ovSpr.createSprite(w, h)) { l.px.clear(); return; }
+  ovSpr.fillSprite(bg);
+  ovSpr.setTextColor(C_TEXT, bg);
+  ovSpr.setTextDatum(ML_DATUM);
+  ovSpr.drawString(text, 4, 6, 1);
+  for (int j = 0; j < h; j++)
+    for (int i = 0; i < w; i++) l.px[j * w + i] = __builtin_bswap16(ovSpr.readPixel(i, j));
+  ovSpr.deleteSprite();
+}
+void ovPrepare() {
+  uint16_t tc = tallyColor();
+  ovBorder = tc ? __builtin_bswap16(tc) : 0;
+  static uint32_t tagSig = 0, airSig = 0;
+  uint32_t ts = retPvw ? 2 : 1;
+  if (ts != tagSig) { tagSig = ts; ovMake(ovTag, retPvw ? "PVW" : "PGM RETURN", 5, 5, retPvw ? C_GREEN_D : 0xC000, false); }
+  String air = st.air ? "ON AIR " + hms(st.ot) : "";
+  uint32_t as = air.length() ? mixs(7, air) : 0;
+  if (as != airSig) { airSig = as; if (air.length()) ovMake(ovAir, air, W - 5, 5, C_BG, true); else ovAir.px.clear(); }
+}
 void retOverlay() {
   uint16_t tc = tallyColor();
   if (tc)
@@ -883,10 +934,12 @@ void drawJpgFrame(const uint8_t *jb, size_t olen, bool small) {
     tft.drawRect(5, 186, 82, 47, retPvw ? 0xC000 : C_GREEN_D);
   } else if (!small && jw <= W && jh <= 180) {
     sig[0] = 77;  // มีภาพแล้ว — ไม่ต้องขึ้น "Waiting"
+    ovPrepare();
+    ovOn = true;  // กรอบและป้ายอบลงภาพเลย ไม่วาดทับทีหลัง (ไม่กะพริบ)
     TJpgDec.drawJpg(0, 0, jb, olen);
+    ovOn = false;
     if (useDma) tft.dmaWait();
     tft.endWrite();
-    retOverlay();
     retFrames++;
   } else {
     tft.endWrite();
