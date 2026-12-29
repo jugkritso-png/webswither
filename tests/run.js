@@ -47,6 +47,8 @@ function makeFixtures() {
     pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offs.map(o => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
     fs.writeFileSync(f('slides.pdf'), pdf);
   }
+  // Auto reframe: "คน" สีผิวยืนซ้าย 0–4 วินาที แล้วย้ายไปขวา (ขยับเบา ๆ ตลอด) บนพื้นเทาเข้ม
+  if (!fs.existsSync(f('person.webm'))) ffmpeg(['-f', 'lavfi', '-i', 'color=c=0x303438:s=1280x720:r=30:d=10', '-f', 'lavfi', '-i', 'color=c=0xE2A98C:s=150x210:r=30:d=10', '-f', 'lavfi', '-i', 'color=c=0x2a4d8f:s=210x310:r=30:d=10', '-filter_complex', "[0][1]overlay=x='if(lt(t,4),140,1000)+18*sin(t*5)':y=200[a];[a][2]overlay=x='if(lt(t,4),110,970)+18*sin(t*5)':y=410", '-t', '10', '-c:v', 'libvpx', '-b:v', '600k', f('person.webm')]);
   // แหล่งเสียง: เพลงสองไฟล์ (−6 dBFS) และเสียงเอฟเฟกต์สั้น
   for (const [name, hz, sec] of [['song1', 440, 3], ['song2', 660, 3], ['clap', 880, 0.6]]) {
     if (!fs.existsSync(f(name + '.wav'))) ffmpeg(['-f', 'lavfi', '-i', `sine=frequency=${hz}:duration=${sec}:sample_rate=48000,volume=0.5`, '-ac', '2', f(name + '.wav')]);

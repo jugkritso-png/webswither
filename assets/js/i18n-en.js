@@ -1,6 +1,13 @@
 /* WebMix — พจนานุกรมภาษาอังกฤษ (สร้างจากข้อความไทยในโค้ด: ข้อความไทย → English · {} = ค่าที่แทรก, {1} {2} = ลำดับในคำแปล) */
 (function (WM) {
   WM.I18N_EN = {
+"Auto reframe — กรอบแนวตั้งเลื่อนตามคนในภาพเอง": "Auto reframe — the vertical frame follows the person in the shot",
+"ปิด Auto reframe ของ “{}” — เลื่อนกรอบเองแล้ว": "Auto reframe off for “{1}” — you moved the frame yourself",
+"Auto reframe (แนวตั้ง 9:16)": "Auto reframe (vertical 9:16)",
+"โหมดแนวตั้ง (ปุ่ม 9:16 บนแถบบน): การ์ดกล้อง/วิดีโอมีปุ่ม AUTO มุมซ้ายบน — กดแล้วกรอบครอปสีฟ้าจะเลื่อนตามคนในภาพเอง": "Vertical mode (9:16 button on the top bar): camera/video cards get an AUTO button at the top left — turn it on and the cyan crop frame follows the person in the shot",
+"กล้องเลื่อนนุ่ม ๆ แบบคนคุมกล้อง: คนขยับนิดหน่อยกรอบไม่ส่าย · ภาพนิ่งหรือไม่มีคน กรอบค้างที่เดิม · ภาพเปลี่ยนทั้งเฟรม (ตัดช็อต) หรือช่องที่ยังไม่ออกอากาศ กรอบกระโดดไปทันที": "It pans smoothly like a camera operator: small movements don't make it wobble · a still picture or nobody in shot keeps the frame where it is · a whole-frame change (a cut) or a channel that isn't on air jumps straight to the new spot",
+"ดูจากโทนผิว การเคลื่อนไหว และใบหน้า (ถ้าเบราว์เซอร์รองรับ) — ประมวลผลในเครื่อง ไม่ส่งภาพออกไปไหน": "It looks at skin tone, movement and faces (where the browser supports it) — processed on this computer, the picture is never sent anywhere",
+"ลากกรอบเอง = ปิด AUTO ของช่องนั้นและใช้ตำแหน่งที่ลาก · ค่า AUTO จำไว้ในไฟล์โชว์": "Dragging the frame yourself turns AUTO off for that channel and keeps your position · AUTO is saved in the show file",
 "ช่องที่ขอบแดงด้านบน = ภาพของช่องนี้กำลังออกอากาศ (AFV) · มาสเตอร์อยู่ขวาสุดเสมอ ไม่เลื่อนหายไปกับช่องอื่น": "A red top edge = this channel's picture is on air (AFV) · Master always stays on the right and never scrolls away",
 "ช่องที่ขอบแดงด้านบน = ภาพของช่องนี้กำลังออกอากาศ (AFV)": "A red top edge = this channel's picture is on air (AFV)",
 "มาสเตอร์อยู่ขวาสุดเสมอ ไม่เลื่อนหายไปกับช่องอื่น": "Master always stays on the right and never scrolls away",

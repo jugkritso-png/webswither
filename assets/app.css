@@ -3679,3 +3679,11 @@ html.is-card-drag, html.is-card-drag * { cursor: grabbing !important; }
 :root[data-theme="light"] .audio-panel .mx-tr { border-bottom-color: var(--line); }
 :root[data-theme="light"] .audio-panel .mx-padd, :root[data-theme="light"] .audio-panel .lu-state { background: var(--panel-3); }
 :root[data-theme="light"] .audio-panel .mx-eqg path:nth-child(-n+2) { stroke: #d4d4da; }
+/* Auto reframe (แนวตั้ง 9:16) */
+.card-vcrop.is-auto { border-color: #22d3ee; background: rgba(34, 211, 238, .10); }
+.card-vauto { position: absolute; left: 36px; top: 6px; z-index: 2; height: 22px; padding: 0 7px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, .35); background: rgba(0, 0, 0, .62); color: #e5e7eb; font: 700 10px ui-monospace, "JetBrains Mono", monospace; letter-spacing: .06em; cursor: pointer; }
+.card-vauto:hover { border-color: #fff; }
+.card-vauto.is-on { background: #0e7490; border-color: #22d3ee; color: #fff; }
+.card-vauto.is-on::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: #67e8f9; vertical-align: 1px; animation: vauto-pulse 1.6s ease-in-out infinite; }
+@keyframes vauto-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .card-vauto.is-on::before { animation: none; } }

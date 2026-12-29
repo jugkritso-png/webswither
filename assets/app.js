@@ -2507,7 +2507,8 @@
         <span class="card-num">${i + 1}</span>
         <span class="card-tally"></span>
         <span class="card-vu" hidden aria-hidden="true"><i><b></b></i><i><b></b></i><em></em></span>
-        ${settings.orient === 'v' && VCROP_TYPES.includes(inp.type) ? '<span class="card-vcrop" title="ส่วนที่จะแสดงในภาพแนวตั้ง — ลากซ้าย/ขวาเพื่อเลื่อน"></span>' : ''}
+        ${settings.orient === 'v' && VCROP_TYPES.includes(inp.type) ? `<span class="card-vcrop${inp.vauto ? ' is-auto' : ''}" title="ส่วนที่จะแสดงในภาพแนวตั้ง — ลากซ้าย/ขวาเพื่อเลื่อน"></span>` : ''}
+        ${settings.orient === 'v' && AUTO_TYPES.includes(inp.type) ? `<button type="button" class="card-vauto${inp.vauto ? ' is-on' : ''}" aria-pressed="${!!inp.vauto}" title="Auto reframe — กรอบแนวตั้งเลื่อนตามคนในภาพเอง">AUTO</button>` : ''}
         ${inp.status !== 'live' ? `<span class="card-nosig">${icon('link')}${inp.type === 'wireless' || inp.type === 'guest' ? 'รอเชื่อมต่อ' : 'ไม่มีสัญญาณ'}</span>` : ''}
         <div class="card-actions">
           ${inp.type === 'playlist' && inp.list.items.length ? `
@@ -2643,6 +2644,29 @@
       el.style.left = `${(x0 + (1 - f) * imgW * (inp.vx ?? 0.5)) * 100}%`;
     }
   }
+  // Auto reframe → assets/js/reframe.js · ช่องที่เป็นภาพเคลื่อนไหวจากกล้อง/วิดีโอ
+  const AUTO_TYPES = ['camera', 'wireless', 'guest', 'srt', 'media', 'playlist', 'procam'];
+  const reframe = window.WebMix.createReframe({
+    inputs: () => inputs,
+    active: () => settings.orient === 'v',
+    onAir: inp => isOnAir(inp.id),
+    frac: inp => vcropFrac(inp),
+    frame: inp => {
+      if (inp.status !== 'live' || !AUTO_TYPES.includes(inp.type)) return null;
+      const bg = bgFrame(inp);
+      if (bg) return { src: bg, w: bg.width, h: bg.height };
+      const v = inp.el;
+      return v && v.readyState >= 2 && v.videoWidth ? { src: v, w: v.videoWidth, h: v.videoHeight } : null;
+    },
+    changed: () => placeVcrops()
+  });
+  reframe.setSpeed(store.get('reframeSpeed', 'normal'));
+  function setVauto(inp, on) {
+    reframe.set(inp, on);
+    for (const el of $$(`#inputs-grid .card[data-id="${inp.id}"] .card-vauto`)) { el.classList.toggle('is-on', !!on); el.setAttribute('aria-pressed', String(!!on)); }
+    for (const el of $$(`#inputs-grid .card[data-id="${inp.id}"] .card-vcrop`)) el.classList.toggle('is-auto', !!on);
+    show.autosave();
+  }
   function bindVcropDrag(grid) {
     grid.addEventListener('pointerdown', e => {
       const el = e.target.closest('.card-vcrop');
@@ -2650,13 +2674,19 @@
       e.preventDefault(); e.stopPropagation();
       const inp = byId(el.closest('.card').dataset.id), thumb = el.parentElement;
       if (!inp) return;
+      // ลากเอง = ปิด Auto ของช่องนี้ (ผู้ใช้เลือกตำแหน่งเอง)
+      if (inp.vauto) { setVauto(inp, false); toast(`ปิด Auto reframe ของ “${inp.name}” — เลื่อนกรอบเองแล้ว`); }
       el.setPointerCapture(e.pointerId);
       const x0 = e.clientX, v0 = inp.vx ?? 0.5, span = thumb.getBoundingClientRect().width * (1 - vcropFrac(inp)) * Math.min(1, srcAspect(inp) / (16 / 9));
       const move = ev => { inp.vx = span > 0 ? clamp(v0 + (ev.clientX - x0) / span, 0, 1) : 0.5; placeVcrops(); };
       const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); el.dataset.dragged = '1'; };
       el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     });
-    grid.addEventListener('click', e => { if (e.target.closest('.card-vcrop')) e.stopPropagation(); }, true);
+    grid.addEventListener('click', e => {
+      const a = e.target.closest('.card-vauto');
+      if (a) { e.stopPropagation(); const inp = byId(a.closest('.card').dataset.id); if (inp) setVauto(inp, !inp.vauto); return; }
+      if (e.target.closest('.card-vcrop')) e.stopPropagation();
+    }, true);
   }
   function setOrient(v) {
     if (v === settings.orient) return;
@@ -12339,6 +12369,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
           if (i.layout) o.layout = JSON.parse(JSON.stringify(i.layout));
           if (i.color) o.color = { ...i.color };
           if (typeof i.vx === 'number' && i.vx !== 0.5) o.vx = i.vx;
+          if (i.vauto) o.vauto = true;
           if (i.bg && i.bg.mode !== 'none') o.bg = { ...i.bg };
           return o;
         }),
@@ -12385,6 +12416,7 @@ o=vec4(0.50196+dot(c,vec3(-0.1006,-0.3386,0.4392)),0.06275+dot(a,Y),0.50196+dot(
         if (made && raw.tags) made.tags = sanitizeInputTags(raw.tags);
         if (made && raw.color) made.color = sanitizeColor(raw.color);
         if (made && typeof raw.vx === 'number') made.vx = clamp(raw.vx, 0, 1);
+        if (made && raw.vauto === true) made.vauto = true;
         if (made && raw.bg) made.bg = sanitizeBg(raw.bg);
         if (made && GRAPHIC_TYPES.includes(made.type) && raw.data && /^https?:\/\//i.test(raw.data.url || '')) {
           made.data = { url: String(raw.data.url), header: raw.data.header !== false, row: Math.max(0, +raw.data.row || 0), rows: [], error: '', fetchedAt: 0 };
