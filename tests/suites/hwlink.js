@@ -212,7 +212,7 @@ function board(port) {
     const jb2 = await dev.wait(m => m.t === 'jpb' && m.s === 0);
     ok('binary board gets raw JPEG bytes', jb2 && jb2.bytes.length === jb2.n && jb2.bytes[0] === 0xFF && jb2.bytes[1] === 0xD8 && jb2.bytes[jb2.n - 1] === 0xD9, jb2 ? `${jb2.n} bytes` : 'none');
     // ระดับคุณภาพ: "ลื่น" = 15 fps คงที่ แม้บอร์ดตอบทันที
-    ok('return mode shows a quality picker', (await p.$$eval('.hw-item[data-id="cyd-a1b2"] .hw-retq option', o => o.map(x => x.value))).join() === 'smooth,balanced,sharp');
+    ok('return mode shows a quality picker', (await p.$$eval('.hw-item[data-id="cyd-a1b2"] .hw-retq option', o => o.map(x => x.value))).join() === 'xsmooth,smooth,balanced,sharp');
     await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-retq', 'smooth'); await sleep(300);
     ok('quality choice remembered per board', await p.evaluate(() => JSON.parse(localStorage.getItem('webmix:hwDevices'))[0].retq === 'smooth'));
     const acker = setInterval(() => dev.send({ t: 'ack' }), 10);
@@ -232,6 +232,22 @@ function board(port) {
     const fps8 = (dev.got.filter(m => m.t === 'jpb' && m.s === 0).length - nc0) * 1000 / (Date.now() - tc0);
     ok('chosen 8 fps paces frames at ~8 fps', fps8 >= 6 && fps8 <= 10, fps8.toFixed(1) + ' fps');
     await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-retfps', '0'); await sleep(200);
+    // อัตโนมัติ: บอร์ดบอกว่าวาดภาพละ 125 ms → ส่ง ~6 fps (ช้ากว่าที่วาดทันเล็กน้อย) แม้ระดับ "ลื่น" = 15
+    const acker3 = setInterval(() => dev.send({ t: 'ack', d: 125 }), 10);
+    await sleep(600);
+    const td0 = Date.now(), nd0 = dev.got.filter(m => m.t === 'jpb' && m.s === 0).length;
+    await sleep(2500); clearInterval(acker3);
+    const fpsA = (dev.got.filter(m => m.t === 'jpb' && m.s === 0).length - nd0) * 1000 / (Date.now() - td0);
+    ok('auto fps follows the board draw time', fpsA >= 4.5 && fpsA <= 8, fpsA.toFixed(1) + ' fps');
+    // ลื่นพิเศษ: บอร์ด 1.3.11+ ได้ภาพ 160×90 (ขยายเอง)
+    const jpegSize = b => { for (let i = 2; i < b.length - 8; i++) if (b[i] === 0xFF && b[i + 1] >= 0xC0 && b[i + 1] <= 0xC2) return [(b[i + 7] << 8) | b[i + 8], (b[i + 5] << 8) | b[i + 6]]; return null; };
+    dev.send({ t: 'hello', id: 'cyd-a1b2', name: 'CYD Tally', fw: '1.3.11', bin: 1, key: welcome.key });
+    await dev.wait(m => m.t === 'welcome' && m._at > Date.now() - 2000);
+    await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-retq', 'xsmooth'); await sleep(300);
+    const tx0 = Date.now(); dev.send({ t: 'ack' });
+    const jx = await dev.wait(m => m.t === 'jpb' && m.s === 0 && m._at > tx0 + 100 && (jpegSize(m.bytes) || [])[0] === 160).catch(() => null);
+    ok('extra-smooth sends a 160×90 frame to new boards', !!jx && jpegSize(jx.bytes).join('x') === '160x90', jx ? jpegSize(jx.bytes).join('x') : 'none');
+    await p.selectOption('.hw-item[data-id="cyd-a1b2"] .hw-retq', 'smooth'); await sleep(200);
     // สัญญาณ Wi-Fi อ่อน: ตารางบอกว่าภาพอาจกระตุก
     dev.send({ t: 'info', rssi: -78, ip: '127.0.0.1', up: 10, heap: 100000 }); await sleep(300);
     ok('weak Wi-Fi warns that Return may stutter', /กระตุก/.test(await p.textContent('.hw-table').catch(() => '')));

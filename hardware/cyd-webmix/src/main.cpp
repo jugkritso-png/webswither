@@ -16,7 +16,7 @@
 #include <Preferences.h>
 #include <SPI.h>
 #include <TFT_eSPI.h>
-#include <TJpg_Decoder.h>
+#include <JPEGDEC.h>
 #include <Update.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
@@ -420,7 +420,9 @@ uint32_t retErrAt = 0;
 void retFail(const char *why) { retErr = why; retErrAt = millis(); }
 // วาดภาพแบบ DMA สลับบัฟเฟอร์ 2 ชุด: ถอดรหัสบล็อกถัดไประหว่างที่บล็อกก่อนหน้ากำลังส่งไปจอ
 bool useDma = false;
-static uint16_t dmaBuf[2][16 * 16];
+// บล็อกจากตัวถอดรหัสสูงสุด 2048 จุด · โหมดลื่นพิเศษขยาย 2 เท่า (1024 จุด → 4096)
+#define DMA_PX 4096
+static uint16_t dmaBuf[2][DMA_PX];
 static uint8_t dmaSel = 0;
 // กรอบสี Tally และป้ายบนภาพใหญ่ "อบ" ลงในทุกบล็อกของภาพก่อนส่งไปจอ
 // (เดิมวาดภาพทับกรอบก่อนแล้วค่อยวาดกรอบใหม่ = กรอบกะพริบทุกภาพ)
@@ -443,18 +445,41 @@ static void ovComposite(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *
   ovPaint(ovTag, x, y, w, h, bmp);
   ovPaint(ovAir, x, y, w, h, bmp);
 }
-bool jpgOut(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t *bmp) {
-  if (y >= H) return false;
-  if (ovOn) ovComposite(x, y, w, h, bmp);
-  if (useDma && w * h <= 16 * 16) {
-    tft.pushImageDMA(x, y, w, h, bmp, dmaBuf[dmaSel]);
+// ตัวถอดรหัส JPEGDEC (เร็วกว่า TJpgDec ราว 1.5–2 เท่า) · ส่งทีละบล็อกเข้าจอแบบ DMA สลับบัฟเฟอร์ 2 ชุด
+static JPEGDEC jdec;
+static int jdX = 0, jdY = 0, jdW = 0, jdH = 0;
+static bool jdDbl = false;  // ภาพ 160×90 → ขยาย 2 เท่าเต็มพื้นที่ 320×180 (โหมดลื่นพิเศษ)
+int jdOut(JPEGDRAW *p) {
+  int sw = p->iWidthUsed > 0 ? p->iWidthUsed : p->iWidth, sh = p->iHeight;
+  if (p->x + sw > jdW) sw = jdW - p->x;
+  if (p->y + sh > jdH) sh = jdH - p->y;  // ขอบล่างของ MCU เกินภาพ — ไม่ทับแถบข้อความใต้ภาพ
+  if (sw <= 0 || sh <= 0) return 1;
+  const int k = jdDbl ? 2 : 1, w = sw * k, h = sh * k;
+  if (w * h > DMA_PX) return 1;
+  // บัฟเฟอร์นี้ว่างแน่นอน: pushImageDMA รอ DMA ก่อนหน้าเสร็จก่อนเริ่มอันใหม่เสมอ
+  uint16_t *dst = dmaBuf[dmaSel];
+  for (int j = 0; j < sh; j++) {
+    const uint16_t *src = p->pPixels + j * p->iWidth;
+    if (k == 1) memcpy(dst + j * w, src, sw * 2);
+    else {
+      uint16_t *r0 = dst + (2 * j) * w;
+      for (int i = 0; i < sw; i++) r0[2 * i] = r0[2 * i + 1] = src[i];
+      memcpy(r0 + w, r0, w * 2);
+    }
+  }
+  const int X = jdX + p->x * k, Y = jdY + p->y * k;
+  if (Y >= H) return 0;
+  if (ovOn) ovComposite(X, Y, w, h, dst);
+  if (useDma) {
+    tft.pushImageDMA(X, Y, w, h, dst);
     dmaSel ^= 1;
   } else {
-    if (useDma) tft.dmaWait();
-    tft.pushImage(x, y, w, h, bmp);
+    tft.pushImage(X, Y, w, h, dst);
   }
-  return true;
+  return 1;
 }
+// เวลาถอดรหัส+วาดภาพใหญ่ (ms เฉลี่ย) — ส่งกลับไปกับ ack ให้แอปตั้งเฟรมเรตที่บอร์ดวาดทัน
+static volatile uint16_t retDms = 0;
 uint16_t tallyColor() { return st.tally == "pgm" ? C_RED : st.tally == "pvw" ? C_GREEN : 0; }
 // ทับบนภาพใหญ่ทุกครั้งที่ได้ภาพใหม่: กรอบสีเมื่อกล้องของบอร์ดนี้ขึ้นจอ · ป้าย PGM/PVW · เวลาออกอากาศ
 // วาดป้ายลงหน่วยความจำ (ไม่ใช่จอ) ไว้ "อบ" ลงภาพ · ทำใหม่เฉพาะเมื่อข้อความเปลี่ยน
@@ -924,26 +949,34 @@ static portMUX_TYPE retMux = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t retTaskH = nullptr;
 
 void drawJpgFrame(const uint8_t *jb, size_t olen, bool small) {
-  uint16_t jw = 0, jh = 0;
-  TJpgDec.getJpgSize(&jw, &jh, jb, olen);
-  tft.startWrite();  // ค้าง SPI ไว้ตลอดภาพ วาดเร็วขึ้น
+  if (!jdec.openRAM((uint8_t *)jb, (int)olen, jdOut)) return;
+  jdec.setPixelType(RGB565_BIG_ENDIAN);
+  const int jw = jdec.getWidth(), jh = jdec.getHeight();
   if (small && jw <= 80 && jh <= 45) {
-    TJpgDec.drawJpg(6, 187, jb, olen);
+    jdX = 6; jdY = 187; jdW = jw; jdH = jh; jdDbl = false;
+    tft.startWrite();
+    jdec.decode(0, 0, 0);
     if (useDma) tft.dmaWait();
     tft.endWrite();
     tft.drawRect(5, 186, 82, 47, retPvw ? 0xC000 : C_GREEN_D);
   } else if (!small && jw <= W && jh <= 180) {
+    const uint32_t t0 = millis();
     sig[0] = 77;  // มีภาพแล้ว — ไม่ต้องขึ้น "Waiting"
+    jdDbl = jw <= W / 2 && jh <= 90;
+    jdX = 0; jdY = 0; jdW = jw; jdH = jh;
+    if (jdDbl) jdec.setMaxOutputSize(4);  // บล็อกเล็กพอให้ขยาย 2 เท่าแล้วยังลงบัฟเฟอร์
     ovPrepare();
     ovOn = true;  // กรอบและป้ายอบลงภาพเลย ไม่วาดทับทีหลัง (ไม่กะพริบ)
-    TJpgDec.drawJpg(0, 0, jb, olen);
-    ovOn = false;
+    tft.startWrite();
+    jdec.decode(0, 0, 0);
     if (useDma) tft.dmaWait();
     tft.endWrite();
+    ovOn = false;
+    const uint32_t dt = millis() - t0;
+    retDms = retDms ? (retDms * 3 + dt) / 4 : dt;
     retFrames++;
-  } else {
-    tft.endWrite();
   }
+  jdec.close();
 }
 
 void retTask(void *) {
@@ -968,6 +1001,12 @@ void retTask(void *) {
 }
 
 // เลือกบัฟเฟอร์ที่ไม่ได้กำลังวาด · ถ้ามันคือภาพที่รอวาด ยกเลิกภาพนั้น (ภาพใหม่กว่ามาแทน)
+// ack + เวลาวาดภาพเฉลี่ย (d, ms)
+void retAck() {
+  char b[40];
+  snprintf(b, sizeof b, "{\"t\":\"ack\",\"d\":%u}\n", (unsigned)retDms);
+  cli.print(b);
+}
 int retPick() {
   int idx;
   portENTER_CRITICAL(&retMux);
@@ -1008,7 +1047,7 @@ void jpbStart(const String &line) {
 void jpbDone() {
   if (binIdx >= 0 && binGot > 4) retCommit(binIdx, binGot, binSmall);
   binIdx = -1;
-  cli.print("{\"t\":\"ack\"}\n");
+  retAck();
 }
 
 // ภาพ Return: "big" 320×180 ที่มุมบน · "sm" 80×45 ภาพเล็กของอีกบัส (ไม่แตะจอ — แค่เตรียมข้อมูล)
@@ -1029,7 +1068,7 @@ void handleJpg(const String &line) {
       }
     }
   }
-  cli.print("{\"t\":\"ack\"}\n");  // ตอบทันที: แอปส่งภาพถัดไประหว่างที่คอร์ 0 กำลังวาด
+  retAck();  // ตอบทันที: แอปส่งภาพถัดไประหว่างที่คอร์ 0 กำลังวาด
 }
 
 void handleMsg(const String &line);
@@ -1464,9 +1503,6 @@ void setup() {
 
   tft.init();
   tft.setRotation(1);
-  TJpgDec.setJpgScale(1);
-  TJpgDec.setSwapBytes(true);
-  TJpgDec.setCallback(jpgOut);
   useDma = tft.initDMA();
   // ภาพ Return: บัฟเฟอร์ 2 ชุด + งานวาดบนคอร์ 0 (loop อยู่คอร์ 1)
   tftLock = xSemaphoreCreateMutex();

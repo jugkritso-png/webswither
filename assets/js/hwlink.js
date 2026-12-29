@@ -13,11 +13,19 @@
   // ภาพ Return: JPEG 320×180 ส่งเป็นจังหวะคงที่ตามระดับคุณภาพ และรอบอร์ดตอบ ack ก่อนส่งภาพถัดไป
   // ภาพเล็ก 80×45 ของอีกบัสแทรกทุก 12 ภาพ (ไม่นับเวลา) · Wi-Fi อ่อน → ลดคุณภาพเอง
   const RET_WAIT_MS = 700, RET_SMALL_EVERY = 12, RSSI_WEAK = -70;
-  const RET_PRESETS = { smooth: { fps: 15, q: 0.4, label: 'ลื่น · 15 fps' }, balanced: { fps: 20, q: 0.5, label: 'สมดุล · 20 fps' }, sharp: { fps: 12, q: 0.7, label: 'คม · 12 fps' } };
+  const RET_PRESETS = { xsmooth: { fps: 25, q: 0.6, half: true, label: 'ลื่นพิเศษ · 25 fps (ภาพเล็กขยาย)' }, smooth: { fps: 15, q: 0.4, label: 'ลื่น · 15 fps' }, balanced: { fps: 20, q: 0.5, label: 'สมดุล · 20 fps' }, sharp: { fps: 12, q: 0.7, label: 'คม · 12 fps' } };
   const retPreset = d => RET_PRESETS[d && d.retq] || RET_PRESETS.balanced;
   // เฟรมเรตที่เลือกเอง (0 = ตามระดับคุณภาพ) · บอร์ดรับได้จริงขึ้นกับ Wi-Fi และขนาดภาพ
   const RET_FPS = [5, 8, 10, 12, 15, 20, 25, 30];
-  const retFps = d => (RET_FPS.includes(+(d && d.retfps)) ? +d.retfps : retPreset(d).fps);
+  // 0 = อัตโนมัติ: ไม่เกินค่าของระดับคุณภาพ และไม่เกินที่บอร์ดวาดทัน (บอร์ด 1.3.11+ บอกเวลาวาดมากับ ack)
+  // ส่งช้ากว่าที่บอร์ดวาดได้เล็กน้อย → บอร์ดไม่ต้องทิ้งภาพ ภาพไหลสม่ำเสมอ
+  const retFps = (d, c) => {
+    if (RET_FPS.includes(+(d && d.retfps))) return +d.retfps;
+    const top = retPreset(d).fps;
+    return c && c.dms > 0 ? Math.max(5, Math.min(top, Math.floor(1000 / (c.dms * 1.15)))) : top;
+  };
+  // โหมดลื่นพิเศษ: ภาพ 160×90 ให้บอร์ดขยายเอง — เฉพาะเฟิร์มแวร์ที่รองรับ
+  const retHalf = (d, c) => !!(retPreset(d).half && c && c.fw && verNum(c.fw) >= verNum('1.3.11'));
   // อัปเดตเฟิร์มแวร์: ไฟล์ app.bin จากหน้าเว็บของโปรเจกต์ (สร้างโดย CI) · ส่งทีละ 3 KB ผ่านทางเดิม
   const FW_BASE = 'https://jugkritso-png.github.io/webswither/firmware/', OTA_CHUNK = 3072;
   const verNum = v => String(v || '0').split('.').map(x => +x || 0).reduce((a, x) => a * 1000 + x, 0);
@@ -101,7 +109,7 @@
           return;
         }
         if (!c.ok) return;
-        if (msg.t === 'ack') { c.busy = false; this.frame(c); return; }
+        if (msg.t === 'ack') { if (msg.d > 0) c.dms = Math.min(1000, Math.max(5, msg.d | 0)); c.busy = false; this.frame(c); return; }
         if (msg.t === 'info') {
           c.info = { rssi: Math.max(-120, Math.min(0, msg.rssi | 0)), ip: /^[0-9.]{7,15}$/.test(msg.ip) ? msg.ip : '', up: Math.max(0, msg.up | 0), heap: Math.max(0, msg.heap | 0), bat: Number.isInteger(msg.bat) && msg.bat >= 0 && msg.bat <= 100 ? msg.bat : null, bv: Math.max(0, Math.min(5000, msg.bv | 0)), at: Date.now() };
           // แบตอ่อน: เตือนครั้งเดียวต่อรอบ (≤15%) · ชาร์จกลับขึ้นเกิน 25% แล้วเตือนใหม่ได้
@@ -279,7 +287,7 @@
         const d = this.dev(c), now = performance.now();
         if (!d || d.mode !== 'return' || c.ota) return;
         if (c.busy && now - c.busyAt < RET_WAIT_MS) return;
-        const pr = retPreset(d), gap = 1000 / retFps(d);
+        const pr = retPreset(d), gap = 1000 / retFps(d, c), half = retHalf(d, c);
         // บอร์ดไม่ตอบทันเวลา (ภาพใหญ่เกิน / Wi-Fi อ่อน) → ลดคุณภาพลงทีละขั้น · ตอบปกติแล้วค่อยเพิ่มกลับ
         if (c.busy) c.q = Math.max(0.25, (c.q || pr.q) - 0.1);
         else if (!c.q || c.q > pr.q) c.q = pr.q;
@@ -301,7 +309,7 @@
         const gen = c.busyGen = (c.busyGen || 0) + 1;
         const bin = !!(this.bin && c.bin);
         // บีบอัดแยกงาน (Worker) ไม่ให้หน้าสลับภาพสะดุด · ถ้าเครื่องไม่รองรับ ใช้วิธีเดิม
-        jpegAsync(src, small ? 80 : 320, small ? 45 : 180, small ? 0.7 : c.q, bin).then(out => {
+        jpegAsync(src, small ? 80 : half ? 160 : 320, small ? 45 : half ? 90 : 180, small ? 0.7 : c.q, bin).then(out => {
           if (c.busyGen !== gen || this.conns.get(c.conn) !== c) return;
           if (!out || !out.length) { c.busy = false; return; }
           if (bin) {
@@ -546,8 +554,8 @@ self.postMessage({id:m.id,d:btoa(s)});}catch(err){self.postMessage({id:m.id,d:''
                   <span class="hw-dot ${hw.online(d.id) ? 'ok' : ''}" title="${hw.online(d.id) ? 'ออนไลน์' : 'ออฟไลน์'}"></span>
                   <input class="input hw-name" maxlength="24" value="${esc(d.name)}" aria-label="ชื่ออุปกรณ์">
                   <select class="select hw-mode" aria-label="โหมด">${Object.entries(MODES).map(([k, n]) => `<option value="${k}" ${k === d.mode ? 'selected' : ''}>${n}</option>`).join('')}</select>
-                  ${d.mode === 'return' ? `<select class="select hw-retq" aria-label="คุณภาพภาพ Return" title="ลื่น = ภาพต่อเนื่อง · คม = ภาพชัดแต่น้อยภาพ">${Object.entries(RET_PRESETS).map(([k, x]) => `<option value="${k}" ${retPreset(d) === x ? 'selected' : ''}>${x.label}</option>`).join('')}</select>
-                  <select class="select hw-retfps" aria-label="เฟรมเรตภาพ Return" title="${'เฟรมเรตที่ส่งไปบอร์ด · บอร์ดแสดงได้จริงราว 10–20 fps ขึ้นกับ Wi-Fi — ดูตัวเลข fps มุมจอบอร์ด'}"><option value="0" ${RET_FPS.includes(+d.retfps) ? '' : 'selected'}>${'fps ตามระดับ'}</option>${RET_FPS.map(f => `<option value="${f}" ${+d.retfps === f ? 'selected' : ''}>${f} fps</option>`).join('')}</select>` : ''}
+                  ${d.mode === 'return' ? `<select class="select hw-retq" aria-label="คุณภาพภาพ Return" title="ลื่นพิเศษ = ภาพเล็กขยายเต็มจอ ลื่นที่สุด (บอร์ด 1.3.11+) · ลื่น = ภาพต่อเนื่อง · คม = ภาพชัดแต่น้อยภาพ">${Object.entries(RET_PRESETS).map(([k, x]) => `<option value="${k}" ${retPreset(d) === x ? 'selected' : ''}>${x.label}</option>`).join('')}</select>
+                  <select class="select hw-retfps" aria-label="เฟรมเรตภาพ Return" title="${'อัตโนมัติ = ส่งเท่าที่บอร์ดวาดทัน (ภาพไหลสม่ำเสมอ) · เลือกเลขเอง = ส่งตามนั้น — ดูตัวเลข fps มุมจอบอร์ด'}"><option value="0" ${RET_FPS.includes(+d.retfps) ? '' : 'selected'}>${'fps อัตโนมัติ'}</option>${RET_FPS.map(f => `<option value="${f}" ${+d.retfps === f ? 'selected' : ''}>${f} fps</option>`).join('')}</select>` : ''}
                   ${d.mode === 'tally' || d.mode === 'return' ? `<select class="select hw-input" aria-label="กล้องของบอร์ดนี้">${inOpts(d)}</select>` : '<span class="note hw-desc">' + ({ control: 'กล้อง 1–8 · CUT · AUTO · FTB · Overlay · Macro · REC', status: 'ON AIR · เวลา · ความดัง LUFS · ข้อความ', audio: 'ปิดเสียง 8 ช่อง · Mute group · เสียงเอฟเฟกต์ · ทอล์กแบ็ก', clock: 'นับถอยหลังช่วงรายการ · ตั้งเวลาด้านล่าง', multi: 'สถานะ 8 กล้อง · แตะเพื่อเรียกตากล้อง' }[d.mode] || '') + '</span>'}
                   ${fwCell(d)}
                   <button type="button" class="btn btn-sm" data-info aria-expanded="${hw.detail.has(d.id)}" title="ข้อมูลอุปกรณ์และเฟิร์มแวร์">รายละเอียด</button>
