@@ -59,7 +59,7 @@ var T={"Configure WiFi":"ตั้งค่า Wi-Fi","Configure WiFi (No scan)"
 "Saving Credentials":"กำลังบันทึก","Trying to connect ESP to network.":"บอร์ดกำลังเชื่อมต่อ Wi-Fi ที่เลือก",
 "If it fails reconnect to AP to try again":"ถ้าไม่สำเร็จ บอร์ดจะกลับมาเปิดหน้านี้ให้ลองใหม่","Not connected to":"ยังไม่ได้เชื่อมต่อกับ",
 "Connected to":"เชื่อมต่อแล้วกับ","with IP":"ที่อยู่ IP","Authentication failure":"รหัสผ่านไม่ถูกต้อง","AP not found":"ไม่พบ Wi-Fi นี้",
-"Could not connect":"เชื่อมต่อไม่สำเร็จ","Not connected":"ยังไม่ได้เชื่อมต่อ","Connected":"เชื่อมต่อแล้ว","WebMix computer address (optional, e.g. 192.168.1.20:8110)":"ที่อยู่เครื่องที่รัน WebMix (ไม่ต้องใส่ก็ได้ — บอร์ดหาเอง)"};
+"Could not connect":"เชื่อมต่อไม่สำเร็จ","Not connected":"ยังไม่ได้เชื่อมต่อ","Connected":"เชื่อมต่อแล้ว","WebMix computer address (optional, e.g. 192.168.1.20:8110)":"ที่อยู่เครื่องที่รัน WebMix (ไม่ต้องใส่ก็ได้ — บอร์ดหาเอง)","Enterprise Wi-Fi name (only for Wi-Fi that asks for a username)":"Wi-Fi องค์กร: ชื่อเครือข่าย (เฉพาะ Wi-Fi ที่ต้องใส่ชื่อผู้ใช้ · ไม่ต้องกรอกรหัสผ่านด้านบน)","Enterprise username":"Wi-Fi องค์กร: ชื่อผู้ใช้","Enterprise password":"Wi-Fi องค์กร: รหัสผ่าน","Enterprise password (leave empty to keep)":"Wi-Fi องค์กร: รหัสผ่าน (เว้นว่าง = ใช้รหัสเดิม)"};
 function tr(){
   var w=document.createTreeWalker(document.body,4),n;
   while(n=w.nextNode()){var k=n.nodeValue.trim();if(T[k])n.nodeValue=n.nodeValue.replace(k,T[k]);else if(/^ to /.test(n.nodeValue)&&n.previousSibling&&n.previousSibling.nodeName=='STRONG')n.nodeValue=n.nodeValue.replace(/^ to /,' กับ ');}

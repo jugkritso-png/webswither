@@ -120,8 +120,38 @@ pub async fn ensure_server() -> Result<u16, String> {
     Ok(port)
 }
 
+/// ที่อยู่ของเครื่องนี้ทุกวง (เช่น ต่อทั้งสาย LAN และ Wi-Fi) — ให้ผู้ใช้เลือกใส่ในบอร์ดได้ถูกวง
+/// หาโดยถามระบบว่าจะออกทางไหนไปยังวงส่วนตัวแต่ละแบบ (ไม่ส่งข้อมูลจริง)
+pub fn lan_ips() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for to in [
+        "8.8.8.8:80",
+        "192.168.0.1:9",
+        "192.168.1.1:9",
+        "10.0.0.1:9",
+        "172.16.0.1:9",
+    ] {
+        let ip = std::net::UdpSocket::bind("0.0.0.0:0")
+            .ok()
+            .and_then(|s| s.connect(to).ok().and_then(|_| s.local_addr().ok()))
+            .map(|a| a.ip());
+        if let Some(ip) = ip.filter(|ip| !ip.is_unspecified() && !ip.is_loopback()) {
+            let ip = ip.to_string();
+            if !out.contains(&ip) {
+                out.push(ip);
+            }
+        }
+    }
+    out
+}
+
 async fn device(stream: TcpStream, peer: SocketAddr) {
     let _ = stream.set_nodelay(true);
+    // บอร์ดต่อเข้ามาทางที่อยู่ไหนของเครื่องนี้ (วงสาย LAN หรือ Wi-Fi)
+    let via = stream
+        .local_addr()
+        .map(|a| a.ip().to_string())
+        .unwrap_or_default();
     let (rd, mut wr) = stream.into_split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     let kill = Arc::new(Notify::new());
@@ -143,7 +173,7 @@ async fn device(stream: TcpStream, peer: SocketAddr) {
         );
         id
     };
-    to_studio(json!({ "type": "hw-open", "conn": conn, "ip": ip }));
+    to_studio(json!({ "type": "hw-open", "conn": conn, "ip": ip, "via": via }));
     let writer = tokio::spawn(async move {
         while let Some(bytes) = rx.recv().await {
             if wr.write_all(&bytes).await.is_err() {
@@ -243,7 +273,7 @@ pub async fn control(mut sink: Sink, mut source: Source) {
         h.studio_seq += 1;
         let me = h.studio_seq;
         let _ = tx.send(
-            json!({ "type": "hw-ready", "port": port, "ip": crate::lanview::lan_ip().to_string(), "bin": true })
+            json!({ "type": "hw-ready", "port": port, "ip": crate::lanview::lan_ip().to_string(), "ips": lan_ips(), "bin": true })
                 .to_string(),
         );
         for (c, d) in &h.devices {

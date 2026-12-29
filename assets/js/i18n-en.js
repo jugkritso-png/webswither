@@ -3485,5 +3485,9 @@
     "อ่อน — ภาพ Return อาจกระตุก": "Weak — Return video may stutter",
     "คุณภาพภาพ Return": "Return video quality",
     "ลื่น = ภาพต่อเนื่อง · คม = ภาพชัดแต่น้อยภาพ": "Smooth = fluid motion · Sharp = clearer picture, fewer frames",
+    "· เครื่องนี้ต่อหลายวง (สาย LAN + Wi-Fi)": "· this machine is on several networks (wired LAN + Wi-Fi)",
+    "พร้อมรับอุปกรณ์ · เครื่องนี้ {}": "Ready for devices · this machine {1}",
+    "(บอร์ดหาเครื่องนี้เอง — ถ้าหาไม่เจอ เช่น Wi-Fi องค์กรที่กันอุปกรณ์คุยกัน ให้ใส่ที่อยู่วงเดียวกับบอร์ดในหน้าตั้งค่าของบอร์ด{})": "(boards find this machine by themselves — if not, e.g. on company Wi-Fi that blocks devices from talking to each other, enter the address on the board's network in the board settings{1})",
+    "บอร์ดต่อเข้าเครื่องนี้ทาง {}": "Board reaches this machine via {1}",
   });
 })(window.WebMix = window.WebMix || {});

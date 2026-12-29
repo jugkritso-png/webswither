@@ -1331,8 +1331,30 @@ void touchLoop() {
 }
 
 // ---------------- เริ่มเครื่อง ----------------
-WiFiManagerParameter *hostParam;
+WiFiManagerParameter *hostParam, *entSsidParam, *entUserParam, *entPassParam;
+// Wi-Fi องค์กร (WPA2/WPA3-Enterprise · ใส่ชื่อผู้ใช้ + รหัสผ่านตอนต่อ): ผู้ใช้กรอกเองในหน้าตั้งค่าบนมือถือ
+// เก็บในหน่วยความจำของบอร์ด · ลอง PEAP ก่อน (ใช้กันมากสุด) ไม่ได้ค่อยลอง TTLS
+String entSsid, entUser, entPass;
+bool connectEnterprise() {
+  if (!entSsid.length() || !entUser.length()) return false;
+  const wpa2_auth_method_t methods[] = {WPA2_AUTH_PEAP, WPA2_AUTH_TTLS};
+  const char *names[] = {"PEAP", "TTLS"};
+  for (int m = 0; m < 2; m++) {
+    screenMessage("Connecting (" + String(names[m]) + ")", entSsid, "Enterprise Wi-Fi  -  user " + entUser);
+    WiFi.disconnect(true);
+    delay(200);
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(entSsid.c_str(), methods[m], entUser.c_str(), entUser.c_str(), entPass.c_str());
+    for (int i = 0; i < 100 && WiFi.status() != WL_CONNECTED; i++) delay(200);  // ~20 วินาที
+    if (WiFi.status() == WL_CONNECTED) { WiFi.setSleep(false); esp_wifi_set_ps(WIFI_PS_NONE); return true; }
+  }
+  screenMessage("Enterprise Wi-Fi failed", entSsid, "Check user / password. Hold screen at power-on to fix.", C_RED);
+  delay(3000);
+  return false;
+}
 void setupWifi(bool forcePortal) {
+  // เคยตั้ง Wi-Fi องค์กรไว้: ต่อเองเลย ไม่ต้องผ่านหน้าตั้งค่า
+  if (!forcePortal && connectEnterprise()) return;
   WiFiManager wm;
   wm.setTitle("WebMix CYD");
   // หน้าตั้งค่าบนมือถือ: ธีม WebMix + ภาษาไทย · เมนูเหลือเท่าที่ใช้ (ไม่มีอัปเดต/ลบข้อมูลผ่านหน้านี้)
@@ -1346,16 +1368,35 @@ void setupWifi(bool forcePortal) {
   wm.setConnectTimeout(20);
   hostParam = new WiFiManagerParameter("host", "WebMix computer address (optional, e.g. 192.168.1.20:8110)", hostOverride.c_str(), 40);
   wm.addParameter(hostParam);
+  // Wi-Fi องค์กร: กรอก 3 ช่องนี้ (ไม่ต้องใส่รหัสผ่านด้านบน) · ล้างชื่อเครือข่าย = เลิกใช้ · เว้นรหัสผ่าน = ใช้รหัสเดิม
+  entSsidParam = new WiFiManagerParameter("ent_ssid", "Enterprise Wi-Fi name (only for Wi-Fi that asks for a username)", entSsid.c_str(), 32);
+  entUserParam = new WiFiManagerParameter("ent_user", "Enterprise username", entUser.c_str(), 64, "autocomplete='username' autocapitalize='none'");
+  entPassParam = new WiFiManagerParameter("ent_pass", entPass.length() ? "Enterprise password (leave empty to keep)" : "Enterprise password", "", 64, "type='password' autocomplete='current-password'");
+  wm.addParameter(entSsidParam);
+  wm.addParameter(entUserParam);
+  wm.addParameter(entPassParam);
   wm.setSaveParamsCallback([]() {
     hostOverride = String(hostParam->getValue());
     hostOverride.trim();
     prefs.putString("host", hostOverride);
+    entSsid = String(entSsidParam->getValue());
+    entSsid.trim();
+    entUser = String(entUserParam->getValue());
+    entUser.trim();
+    String pw = String(entPassParam->getValue());
+    if (!entSsid.length()) { entUser = ""; entPass = ""; }
+    else if (pw.length()) entPass = pw;
+    prefs.putString("ent_ssid", entSsid);
+    prefs.putString("ent_user", entUser);
+    prefs.putString("ent_pass", entPass);
   });
+  wm.setBreakAfterConfig(true);  // กดบันทึกแล้วออกจากหน้าตั้งค่าแม้ต่อแบบปกติไม่ได้ (Wi-Fi องค์กรต่อเองด้านล่าง)
   wm.setAPCallback([](WiFiManager *) {
     screenWifiSetup();
     led(false, false, true);
   });
   bool ok = forcePortal ? wm.startConfigPortal(apSsid.c_str(), apPass.c_str()) : wm.autoConnect(apSsid.c_str(), apPass.c_str());
+  if (!ok && WiFi.status() != WL_CONNECTED) ok = connectEnterprise();
   if (!ok) ESP.restart();
   // หน้าตั้งค่าเก็บที่อยู่เครื่องไว้แล้ว (save params callback)
   led(false, false, false);
@@ -1396,6 +1437,9 @@ void setup() {
   devKey = prefs.getString("key", "");
   mode = prefs.getString("mode", "tally");
   hostOverride = prefs.getString("host", "");
+  entSsid = prefs.getString("ent_ssid", "");
+  entUser = prefs.getString("ent_user", "");
+  entPass = prefs.getString("ent_pass", "");
   // Wi-Fi ตั้งค่าของบอร์ด: ชื่อไม่ซ้ำกับบอร์ดอื่น · รหัสผ่านสุ่มครั้งแรกแล้วจำไว้ (ตัวอักษรที่อ่านไม่สับสน)
   apSsid = String("WebMix-CYD-") + String(id + 6);
   apPass = prefs.getString("appass", "");

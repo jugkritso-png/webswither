@@ -71,8 +71,9 @@
       sendTo(c, msg) { this.gw({ type: 'hw-send', conn: c.conn, msg }); },
       onGateway(m) {
         if (m.type === 'hw-error') { this.status = 'error'; this.error = String(m.message || ''); this.changed(); return; }
-        if (m.type === 'hw-ready') { this.status = 'ready'; this.port = m.port | 0; this.ip = String(m.ip || ''); this.error = ''; this.bin = m.bin === true; this.tick(); this.changed(); return; }
-        if (m.type === 'hw-open') { this.conns.set(m.conn, { conn: m.conn, ip: String(m.ip || ''), sent: new Map(), last: '' }); return; }
+        if (m.type === 'hw-ready') { this.status = 'ready'; this.port = m.port | 0; this.ip = String(m.ip || ''); this.error = ''; this.bin = m.bin === true;
+          this.ips = (Array.isArray(m.ips) ? m.ips : []).filter(x => typeof x === 'string' && /^[0-9.]{7,15}$/.test(x)).slice(0, 6); this.tick(); this.changed(); return; }
+        if (m.type === 'hw-open') { this.conns.set(m.conn, { conn: m.conn, ip: String(m.ip || ''), via: /^[0-9.]{7,15}$/.test(m.via) ? m.via : '', sent: new Map(), last: '' }); return; }
         if (m.type === 'hw-close') { const c = this.conns.get(m.conn); this.conns.delete(m.conn); if (c && c.ok) this.changed(); else if (c && c.code) this.changed(); return; }
         if (m.type !== 'hw' || !m.msg) return;
         const c = this.conns.get(m.conn);
@@ -478,17 +479,18 @@ self.postMessage({id:m.id,d:btoa(s)});}catch(err){self.postMessage({id:m.id,d:''
             if (!modal.isConnected) { hw.render = null; return; }
             const st = $('.hw-st', modal);
             st.innerHTML = !hw.available() ? '<span class="hw-dot bad"></span>ใช้ได้ในแอปเดสก์ท็อป (Windows / macOS / Linux) — เบราว์เซอร์เปิดพอร์ตรับอุปกรณ์ในวง LAN เองไม่ได้'
-              : hw.status === 'ready' ? `<span class="hw-dot ok"></span>พร้อมรับอุปกรณ์ · เครื่องนี้ <b class="mono">${esc(hw.ip)}:${hw.port}</b> <span class="note">(บอร์ดหาเครื่องนี้เอง — ถ้าหาไม่เจอให้ใส่ที่อยู่นี้ในหน้าตั้งค่าของบอร์ด)</span>`
+              : hw.status === 'ready' ? `<span class="hw-dot ok"></span>พร้อมรับอุปกรณ์ · เครื่องนี้ ${((hw.ips && hw.ips.length ? hw.ips : [hw.ip]).map(x => `<b class="mono">${esc(x)}:${hw.port}</b>`)).join(' / ')} <span class="note">(บอร์ดหาเครื่องนี้เอง — ถ้าหาไม่เจอ เช่น Wi-Fi องค์กรที่กันอุปกรณ์คุยกัน ให้ใส่ที่อยู่วงเดียวกับบอร์ดในหน้าตั้งค่าของบอร์ด${hw.ips && hw.ips.length > 1 ? ' · เครื่องนี้ต่อหลายวง (สาย LAN + Wi-Fi)' : ''})</span>`
                 : hw.status === 'error' ? `<span class="hw-dot bad"></span>${esc(hw.error)}` : '<span class="hw-dot"></span>กำลังเปิดช่องรับอุปกรณ์…';
             // ตารางสถานะบอร์ดที่ออนไลน์: สัญญาณ Wi-Fi · IP · เฟิร์มแวร์ · เวลาทำงาน
             const live = [...hw.conns.values()].filter(c => c.ok);
             const bars = r => r >= -55 ? 4 : r >= -65 ? 3 : r >= -75 ? 2 : r > -120 ? 1 : 0;
+            const viaTip = v => `บอร์ดต่อเข้าเครื่องนี้ทาง ${v}`;
             const upTxt = u => u >= 3600 ? `${Math.floor(u / 3600)} ชม. ${Math.floor(u / 60) % 60} น.` : `${Math.floor(u / 60)} น.`;
             $('.hw-table', modal).innerHTML = live.length ? `<h4 class="hw-h">สถานะบอร์ด</h4><table class="hw-tbl"><thead><tr><th>บอร์ด</th><th>โหมด</th><th>สัญญาณ Wi-Fi</th><th>IP</th><th>แบต</th><th>เฟิร์มแวร์</th><th>ทำงานมา</th></tr></thead><tbody>${live.map(c => {
               const d = hw.dev(c), i = c.info, b = i ? bars(i.rssi) : 0, calling = c.callAt && Date.now() - c.callAt < 15000;
               return `<tr${calling ? ' class="is-call"' : ''}><td>${esc(d?.name || c.name)}${calling ? ' <b class="hw-call">เรียก!</b>' : ''}</td><td>${esc(MODES[d?.mode] || '')}</td>`
                 + `<td>${i ? `<span class="hw-bars b${b}" aria-hidden="true"><i></i><i></i><i></i><i></i></span> <span class="mono">${i.rssi} dBm</span>${i.rssi <= RSSI_WEAK ? ' <span class="note hw-low" title="ย้ายบอร์ดเข้าใกล้เราเตอร์ หรือเปลี่ยนช่อง Wi-Fi">อ่อน — ภาพ Return อาจกระตุก</span>' : ''}` : '<span class="note">—</span>'}</td>`
-                + `<td class="mono">${esc(i?.ip || c.ip)}</td><td>${i && i.bat != null ? `<span class="mono${i.bat <= 15 ? ' hw-low' : ''}" title="${(i.bv / 1000).toFixed(2)} V">${i.bat}%</span>` : '<span class="note" title="ไม่ได้ต่อแบต หรือยังไม่เปิด BATTERY ในหน้าตั้งค่าบอร์ด">—</span>'}</td><td class="mono">${esc(c.fw ? 'v' + c.fw : '—')}${hw.fwUpdatable(c) ? ' <span class="note">มีรุ่นใหม่</span>' : ''}</td><td>${i ? upTxt(i.up) : '—'}</td></tr>`;
+                + `<td class="mono"${c.via ? ' title="' + esc(viaTip(c.via)) + '"' : ''}>${esc(i?.ip || c.ip)}</td><td>${i && i.bat != null ? `<span class="mono${i.bat <= 15 ? ' hw-low' : ''}" title="${(i.bv / 1000).toFixed(2)} V">${i.bat}%</span>` : '<span class="note" title="ไม่ได้ต่อแบต หรือยังไม่เปิด BATTERY ในหน้าตั้งค่าบอร์ด">—</span>'}</td><td class="mono">${esc(c.fw ? 'v' + c.fw : '—')}${hw.fwUpdatable(c) ? ' <span class="note">มีรุ่นใหม่</span>' : ''}</td><td>${i ? upTxt(i.up) : '—'}</td></tr>`;
             }).join('')}</tbody></table>` : '';
             const pend = [...hw.conns.values()].filter(c => !c.ok && c.code);
             const list = devices();
